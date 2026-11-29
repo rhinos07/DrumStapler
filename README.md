@@ -35,6 +35,31 @@ Other functions:
   When a project is opened on another computer and a sample path does not exist,
   DrumStapler searches the library folder for a file with the same name.
 
+## Stacker presets
+
+DrumStapler can load Sample Magic Stacker presets (`.sk`).
+
+1. On Windows, DrumStapler finds the Stacker installation in `C:\ProgramData\Sample Magic\Stacker` automatically.
+   On other systems, or for another location, set it in the GLOBAL tab with **Stacker Folder...**
+   (the folder that contains `AudioFiles` and `Presets`).
+2. In the preset browser, select **Stacker**. Double-click a preset to load it.
+3. Use **Save** to keep the result as a DrumStapler preset.
+
+The import is an **approximation**. Stacker does not document its value ranges, so the conversion uses estimates:
+
+| Converted | Not converted |
+|---|---|
+| Samples and impulse response (also found by file name in the library folder) | Layer effects: EQ, distortion (except on the synth), lo-fi, flanger, ring modulator |
+| Mixer fader, mute, solo, master fader (limited to 0 dB) | Modulation matrix, macros, BPM envelopes |
+| Filter on/off, low cut, high cut, resonance | Pitch envelopes of the sample layers |
+| Transpose, fine tune, pan, reverse, start point, velocity | Sample end point and loop mode |
+| Amp envelopes (total length only) | 8-point envelope shapes |
+| Synth: on, transpose, waveform, drive, click, noise, pitch sweep | |
+| Scatter positions (as time offsets), delay and reverb send levels, master EQ (partly) | |
+
+After an import, a yellow line below the preset browser shows the number of notes. Hover over it to see the details.
+Compare the result with Stacker by ear and adjust it.
+
 ## Download
 
 Each push to `main` builds the plugin for Windows, macOS and Linux.

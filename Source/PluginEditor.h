@@ -195,8 +195,8 @@ private:
     DrumStaplerProcessor& processor;
     ParamButton chokeButton, keyTrackButton;
     juce::Slider rootSlider;
-    juce::Label rootLabel, libraryLabel;
-    juce::TextButton libraryButton { "Sample Library..." };
+    juce::Label rootLabel, libraryLabel, stackerLabel;
+    juce::TextButton libraryButton { "Sample Library..." }, stackerButton { "Stacker Folder..." };
     std::unique_ptr<SliderAttachment> rootAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
 };
@@ -249,6 +249,8 @@ private:
     void browserRootChanged (const juce::File&) override {}
 
     void refreshAll();
+    void updatePresetRoot();
+    juce::File currentPresetRoot() const;
     void savePreset();
     void stepPreset (int direction);
     void exportWav();
@@ -270,11 +272,12 @@ private:
     ds::ui::ScopeView scopeView;
     juce::TextButton prevPreset { "<" }, nextPreset { ">" }, savePresetButton { "Save" },
                      playButton { "PLAY" }, exportButton { "Export WAV" };
-    juce::Label presetLabel;
+    juce::Label presetLabel, importInfo;
+    juce::ComboBox presetSource;
     ds::ui::DragHitBox dragHit;
 
     juce::TimeSliceThread directoryThread { "DrumStapler preset scan" };
-    juce::WildcardFileFilter presetFilter { "*.dspreset", "*", "Presets" };
+    juce::WildcardFileFilter presetFilter { "*.dspreset;*.sk", "*", "Presets" };
     juce::DirectoryContentsList presetList { &presetFilter, directoryThread };
     juce::FileTreeComponent presetTree { presetList };
 

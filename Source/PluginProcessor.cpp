@@ -41,6 +41,18 @@ DrumStaplerProcessor::DrumStaplerProcessor()
 
     settings = std::make_unique<juce::PropertiesFile> (settingsOptions());
     libraryFolder = juce::File (settings->getValue ("libraryFolder"));
+    stackerFolder = juce::File (settings->getValue ("stackerFolder"));
+
+    // Default location of a Stacker installation on Windows.
+    if (! stackerFolder.isDirectory())
+    {
+        const auto defaultStacker = juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
+                                        .getChildFile ("Sample Magic").getChildFile ("Stacker");
+        if (defaultStacker.isDirectory())
+            stackerFolder = defaultStacker;
+    }
+    if (! libraryFolder.isDirectory() && stackerFolder.getChildFile ("AudioFiles").isDirectory())
+        libraryFolder = stackerFolder.getChildFile ("AudioFiles");
 
 #if ! DRUMSTAPLER_HEADLESS_TEST
     startTimer (2000);
@@ -137,6 +149,16 @@ void DrumStaplerProcessor::setLibraryFolder (const juce::File& folder)
     libraryFolder = folder;
     settings->setValue ("libraryFolder", folder.getFullPathName());
     settings->saveIfNeeded();
+    sendChangeMessage();
+}
+
+void DrumStaplerProcessor::setStackerFolder (const juce::File& folder)
+{
+    stackerFolder = folder;
+    settings->setValue ("stackerFolder", folder.getFullPathName());
+    settings->saveIfNeeded();
+    if (! libraryFolder.isDirectory() && folder.getChildFile ("AudioFiles").isDirectory())
+        setLibraryFolder (folder.getChildFile ("AudioFiles"));
     sendChangeMessage();
 }
 
@@ -501,6 +523,10 @@ juce::File DrumStaplerProcessor::getPresetFolder()
 
 bool DrumStaplerProcessor::loadPresetFile (const juce::File& file)
 {
+    lastImportNotes.clear();
+    if (file.hasFileExtension ("sk"))
+        return importStackerPreset (file, lastImportNotes);
+
     auto xml = juce::XmlDocument::parse (file);
     if (xml == nullptr)
         return false;

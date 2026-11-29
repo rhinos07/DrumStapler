@@ -272,7 +272,73 @@ int main (int argc, char* argv[])
         DrumStaplerProcessor::writeWavFile (r, sr, outDir.getChildFile ("reverse.wav"));
     }
 
-    // 9. Editor screenshot
+    // 9. Stacker preset import (synthetic preset with Windows paths)
+    {
+        const auto stacker = outDir.getChildFile ("stacker");
+        const auto audio = stacker.getChildFile ("AudioFiles");
+        audio.getChildFile ("HiHat/HH Test").createDirectory();
+        audio.getChildFile ("Kicks/Tops").createDirectory();
+        audio.getChildFile ("Impulse Core/IR Test").createDirectory();
+        kick.copyFileTo (audio.getChildFile ("HiHat/HH Test/HH Test 01.wav"));
+        snare.copyFileTo (audio.getChildFile ("Kicks/Tops/Kick Click 01.wav"));
+        ir.copyFileTo (audio.getChildFile ("Impulse Core/IR Test/IR Test 01.wav"));
+
+        const juce::String sk = R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker Polyphonic="0" Velocity2="1" Velocity3="0.5" Velocity4="1"
+  MixerFader1="0.76" MixerFader2="0.517" MixerFader3="0.545" MixerFader4="0.605" MixerMute2="0"
+  MixerSendB2="0.2" MixerFader6="0.76" MixerMasterFader="0.76"
+  FilterBandSwitch2="1" FilterBandLo2="0.692" FilterBandHi2="1" FilterBandLoQ2="0" FilterBandHiQ2="0"
+  SampleTranspose2="0.5" SampleFineTune2="0.5" SamplePan2="0.5" SampleStartPhase2="0" SampleReverse2="0"
+  SampleTranspose3="0.5625" SampleFineTune3="0.5" SamplePan3="0.25"
+  SynthActive="1" SynthTranspose="0.5" SynthWaveform="0" SynthDrive="0.1" SynthClick="0.3"
+  AmpEnv2Switch="1" AmpEnv2Time="0.36" AmpEnv2Level1="1" AmpEnv4Switch="1" AmpEnv4Time="0.54" AmpEnv4Level1="1"
+  PitchEnv4Switch="1" PitchEnv4Time="0.43" PitchEnv4EndPoint="0.2857" PitchEnv4Level1="0.376"
+  PitchEnv4Level2="0.277" PitchEnv4Level3="0.0757"
+  SampleLayerPath2="C:\ProgramData\Sample Magic\Stacker\AudioFiles/HiHat/HH Test/HH Test 01.wav"
+  SampleLayerPath3="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Kicks/Tops/Kick Click 01.wav"
+  ReverbImpulsePath="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Impulse Core/IR Test/IR Test 01.wav"/>
+)";
+        const auto skFile = outDir.getChildFile ("Test Kick.sk");
+        skFile.replaceWithText (sk);
+
+        DrumStaplerProcessor q;
+        q.setPlayConfigDetails (0, 2, sr, blockSize);
+        q.prepareToPlay (sr, blockSize);
+        q.setStackerFolder (stacker);
+        check (q.loadPresetFile (skFile), "import Stacker preset");
+        auto value = [&q] (const juce::String& id) { return q.apvts.getRawParameterValue (id)->load(); };
+        check (q.getLayerSample (0) == nullptr, "Stacker layer 1 empty");
+        check (q.getLayerSample (1) != nullptr && q.getLayerSample (1)->file.getFileName() == "HH Test 01.wav",
+               "Stacker layer 2 sample found via AudioFiles path");
+        check (q.getLayerSample (2) != nullptr, "Stacker layer 3 sample found");
+        check (q.getImpulseFile().getFileName() == "IR Test 01.wav", "Stacker impulse response found");
+        check (value (channelId (1, ids::filterOn)) > 0.5f
+                   && std::abs (value (channelId (1, ids::lowCut)) - 20.0f * std::pow (1000.0f, 0.692f)) < 30.0f,
+               "Stacker filter of layer 2 (" + juce::String (value (channelId (1, ids::lowCut)), 0) + " Hz)");
+        check (std::abs (value (layerId (2, ids::tune)) - 3.0f) < 0.01f, "Stacker transpose of layer 3 = +3 st");
+        check (std::abs (value (layerId (2, ids::pan)) + 0.5f) < 0.01f, "Stacker pan of layer 3");
+        check (value (ids::synOn) > 0.5f && value (ids::synStartFreq) > value (ids::synEndFreq),
+               "Stacker synth with falling pitch (" + juce::String (value (ids::synStartFreq), 0) + " -> "
+                   + juce::String (value (ids::synEndFreq), 0) + " Hz)");
+        check (q.getPresetName() == "Test Kick", "Stacker preset name");
+
+        const auto s = analyse (renderNotes (q, sr, blockSize, 1.0, { 0.0 }));
+        check (s.finite && s.peak > 0.05f, "imported Stacker preset is audible");
+
+        // Optional: a real Stacker preset given as second argument
+        if (argc > 2)
+        {
+            juce::StringArray notes;
+            const bool ok = q.importStackerPreset (juce::File (argv[2]), notes);
+            check (ok, "import real Stacker preset " + juce::File (argv[2]).getFileName());
+            for (const auto& n : notes)
+                std::cout << "    note: " << n << std::endl;
+            const auto r = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
+            DrumStaplerProcessor::writeWavFile (r, sr, outDir.getChildFile ("real_stacker_preset.wav"));
+        }
+    }
+
+    // 10. Editor screenshot
     {
         std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
         editor->setBounds (0, 0, editor->getWidth(), editor->getHeight());

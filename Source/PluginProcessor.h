@@ -60,6 +60,15 @@ public:
     bool savePresetFile (const juce::File& file);
     bool loadPresetFile (const juce::File& file);
     juce::String getPresetName() const { return presetName; }
+
+    // Sample Magic Stacker presets (.sk). The import is an approximation; 'notes' lists what was
+    // not converted. loadPresetFile() calls this for files with the extension .sk.
+    bool importStackerPreset (const juce::File& file, juce::StringArray& notes);
+    const juce::StringArray& getLastImportNotes() const { return lastImportNotes; }
+
+    // Root folder of the Stacker installation (contains "AudioFiles" and "Presets").
+    juce::File getStackerFolder() const { return stackerFolder; }
+    void setStackerFolder (const juce::File& folder);
     static juce::File getPresetFolder();
 
     // Meters: peak level since the last call (resets the value). Thread safe.
@@ -87,6 +96,9 @@ private:
     void updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples);
     void storeSample (int layer, ds::SampleDataPtr data);
     juce::File resolveFile (const juce::String& path) const;
+    juce::File resolveStackerPath (const juce::String& path) const;
+    void resetAllParameters();
+    void setParamValue (const juce::String& id, float value);
     float param (const juce::String& id) const;
 
     juce::AudioFormatManager formatManager;
@@ -102,6 +114,7 @@ private:
 
     juce::File impulseFile;
     juce::File libraryFolder;
+    juce::File stackerFolder;
 
     std::array<ds::DrumVoice, ds::maxVoices> voices;
     juce::uint64 voiceCounter = 0;
@@ -120,6 +133,7 @@ private:
     bool scopeRestart = false;
 
     juce::String presetName { "Default" };
+    juce::StringArray lastImportNotes;
 
     std::unique_ptr<juce::PropertiesFile> settings;
 

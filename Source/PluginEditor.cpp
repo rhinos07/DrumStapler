@@ -755,6 +755,22 @@ GlobalPage::GlobalPage (DrumStaplerProcessor& p)
                                       processor.setLibraryFolder (fc.getResult());
                               });
     };
+    stackerLabel.setFont (uiFont (11.0f));
+    stackerLabel.setColour (juce::Label::textColourId, textColour);
+    addAndMakeVisible (stackerLabel);
+    addAndMakeVisible (stackerButton);
+    stackerButton.setTooltip ("Folder of the Stacker installation (contains AudioFiles and Presets)");
+    stackerButton.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Choose the Stacker folder (contains AudioFiles and Presets)",
+                                                       processor.getStackerFolder());
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  if (fc.getResult().isDirectory())
+                                      processor.setStackerFolder (fc.getResult());
+                              });
+    };
     refresh();
 }
 
@@ -777,15 +793,19 @@ void GlobalPage::resized()
     rootLabel.setBounds (mid.removeFromTop (16));
     rootSlider.setBounds (mid.removeFromTop (26).withWidth (110));
 
-    libraryButton.setBounds (r.removeFromTop (28).withWidth (150));
-    r.removeFromTop (6);
-    libraryLabel.setBounds (r.removeFromTop (40));
+    libraryButton.setBounds (r.removeFromTop (26).withWidth (150));
+    libraryLabel.setBounds (r.removeFromTop (34));
+    r.removeFromTop (8);
+    stackerButton.setBounds (r.removeFromTop (26).withWidth (150));
+    stackerLabel.setBounds (r.removeFromTop (34));
 }
 
 void GlobalPage::refresh()
 {
     const auto lib = processor.getLibraryFolder();
     libraryLabel.setText (lib.isDirectory() ? lib.getFullPathName() : "No library folder set", juce::dontSendNotification);
+    const auto sk = processor.getStackerFolder();
+    stackerLabel.setText (sk.isDirectory() ? sk.getFullPathName() : "No Stacker folder set", juce::dontSendNotification);
 }
 
 //==============================================================================
@@ -944,6 +964,35 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
     exportButton.onClick     = [this] { exportWav(); };
     addAndMakeVisible (dragHit);
 
+    presetSource.addItem ("DrumStapler", 1);
+    presetSource.addItem ("Stacker", 2);
+    presetSource.setSelectedId (1, juce::dontSendNotification);
+    presetSource.setTooltip ("Show DrumStapler presets or the presets of your Stacker installation");
+    presetSource.onChange = [this]
+    {
+        if (presetSource.getSelectedId() == 2 && ! processor.getStackerFolder().getChildFile ("Presets").isDirectory())
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Choose the Stacker folder (contains AudioFiles and Presets)",
+                                                           juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory));
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                  [this] (const juce::FileChooser& fc)
+                                  {
+                                      if (fc.getResult().isDirectory())
+                                          processor.setStackerFolder (fc.getResult());
+                                      else
+                                          presetSource.setSelectedId (1, juce::dontSendNotification);
+                                      updatePresetRoot();
+                                  });
+            return;
+        }
+        updatePresetRoot();
+    };
+    addAndMakeVisible (presetSource);
+
+    importInfo.setFont (uiFont (11.0f));
+    importInfo.setColour (juce::Label::textColourId, juce::Colour (0xfff0d060));
+    addAndMakeVisible (importInfo);
+
     directoryThread.startThread (juce::Thread::Priority::low);
     presetList.setDirectory (DrumStaplerProcessor::getPresetFolder(), true, true);
     presetTree.setColour (juce::FileTreeComponent::backgroundColourId, juce::Colour (0xff1f2a38));
@@ -1040,8 +1089,10 @@ void DrumStaplerEditor::resized()
     playButton.setBounds (840, 204, 80, 26);
     dragHit.setBounds (926, 204, 100, 26);
 
-    savePresetButton.setBounds (getWidth() - 86, 290, 70, 22);
-    presetTree.setBounds (754, 320, getWidth() - 768, getHeight() - 366);
+    presetSource.setBounds (850, 290, 110, 22);
+    savePresetButton.setBounds (getWidth() - 74, 290, 58, 22);
+    presetTree.setBounds (754, 320, getWidth() - 768, getHeight() - 386);
+    importInfo.setBounds (754, getHeight() - 64, getWidth() - 768, 22);
     exportButton.setBounds (754, getHeight() - 38, getWidth() - 768, 26);
 }
 
@@ -1054,6 +1105,23 @@ void DrumStaplerEditor::refreshAll()
     pumpPage->refresh();
     globalPage->refresh();
     presetLabel.setText (processor.getPresetName().toUpperCase(), juce::dontSendNotification);
+
+    const auto& notes = processor.getLastImportNotes();
+    importInfo.setText (notes.isEmpty() ? juce::String()
+                                        : "Stacker import: " + juce::String (notes.size()) + " note(s) - hover for details",
+                        juce::dontSendNotification);
+    importInfo.setTooltip (notes.joinIntoString ("\n"));
+}
+
+juce::File DrumStaplerEditor::currentPresetRoot() const
+{
+    return presetSource.getSelectedId() == 2 ? processor.getStackerFolder().getChildFile ("Presets")
+                                             : DrumStaplerProcessor::getPresetFolder();
+}
+
+void DrumStaplerEditor::updatePresetRoot()
+{
+    presetList.setDirectory (currentPresetRoot(), true, true);
 }
 
 void DrumStaplerEditor::timerCallback()
@@ -1080,7 +1148,7 @@ void DrumStaplerEditor::fileDoubleClicked (const juce::File& file)
 void DrumStaplerEditor::stepPreset (int direction)
 {
     juce::Array<juce::File> presets;
-    for (const auto& entry : juce::RangedDirectoryIterator (DrumStaplerProcessor::getPresetFolder(), true, "*.dspreset"))
+    for (const auto& entry : juce::RangedDirectoryIterator (currentPresetRoot(), true, "*.dspreset;*.sk"))
         presets.add (entry.getFile());
     if (presets.isEmpty())
         return;

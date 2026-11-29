@@ -34,6 +34,7 @@ set(DRUMSTAPLER_SOURCES
     Source/DrumVoice.cpp
     Source/FxChain.cpp
     Source/PluginProcessor.cpp
+    Source/StackerImport.cpp
     Source/PluginEditor.cpp)
 
 set(DRUMSTAPLER_MODULES
