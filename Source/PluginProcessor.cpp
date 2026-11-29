@@ -8,6 +8,7 @@ namespace
     const juce::Identifier filesTag ("Files");
     const juce::Identifier impulseProp ("impulse");
     const juce::Identifier libraryProp ("library");
+    const juce::Identifier presetProp ("preset");
 
     juce::Identifier layerProp (int layer) { return juce::Identifier ("layer" + juce::String (layer + 1)); }
 
@@ -175,11 +176,34 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     };
     auto scatterCents = [&] { return (random.nextFloat() * 2.0f - 1.0f) * scPitch; };
 
+    // Mute and solo: if any channel has solo, only channels with solo play.
+    bool anySolo = false;
+    for (int ch = 0; ch < numChannels; ++ch)
+        anySolo |= param (channelId (ch, ids::solo)) > 0.5f;
+
+    auto channelPlays = [&] (int ch)
+    {
+        if (param (channelId (ch, ids::mute)) > 0.5f)
+            return false;
+        return ! anySolo || param (channelId (ch, ids::solo)) > 0.5f;
+    };
+
+    auto filterSetup = [&] (int ch)
+    {
+        ChannelFilterSetup f;
+        f.on = param (channelId (ch, ids::filterOn)) > 0.5f;
+        f.lowCut = param (channelId (ch, ids::lowCut));
+        f.lowRes = param (channelId (ch, ids::lowRes));
+        f.highCut = param (channelId (ch, ids::highCut));
+        f.highRes = param (channelId (ch, ids::highRes));
+        return f;
+    };
+
     for (int i = 0; i < numSampleLayers; ++i)
     {
         auto& L = setup.layers[(size_t) i];
         L = {};
-        L.active = param (layerId (i, ids::on)) > 0.5f;
+        L.active = channelPlays (i);
         if (! L.active)
             continue;
 
@@ -204,14 +228,12 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         L.holdSamples = msToSamples (param (layerId (i, ids::hold)), sr);
         L.decaySamples = juce::jmax (1, msToSamples (param (layerId (i, ids::decay)), sr));
         L.reverse = param (layerId (i, ids::reverse)) > 0.5f;
-        L.filterType = (int) param (layerId (i, ids::filterType));
-        L.cutoff = param (layerId (i, ids::cutoff));
-        L.reso = param (layerId (i, ids::reso));
+        L.filter = filterSetup (i);
     }
 
     auto& S = setup.synth;
     S = {};
-    S.active = param (ids::synOn) > 0.5f;
+    S.active = param (ids::synOn) > 0.5f && channelPlays (synthChannel);
     if (S.active)
     {
         const float velSens = param (ids::synVelSens);
@@ -219,7 +241,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         const float gain = juce::Decibels::decibelsToGain (param (ids::synGain), -60.0f) * velGain * scatterGain();
         panGains (param (ids::synPan), gain, S.gainL, S.gainR);
 
-        const float pitchFactor = std::pow (2.0f, (keySemis + scatterCents() / 100.0f) / 12.0f);
+        const float pitchFactor = std::pow (2.0f, (param (ids::synTune) + keySemis + scatterCents() / 100.0f) / 12.0f);
         S.wave = (int) param (ids::synWave);
         S.startFreq = param (ids::synStartFreq) * pitchFactor;
         S.endFreq = param (ids::synEndFreq) * pitchFactor;
@@ -232,6 +254,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.click = param (ids::synClick);
         S.drive = param (ids::synDrive);
         S.delaySamples = msToSamples (param (ids::synOffset) + scatterDelayMs (numSampleLayers), sr);
+        S.filter = filterSetup (synthChannel);
     }
 }
 
@@ -259,6 +282,7 @@ void DrumStaplerProcessor::handleNoteOn (int note, int velocity)
     buildVoiceSetup (note, velocity, setup);
     target->start (note, setup, (juce::uint32) random.nextInt());
     target->setAge (++voiceCounter);
+    scopeRestart = true;
 }
 
 void DrumStaplerProcessor::renderVoices (juce::AudioBuffer<float>& buffer, int start, int num)
@@ -268,7 +292,7 @@ void DrumStaplerProcessor::renderVoices (juce::AudioBuffer<float>& buffer, int s
     {
         const int n = juce::jmin (num, preparedBlockSize);
         for (auto& v : voices)
-            v.render (buffer, start, n);
+            v.render (buffer, start, n, blockPeaks.data());
         start += n;
         num -= n;
     }
@@ -337,7 +361,47 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         renderVoices (buffer, cursor, numSamples - cursor);
 
     fx.process (buffer, numSamples, readFxSettings());
+    updateMetersAndScope (buffer, numSamples);
     midi.clear();
+}
+
+void DrumStaplerProcessor::updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples)
+{
+    for (size_t ch = 0; ch < blockPeaks.size(); ++ch)
+    {
+        if (blockPeaks[ch] > channelPeaks[ch].load())
+            channelPeaks[ch].store (blockPeaks[ch]);
+        blockPeaks[ch] = 0.0f;
+    }
+
+    for (int side = 0; side < 2; ++side)
+    {
+        const float peak = buffer.getMagnitude (side, 0, numSamples);
+        if (peak > outputPeaks[(size_t) side].load())
+            outputPeaks[(size_t) side].store (peak);
+    }
+
+    if (scopeRestart)
+    {
+        for (auto& bin : scope)
+            bin.store (0.0f);
+        scopePos = 0;
+        scopeRestart = false;
+    }
+
+    const int scopeLength = (int) (scopeSeconds * currentSampleRate);
+    if (scopePos < 0 || scopePos >= scopeLength)
+        return;
+
+    const auto* l = buffer.getReadPointer (0);
+    const auto* r = buffer.getReadPointer (1);
+    for (int i = 0; i < numSamples && scopePos < scopeLength; ++i, ++scopePos)
+    {
+        const auto bin = (size_t) ((juce::int64) scopePos * scopeBins / scopeLength);
+        const float v = juce::jmax (std::abs (l[i]), std::abs (r[i]));
+        if (v > scope[bin].load())
+            scope[bin].store (v);
+    }
 }
 
 //==============================================================================
@@ -371,6 +435,7 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     }
     files.setProperty (impulseProp, impulseFile.getFullPathName(), nullptr);
     files.setProperty (libraryProp, libraryFolder.getFullPathName(), nullptr);
+    files.setProperty (presetProp, presetName, nullptr);
     state.appendChild (files, nullptr);
 
     if (auto xml = state.createXml())
@@ -395,6 +460,8 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     if (lib.isNotEmpty() && ! libraryFolder.isDirectory())
         libraryFolder = juce::File (lib);
 
+    presetName = files.getProperty (presetProp, "Default").toString();
+
     for (int i = 0; i < numSampleLayers; ++i)
     {
         const auto file = resolveFile (files.getProperty (layerProp (i)).toString());
@@ -410,7 +477,26 @@ bool DrumStaplerProcessor::savePresetFile (const juce::File& file)
     juce::MemoryBlock block;
     getStateInformation (block);
     auto xml = getXmlFromBinary (block.getData(), (int) block.getSize());
-    return xml != nullptr && xml->writeTo (file);
+    if (xml == nullptr)
+        return false;
+
+    // Store the preset name inside the file.
+    if (auto* files = xml->getChildByName (filesTag))
+        files->setAttribute (presetProp, file.getFileNameWithoutExtension());
+    if (! xml->writeTo (file))
+        return false;
+
+    presetName = file.getFileNameWithoutExtension();
+    sendChangeMessage();
+    return true;
+}
+
+juce::File DrumStaplerProcessor::getPresetFolder()
+{
+    auto folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                      .getChildFile ("DrumStapler").getChildFile ("Presets");
+    folder.createDirectory();
+    return folder;
 }
 
 bool DrumStaplerProcessor::loadPresetFile (const juce::File& file)
@@ -422,6 +508,8 @@ bool DrumStaplerProcessor::loadPresetFile (const juce::File& file)
     juce::MemoryBlock block;
     copyXmlToBinary (*xml, block);
     setStateInformation (block.getData(), (int) block.getSize());
+    presetName = file.getFileNameWithoutExtension();
+    sendChangeMessage();
     return true;
 }
 

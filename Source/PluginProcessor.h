@@ -59,6 +59,17 @@ public:
     // Preset files (XML)
     bool savePresetFile (const juce::File& file);
     bool loadPresetFile (const juce::File& file);
+    juce::String getPresetName() const { return presetName; }
+    static juce::File getPresetFolder();
+
+    // Meters: peak level since the last call (resets the value). Thread safe.
+    float takeChannelPeak (int channel) { return channelPeaks[(size_t) channel].exchange (0.0f); }
+    float takeOutputPeak (int side) { return outputPeaks[(size_t) side].exchange (0.0f); }
+
+    // Envelope of the last hit (output after FX), 'scopeBins' values over 'scopeSeconds'.
+    static constexpr int scopeBins = 200;
+    static constexpr double scopeSeconds = 1.0;
+    float getScopeBin (int index) const { return scope[(size_t) index].load(); }
 
     // Renders one hit offline with a copy of the given state.
     static juce::AudioBuffer<float> renderHitOffline (const juce::MemoryBlock& state, double sampleRate,
@@ -73,6 +84,7 @@ private:
     void buildVoiceSetup (int note, int velocity, ds::VoiceSetup& setup);
     ds::FxSettings readFxSettings() const;
     void renderVoices (juce::AudioBuffer<float>& buffer, int start, int num);
+    void updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples);
     void storeSample (int layer, ds::SampleDataPtr data);
     juce::File resolveFile (const juce::String& path) const;
     float param (const juce::String& id) const;
@@ -99,6 +111,15 @@ private:
     int preparedBlockSize = 512;
     double currentBpm = 120.0;
     std::atomic<int> pendingAudition { 0 };
+
+    std::array<float, ds::numChannels> blockPeaks {};
+    std::array<std::atomic<float>, ds::numChannels> channelPeaks {};
+    std::array<std::atomic<float>, 2> outputPeaks {};
+    std::array<std::atomic<float>, scopeBins> scope {};
+    int scopePos = -1;          // samples since the last hit; -1 = not recording
+    bool scopeRestart = false;
+
+    juce::String presetName { "Default" };
 
     std::unique_ptr<juce::PropertiesFile> settings;
 

@@ -5,7 +5,8 @@ namespace ds
 juce::String layerPrefix (int layerIndex) { return "L" + juce::String (layerIndex + 1) + "_"; }
 juce::String layerId (int layerIndex, const juce::String& id) { return layerPrefix (layerIndex) + id; }
 
-juce::StringArray filterTypeNames() { return { "Off", "Low Pass", "High Pass", "Band Pass" }; }
+juce::String channelPrefix (int channel) { return channel == synthChannel ? juce::String ("S_") : layerPrefix (channel); }
+juce::String channelId (int channel, const juce::String& id) { return channelPrefix (channel) + id; }
 juce::StringArray waveNames()       { return { "Sine", "Triangle", "Soft Square" }; }
 juce::StringArray delaySyncNames()  { return { "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4", "1/2" }; }
 
@@ -53,10 +54,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
 
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        const auto n = ch == synthChannel ? juce::String ("Synth ") : "Layer " + juce::String (ch + 1) + " ";
+        addBool  (layout, channelId (ch, ids::mute),     n + "Mute", false);
+        addBool  (layout, channelId (ch, ids::solo),     n + "Solo", false);
+        addBool  (layout, channelId (ch, ids::filterOn), n + "Filter On", false);
+        addFloat (layout, channelId (ch, ids::lowCut),   n + "Low Cut", skewed (20.0f, 20000.0f, 500.0f), 20.0f, "Hz");
+        addFloat (layout, channelId (ch, ids::lowRes),   n + "Low Cut Res", skewed (0.3f, 10.0f, 1.0f), 0.707f);
+        addFloat (layout, channelId (ch, ids::highCut),  n + "High Cut", skewed (20.0f, 20000.0f, 2000.0f), 20000.0f, "Hz");
+        addFloat (layout, channelId (ch, ids::highRes),  n + "High Cut Res", skewed (0.3f, 10.0f, 1.0f), 0.707f);
+    }
+
     for (int i = 0; i < numSampleLayers; ++i)
     {
         const auto n = "Layer " + juce::String (i + 1) + " ";
-        addBool   (layout, layerId (i, ids::on),         n + "On", i == 0);
         addFloat  (layout, layerId (i, ids::gain),       n + "Gain", Range (-60.0f, 12.0f, 0.1f), 0.0f, "dB");
         addFloat  (layout, layerId (i, ids::pan),        n + "Pan", Range (-1.0f, 1.0f, 0.01f), 0.0f);
         addFloat  (layout, layerId (i, ids::tune),       n + "Tune", Range (-24.0f, 24.0f, 1.0f), 0.0f, "st");
@@ -67,15 +79,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat  (layout, layerId (i, ids::hold),       n + "Hold", skewed (0.0f, 3000.0f, 200.0f), 3000.0f, "ms");
         addFloat  (layout, layerId (i, ids::decay),      n + "Decay", skewed (1.0f, 5000.0f, 400.0f), 1000.0f, "ms");
         addBool   (layout, layerId (i, ids::reverse),    n + "Reverse", false);
-        addChoice (layout, layerId (i, ids::filterType), n + "Filter", filterTypeNames(), 0);
-        addFloat  (layout, layerId (i, ids::cutoff),     n + "Cutoff", skewed (20.0f, 20000.0f, 1000.0f), 20000.0f, "Hz");
-        addFloat  (layout, layerId (i, ids::reso),       n + "Reso", skewed (0.3f, 10.0f, 1.0f), 0.707f);
         addFloat  (layout, layerId (i, ids::velSens),    n + "Velocity", Range (0.0f, 1.0f, 0.01f), 0.7f);
     }
 
     addBool   (layout, ids::synOn,         "Synth On", false);
     addFloat  (layout, ids::synGain,       "Synth Gain", Range (-60.0f, 12.0f, 0.1f), -6.0f, "dB");
     addFloat  (layout, ids::synPan,        "Synth Pan", Range (-1.0f, 1.0f, 0.01f), 0.0f);
+    addFloat  (layout, ids::synTune,       "Synth Tune", Range (-24.0f, 24.0f, 1.0f), 0.0f, "st");
     addChoice (layout, ids::synWave,       "Synth Wave", waveNames(), 0);
     addFloat  (layout, ids::synStartFreq,  "Synth Start Freq", skewed (20.0f, 2000.0f, 200.0f), 220.0f, "Hz");
     addFloat  (layout, ids::synEndFreq,    "Synth End Freq", skewed (20.0f, 500.0f, 60.0f), 50.0f, "Hz");

@@ -5,74 +5,309 @@ using namespace ds::ui;
 
 namespace
 {
-    const juce::Colour bgColour      { 0xff1b1e23 };
-    const juce::Colour panelColour   { 0xff262a31 };
-    const juce::Colour accentColour  { 0xffff8a3d };
-    const juce::Colour textColour    { 0xffdfe3ea };
-    const juce::Colour dimTextColour { 0xff8d94a0 };
+    // Palette
+    const juce::Colour darkBg      { 0xff26282c };
+    const juce::Colour stripTop    { 0xff3b3e43 };
+    const juce::Colour stripBottom { 0xff2a2c30 };
+    const juce::Colour lightTop    { 0xffeeeeee };
+    const juce::Colour lightBottom { 0xffcdcdcd };
+    const juce::Colour lightText   { 0xff3c3c3c };
+    const juce::Colour textColour  { 0xffdfe3ea };
+    const juce::Colour dimText     { 0xff9198a3 };
+    const juce::Colour wellColour  { 0xff1c1e21 };
+
+    const juce::Identifier styleProp ("dsStyle");
+    const juce::Identifier bipolarProp ("dsBipolar");
+    const char* audioWildcard = "*.wav;*.aif;*.aiff;*.flac;*.ogg";
 
     juce::Font uiFont (float size, bool bold = false)
     {
         return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
     }
 
-    const char* audioWildcard = "*.wav;*.aif;*.aiff;*.flac;*.ogg";
-}
-
-//==============================================================================
-Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name)
-{
-    slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 14);
-    slider.setColour (juce::Slider::rotarySliderFillColourId, accentColour);
-    slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    slider.setColour (juce::Slider::textBoxTextColourId, textColour);
-    addAndMakeVisible (slider);
-
-    label.setText (name, juce::dontSendNotification);
-    label.setJustificationType (juce::Justification::centred);
-    label.setFont (uiFont (11.0f));
-    label.setColour (juce::Label::textColourId, dimTextColour);
-    addAndMakeVisible (label);
-
-    attachment = std::make_unique<SliderAttachment> (state, paramId, slider);
-
-    // Compact value text with unit. Set after the attachment, which installs its own formatter.
-    juce::String unit;
-    if (auto* p = state.getParameter (paramId))
-    {
-        slider.setTooltip (p->getName (64));
-        unit = p->getLabel();
-    }
-    slider.textFromValueFunction = [unit] (double v)
+    // Compact value text with unit.
+    juce::String formatValue (double v, const juce::String& unit)
     {
         const double a = std::abs (v);
-        juce::String text;
         if (unit == "Hz" && a >= 1000.0)
             return juce::String (v / 1000.0, a >= 10000.0 ? 1 : 2) + " kHz";
         if (unit == "ms" && a >= 1000.0)
             return juce::String (v / 1000.0, 2) + " s";
+        juce::String text;
         if (a >= 100.0)      text = juce::String (juce::roundToInt (v));
         else if (a >= 10.0)  text = juce::String (v, 1);
         else                 text = juce::String (v, 2);
         return unit.isEmpty() ? text : text + " " + unit;
-    };
-    slider.updateText();
+    }
+
+    void installFormatter (juce::Slider& slider, juce::AudioProcessorValueTreeState& state, const juce::String& paramId)
+    {
+        juce::String unit;
+        if (auto* p = state.getParameter (paramId))
+        {
+            unit = p->getLabel();
+            slider.setTooltip (p->getName (64));
+            const auto range = state.getParameterRange (paramId);
+            slider.getProperties().set (bipolarProp, range.start < 0.0f && range.end > 0.0f);
+        }
+        slider.textFromValueFunction = [unit] (double v) { return formatValue (v, unit); };
+        slider.updateText();
+    }
+
+    // Meter mapping: -60 dB .. +6 dB -> 0 .. 1
+    float meterPosition (float level)
+    {
+        const float db = juce::Decibels::gainToDecibels (level, -60.0f);
+        return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 66.0f);
+    }
+
+    void drawMeterBar (juce::Graphics& g, juce::Rectangle<float> r, float level, juce::Colour colour)
+    {
+        g.setColour (wellColour);
+        g.fillRect (r);
+        const float h = r.getHeight() * meterPosition (level);
+        g.setColour (colour);
+        g.fillRect (r.removeFromBottom (h));
+    }
+}
+
+juce::Colour ds::ui::channelColour (int channel)
+{
+    static const juce::Colour colours[] = { juce::Colour (0xffe2566b), juce::Colour (0xffe9a04f),
+                                            juce::Colour (0xff50c6b6), juce::Colour (0xff6aa3ea) };
+    return colours[juce::jlimit (0, 3, channel)];
+}
+
+//==============================================================================
+DrumLookAndFeel::DrumLookAndFeel()
+{
+    setColourScheme (getDarkColourScheme());
+    setColour (juce::TextButton::buttonColourId, juce::Colour (0xff3a3d42));
+    setColour (juce::TextButton::textColourOffId, textColour);
+    setColour (juce::ComboBox::backgroundColourId, wellColour);
+    setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff4a4e55));
+    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff2c2f34));
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff6aa3ea));
+    setColour (juce::TabbedButtonBar::tabOutlineColourId, juce::Colour (0xff17181a));
+    setColour (juce::TabbedComponent::outlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xff2c2f34));
+    setColour (juce::BubbleComponent::backgroundColourId, juce::Colour (0xff2c2f34));
+    setColour (juce::BubbleComponent::outlineColourId, juce::Colour (0xff6aa3ea));
+}
+
+void DrumLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                                        float startAngle, float endAngle, juce::Slider& slider)
+{
+    const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (2.0f);
+    const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+    const auto centre = bounds.getCentre();
+    const float angle = startAngle + pos * (endAngle - startAngle);
+    const auto accent = slider.findColour (juce::Slider::rotarySliderFillColourId);
+
+    // Track and value arc
+    const float arcRadius = radius - 2.0f;
+    juce::Path track;
+    track.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
+    g.setColour (juce::Colour (0xff15161a).withAlpha (0.6f));
+    g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    const bool bipolar = slider.getProperties()[bipolarProp];
+    const float from = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
+    if (std::abs (angle - from) > 0.01f)
+    {
+        juce::Path value;
+        value.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f,
+                             juce::jmin (from, angle), juce::jmax (from, angle), true);
+        g.setColour (accent);
+        g.strokePath (value, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    // Metal body
+    const float bodyR = radius * 0.70f;
+    const auto body = juce::Rectangle<float> (bodyR * 2.0f, bodyR * 2.0f).withCentre (centre);
+    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.fillEllipse (body.translated (0.0f, 1.5f));
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff2f2f2), centre.x, body.getY(),
+                                             juce::Colour (0xff9da0a5), centre.x, body.getBottom(), false));
+    g.fillEllipse (body);
+    g.setColour (juce::Colour (0xff6c6f74));
+    g.drawEllipse (body, 1.0f);
+
+    // Pointer
+    juce::Path pointer;
+    pointer.addRoundedRectangle (-1.3f, -bodyR + 2.0f, 2.6f, bodyR * 0.62f, 1.0f);
+    g.setColour (juce::Colour (0xff2b2d31));
+    g.fillPath (pointer, juce::AffineTransform::rotation (angle).translated (centre.x, centre.y));
+}
+
+void DrumLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float minPos,
+                                        float maxPos, juce::Slider::SliderStyle style, juce::Slider& slider)
+{
+    const auto styleName = slider.getProperties()[styleProp].toString();
+    const auto accent = slider.findColour (juce::Slider::thumbColourId);
+    const auto r = juce::Rectangle<int> (x, y, w, h).toFloat();
+
+    if (styleName == "fader")
+    {
+        const auto slot = juce::Rectangle<float> (5.0f, r.getHeight() + 8.0f).withCentre (r.getCentre());
+        g.setColour (wellColour);
+        g.fillRoundedRectangle (slot, 2.0f);
+        // Unity gain mark
+        const float unityY = (float) slider.getPositionOfValue (0.0);
+        g.setColour (dimText);
+        g.drawHorizontalLine ((int) unityY, r.getCentreX() - 14.0f, r.getCentreX() - 6.0f);
+
+        const auto cap = juce::Rectangle<float> (24.0f, 34.0f).withCentre ({ r.getCentreX(), pos });
+        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        g.fillRoundedRectangle (cap.translated (0.0f, 2.0f), 2.5f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff5a5e64), cap.getX(), cap.getY(),
+                                                 juce::Colour (0xff2e3034), cap.getX(), cap.getBottom(), false));
+        g.fillRoundedRectangle (cap, 2.5f);
+        g.setColour (juce::Colour (0xffe8e8e8));
+        g.fillRect (cap.getX() + 2.0f, pos - 1.0f, cap.getWidth() - 4.0f, 2.0f);
+        return;
+    }
+
+    if (styleName == "filter")
+    {
+        // Thin track with tick marks; round coloured thumb with a white line.
+        g.setColour (juce::Colour (0xffb5b5b5));
+        for (int i = 0; i <= 10; ++i)
+        {
+            const float ty = r.getY() + r.getHeight() * (float) i / 10.0f;
+            g.drawHorizontalLine ((int) ty, r.getCentreX() - 8.0f, r.getCentreX() - 4.0f);
+        }
+        g.setColour (juce::Colour (0xffa8a8a8));
+        g.fillRoundedRectangle (juce::Rectangle<float> (3.0f, r.getHeight()).withCentre (r.getCentre()), 1.5f);
+
+        const auto thumb = juce::Rectangle<float> (24.0f, 24.0f).withCentre ({ r.getCentreX(), pos });
+        g.setColour (juce::Colours::black.withAlpha (0.25f));
+        g.fillEllipse (thumb.translated (0.0f, 2.0f));
+        g.setColour (juce::Colours::white);
+        g.fillEllipse (thumb);
+        g.setGradientFill (juce::ColourGradient (accent.brighter (0.3f), thumb.getCentreX(), thumb.getY(),
+                                                 accent.darker (0.3f), thumb.getCentreX(), thumb.getBottom(), false));
+        g.fillEllipse (thumb.reduced (2.5f));
+        g.setColour (juce::Colours::white);
+        g.fillRect (thumb.getX() + 3.0f, pos - 1.0f, thumb.getWidth() - 6.0f, 2.0f);
+        return;
+    }
+
+    if (style == juce::Slider::LinearBar)
+    {
+        // Value pill
+        auto pill = r.reduced (1.0f);
+        const float radius = pill.getHeight() * 0.5f;
+        g.setColour (wellColour);
+        g.fillRoundedRectangle (pill, radius);
+        const float fraction = (pos - (float) x) / (float) juce::jmax (1, w);
+        g.setColour (accent.withAlpha (0.18f));
+        g.saveState();
+        g.reduceClipRegion (pill.withWidth (pill.getWidth() * juce::jlimit (0.0f, 1.0f, fraction)).toNearestInt());
+        g.fillRoundedRectangle (pill, radius);
+        g.restoreState();
+        g.setColour (accent);
+        g.drawRoundedRectangle (pill, radius, 1.5f);
+        return;
+    }
+
+    LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, minPos, maxPos, style, slider);
+}
+
+juce::Label* DrumLookAndFeel::createSliderTextBox (juce::Slider& slider)
+{
+    auto* l = LookAndFeel_V4::createSliderTextBox (slider);
+    l->setFont (uiFont (11.0f, true));
+    return l;
+}
+
+void DrumLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool highlighted, bool)
+{
+    // Power symbol
+    const auto r = button.getLocalBounds().toFloat();
+    const float size = juce::jmin (r.getWidth(), r.getHeight()) - 4.0f;
+    const auto c = r.getCentre();
+    const auto colour = button.getToggleState() ? button.findColour (juce::ToggleButton::tickColourId)
+                                                : button.findColour (juce::ToggleButton::tickDisabledColourId);
+    juce::Path p;
+    const float rad = size * 0.38f;
+    p.addCentredArc (c.x, c.y + 1.0f, rad, rad, 0.0f, 0.6f, juce::MathConstants<float>::twoPi - 0.6f, true);
+    p.startNewSubPath (c.x, c.y - rad - 1.5f);
+    p.lineTo (c.x, c.y);
+    g.setColour (highlighted ? colour.brighter (0.2f) : colour);
+    g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+void DrumLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour& background,
+                                            bool highlighted, bool down)
+{
+    auto r = button.getLocalBounds().toFloat().reduced (0.5f);
+    auto colour = button.getToggleState() ? button.findColour (juce::TextButton::buttonOnColourId) : background;
+    if (down)             colour = colour.darker (0.2f);
+    else if (highlighted) colour = colour.brighter (0.1f);
+    g.setGradientFill (juce::ColourGradient (colour.brighter (0.08f), 0.0f, r.getY(),
+                                             colour.darker (0.12f), 0.0f, r.getBottom(), false));
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setColour (juce::Colour (0xff17181a));
+    g.drawRoundedRectangle (r, 3.0f, 1.0f);
+}
+
+juce::Font DrumLookAndFeel::getTextButtonFont (juce::TextButton&, int buttonHeight)
+{
+    return uiFont (juce::jmin (13.0f, (float) buttonHeight * 0.6f), true);
+}
+
+//==============================================================================
+Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name,
+            juce::Colour colour, bool show, juce::Colour labelColour)
+    : showValue (show)
+{
+    slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    slider.setColour (juce::Slider::rotarySliderFillColourId, colour);
+    slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    slider.setColour (juce::Slider::textBoxTextColourId, labelColour);
+    slider.setTextBoxStyle (showValue ? juce::Slider::TextBoxBelow : juce::Slider::NoTextBox, false, 70, 14);
+    if (! showValue)
+        slider.setPopupDisplayEnabled (true, true, nullptr);
+    addAndMakeVisible (slider);
+
+    label.setText (name.toUpperCase(), juce::dontSendNotification);
+    label.setJustificationType (juce::Justification::centred);
+    label.setFont (uiFont (10.5f, true));
+    label.setColour (juce::Label::textColourId, labelColour);
+    label.setInterceptsMouseClicks (false, false);
+    addAndMakeVisible (label);
+
+    attachment = std::make_unique<SliderAttachment> (state, paramId, slider);
+    installFormatter (slider, state, paramId);
 }
 
 void Knob::resized()
 {
     auto r = getLocalBounds();
-    label.setBounds (r.removeFromTop (13));
-    slider.setBounds (r.withTrimmedBottom (4));
+    label.setBounds (r.removeFromBottom (13));
+    slider.setBounds (r);
 }
 
-Toggle::Toggle (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name)
-    : juce::ToggleButton (name)
+ParamButton::ParamButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramId,
+                          const juce::String& buttonText, juce::Colour onColour)
+    : juce::TextButton (buttonText)
 {
-    setColour (juce::ToggleButton::tickColourId, accentColour);
-    setColour (juce::ToggleButton::textColourId, textColour);
+    setClickingTogglesState (true);
+    setColour (juce::TextButton::buttonOnColourId, onColour);
+    setColour (juce::TextButton::textColourOnId, juce::Colour (0xff1c1e21));
     attachment = std::make_unique<ButtonAttachment> (state, paramId, *this);
+    if (auto* p = state.getParameter (paramId))
+        setTooltip (p->getName (64));
+}
+
+PowerButton::PowerButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, juce::Colour colour)
+{
+    setColour (juce::ToggleButton::tickColourId, colour);
+    setColour (juce::ToggleButton::tickDisabledColourId, juce::Colour (0xff8a8a8a));
+    attachment = std::make_unique<ButtonAttachment> (state, paramId, *this);
+    if (auto* p = state.getParameter (paramId))
+        setTooltip (p->getName (64));
 }
 
 Choice::Choice (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::StringArray& items)
@@ -82,176 +317,161 @@ Choice::Choice (juce::AudioProcessorValueTreeState& state, const juce::String& p
 }
 
 //==============================================================================
-Section::Section (juce::String t) : title (std::move (t)) {}
-
-void Section::paint (juce::Graphics& g)
+ChannelStrip::ChannelStrip (DrumStaplerProcessor& p, int ch)
+    : processor (p), channel (ch), colour (channelColour (ch)),
+      muteButton (p.apvts, channelId (ch, ids::mute), "M", juce::Colour (0xffd9d9d9)),
+      soloButton (p.apvts, channelId (ch, ids::solo), "S", juce::Colour (0xfff0d060)),
+      panKnob (p.apvts, channelId (ch, ids::pan), "Pan", channelColour (ch), false, dimText),
+      tuneKnob (p.apvts, channelId (ch, ids::tune), "Tune", channelColour (ch), false, dimText)
 {
-    auto r = getLocalBounds().toFloat().reduced (2.0f);
-    g.setColour (panelColour);
-    g.fillRoundedRectangle (r, 6.0f);
-    g.setColour (accentColour);
-    g.setFont (uiFont (13.0f, true));
-    g.drawText (title, getLocalBounds().reduced (10, 6).removeFromTop (16), juce::Justification::topLeft);
+    fader.setSliderStyle (juce::Slider::LinearVertical);
+    fader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    fader.setPopupDisplayEnabled (true, true, nullptr);
+    fader.getProperties().set (styleProp, "fader");
+    addAndMakeVisible (fader);
+    faderAttachment = std::make_unique<SliderAttachment> (p.apvts, channelId (ch, ids::gain), fader);
+    installFormatter (fader, p.apvts, channelId (ch, ids::gain));
+
+    addAndMakeVisible (muteButton);
+    addAndMakeVisible (soloButton);
+    addAndMakeVisible (panKnob);
+    addAndMakeVisible (tuneKnob);
+
+    nameLabel.setJustificationType (juce::Justification::centred);
+    nameLabel.setFont (uiFont (12.0f, true));
+    nameLabel.setColour (juce::Label::textColourId, colour);
+    nameLabel.setColour (juce::Label::backgroundColourId, wellColour);
+    nameLabel.setColour (juce::Label::outlineColourId, juce::Colour (0xff17181a));
+    addAndMakeVisible (nameLabel);
+
+    if (isSynth())
+    {
+        synthPower = std::make_unique<PowerButton> (p.apvts, ids::synOn, colour);
+        waveChoice = std::make_unique<Choice> (p.apvts, ids::synWave, waveNames());
+        addAndMakeVisible (*synthPower);
+        addAndMakeVisible (*waveChoice);
+        nameLabel.setText ("DRUM SYNTH", juce::dontSendNotification);
+    }
+    else
+    {
+        for (auto* b : { &browseButton, &prevButton, &nextButton, &randomButton })
+            addAndMakeVisible (b);
+        browseButton.onClick = [this] { chooseFile(); };
+        prevButton.onClick   = [this] { step (-1); };
+        nextButton.onClick   = [this] { step (+1); };
+        randomButton.onClick = [this] { randomSample(); };
+        browseButton.setTooltip ("Load a sample (or drop a file on this channel)");
+        prevButton.setTooltip ("Previous sample in the folder");
+        nextButton.setTooltip ("Next sample in the folder");
+        randomButton.setTooltip ("Random sample from the folder");
+        nameLabel.setTooltip ("Right-click to remove the sample");
+        nameLabel.addMouseListener (this, false);
+        refresh();
+    }
 }
 
-Knob& Section::addKnob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name)
-{
-    auto* k = knobs.add (new Knob (state, paramId, name));
-    addAndMakeVisible (k);
-    return *k;
-}
-
-juce::Rectangle<int> Section::contentArea() const
-{
-    auto r = getLocalBounds().reduced (8);
-    r.removeFromTop (20);
-    return r;
-}
-
-void Section::layoutKnobs (juce::Rectangle<int> area, int columns)
-{
-    if (knobs.isEmpty())
-        return;
-    const int rows = (knobs.size() + columns - 1) / columns;
-    const int w = area.getWidth() / columns;
-    const int h = juce::jmin (88, area.getHeight() / rows);
-    for (int i = 0; i < knobs.size(); ++i)
-        knobs[i]->setBounds (area.getX() + (i % columns) * w, area.getY() + (i / columns) * h, w, h);
-}
-
-//==============================================================================
-void WaveformView::paint (juce::Graphics& g)
+void ChannelStrip::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    g.setColour (bgColour);
-    g.fillRoundedRectangle (r, 4.0f);
+    g.setGradientFill (juce::ColourGradient (stripTop, 0.0f, 0.0f, stripBottom, 0.0f, r.getBottom(), false));
+    g.fillRect (r);
+    g.setColour (juce::Colour (0xff1b1c1f));
+    g.drawVerticalLine (getWidth() - 1, 0.0f, r.getBottom());
 
-    if (sample == nullptr || sample->peaks.empty())
-    {
-        g.setColour (dimTextColour);
-        g.setFont (uiFont (11.0f));
-        g.drawText ("Drop a sample here", getLocalBounds(), juce::Justification::centred);
-        return;
-    }
-
-    g.setColour (accentColour.withAlpha (0.8f));
-    const auto n = sample->peaks.size();
-    const float binW = r.getWidth() / (float) n;
-    const float mid = r.getCentreY();
-    for (size_t i = 0; i < n; ++i)
-    {
-        const float h = sample->peaks[i] * (r.getHeight() * 0.5f - 2.0f);
-        g.fillRect (r.getX() + (float) i * binW, mid - h, juce::jmax (1.0f, binW), juce::jmax (1.0f, 2.0f * h));
-    }
+    // Fader well and meters
+    const auto f = fader.getBounds().toFloat();
+    const auto well = f.expanded (16.0f, 8.0f);
+    g.setColour (juce::Colour (0xff202225));
+    g.fillRoundedRectangle (well, 3.0f);
+    drawMeterBar (g, { well.getX() + 3.0f, f.getY(), 5.0f, f.getHeight() }, meterLevel, colour);
+    drawMeterBar (g, { well.getRight() - 8.0f, f.getY(), 5.0f, f.getHeight() }, meterLevel, colour);
 }
 
-//==============================================================================
-SampleLayerPanel::SampleLayerPanel (DrumStaplerProcessor& p, int layerIndex)
-    : Section ("Layer " + juce::String (layerIndex + 1)),
-      processor (p), layer (layerIndex),
-      onButton (p.apvts, layerId (layerIndex, ids::on), "On"),
-      filterChoice (p.apvts, layerId (layerIndex, ids::filterType), filterTypeNames()),
-      reverseButton (p.apvts, layerId (layerIndex, ids::reverse), "Reverse")
+void ChannelStrip::paintOverChildren (juce::Graphics& g)
 {
-    addAndMakeVisible (onButton);
-
-    fileLabel.setFont (uiFont (12.0f));
-    fileLabel.setColour (juce::Label::textColourId, textColour);
-    fileLabel.setColour (juce::Label::backgroundColourId, bgColour);
-    addAndMakeVisible (fileLabel);
-
-    for (auto* b : { &loadButton, &prevButton, &nextButton, &clearButton })
-        addAndMakeVisible (b);
-    loadButton.onClick  = [this] { chooseFile(); };
-    prevButton.onClick  = [this] { step (-1); };
-    nextButton.onClick  = [this] { step (+1); };
-    clearButton.onClick = [this] { processor.clearLayer (layer); };
-    prevButton.setTooltip ("Previous sample in the folder");
-    nextButton.setTooltip ("Next sample in the folder");
-
-    addAndMakeVisible (waveform);
-    addAndMakeVisible (filterChoice);
-    addAndMakeVisible (reverseButton);
-
-    auto& s = p.apvts;
-    addKnob (s, layerId (layer, ids::gain),    "Gain");
-    addKnob (s, layerId (layer, ids::pan),     "Pan");
-    addKnob (s, layerId (layer, ids::tune),    "Tune");
-    addKnob (s, layerId (layer, ids::fine),    "Fine");
-    addKnob (s, layerId (layer, ids::start),   "Start");
-    addKnob (s, layerId (layer, ids::offset),  "Offset");
-    addKnob (s, layerId (layer, ids::attack),  "Attack");
-    addKnob (s, layerId (layer, ids::hold),    "Hold");
-    addKnob (s, layerId (layer, ids::decay),   "Decay");
-    addKnob (s, layerId (layer, ids::velSens), "Velocity");
-    addKnob (s, layerId (layer, ids::cutoff),  "Cutoff");
-    addKnob (s, layerId (layer, ids::reso),    "Reso");
-
-    refresh();
-}
-
-void SampleLayerPanel::paint (juce::Graphics& g)
-{
-    Section::paint (g);
     if (dragOver)
     {
-        g.setColour (accentColour);
-        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f), 6.0f, 2.0f);
+        g.setColour (colour);
+        g.drawRect (getLocalBounds(), 2);
     }
 }
 
-void SampleLayerPanel::resized()
+void ChannelStrip::resized()
 {
-    auto r = getLocalBounds().reduced (8);
-    auto header = r.removeFromTop (20);
-    onButton.setBounds (header.removeFromRight (60));
+    auto r = getLocalBounds();
+    const int cx = r.getCentreX();
+    fader.setBounds (cx - 14, 18, 28, 110);
+    muteButton.setBounds (cx - 23, 140, 22, 18);
+    soloButton.setBounds (cx + 1, 140, 22, 18);
+    panKnob.setBounds (cx - 62, 164, 58, 62);
+    tuneKnob.setBounds (cx + 4, 164, 58, 62);
 
-    r.removeFromTop (4);
-    auto fileRow = r.removeFromTop (22);
-    clearButton.setBounds (fileRow.removeFromRight (24));
-    nextButton.setBounds (fileRow.removeFromRight (24));
-    prevButton.setBounds (fileRow.removeFromRight (24));
-    loadButton.setBounds (fileRow.removeFromRight (44));
-    fileLabel.setBounds (fileRow.withTrimmedRight (4));
-
-    r.removeFromTop (4);
-    waveform.setBounds (r.removeFromTop (46));
-    r.removeFromTop (4);
-    auto optRow = r.removeFromTop (22);
-    filterChoice.setBounds (optRow.removeFromLeft (optRow.getWidth() / 2).withTrimmedRight (4));
-    reverseButton.setBounds (optRow);
-    r.removeFromTop (4);
-    layoutKnobs (r, 4);
+    auto nav = juce::Rectangle<int> (12, 232, r.getWidth() - 24, 20);
+    if (isSynth())
+    {
+        synthPower->setBounds (nav.removeFromLeft (24));
+        nav.removeFromLeft (4);
+        waveChoice->setBounds (nav);
+    }
+    else
+    {
+        const int w = (nav.getWidth() - 6) / 4;
+        browseButton.setBounds (nav.removeFromLeft (w));  nav.removeFromLeft (2);
+        prevButton.setBounds (nav.removeFromLeft (w));    nav.removeFromLeft (2);
+        nextButton.setBounds (nav.removeFromLeft (w));    nav.removeFromLeft (2);
+        randomButton.setBounds (nav);
+    }
+    nameLabel.setBounds (12, 255, r.getWidth() - 24, 20);
 }
 
-void SampleLayerPanel::refresh()
+void ChannelStrip::refresh()
 {
-    auto data = processor.getLayerSample (layer);
-    waveform.setSample (data);
-    fileLabel.setText (data != nullptr ? data->file.getFileName() : "(no sample)", juce::dontSendNotification);
-    fileLabel.setTooltip (data != nullptr ? data->file.getFullPathName() : juce::String());
+    if (isSynth())
+        return;
+    auto data = processor.getLayerSample (channel);
+    nameLabel.setText (data != nullptr ? data->file.getFileNameWithoutExtension().toUpperCase() : "NO SAMPLE",
+                       juce::dontSendNotification);
+    nameLabel.setTooltip (data != nullptr ? data->file.getFullPathName() + "\nRight-click to remove the sample"
+                                          : "Drop a sample on this channel");
 }
 
-bool SampleLayerPanel::isInterestedInFileDrag (const juce::StringArray& files)
+void ChannelStrip::mouseDown (const juce::MouseEvent& e)
 {
+    if (! isSynth() && e.eventComponent == &nameLabel && e.mods.isPopupMenu())
+        processor.clearLayer (channel);
+}
+
+void ChannelStrip::setMeterLevel (float level)
+{
+    if (std::abs (meterPosition (level) - meterPosition (meterLevel)) > 0.002f)
+    {
+        meterLevel = level;
+        repaint (fader.getBounds().expanded (18, 10));
+    }
+}
+
+bool ChannelStrip::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    if (isSynth())
+        return false;
     for (const auto& f : files)
         if (isSupportedAudioFile (juce::File (f)))
             return true;
     return false;
 }
 
-void SampleLayerPanel::filesDropped (const juce::StringArray& files, int, int)
+void ChannelStrip::filesDropped (const juce::StringArray& files, int, int)
 {
     dragOver = false;
     for (const auto& f : files)
-        if (processor.loadSampleIntoLayer (layer, juce::File (f)))
+        if (processor.loadSampleIntoLayer (channel, juce::File (f)))
             break;
     repaint();
 }
 
-void SampleLayerPanel::step (int direction)
+void ChannelStrip::step (int direction)
 {
-    auto data = processor.getLayerSample (layer);
+    auto data = processor.getLayerSample (channel);
     const auto folder = data != nullptr ? data->file.getParentDirectory() : processor.getLibraryFolder();
     const auto files = listAudioFilesInFolder (folder);
     if (files.isEmpty())
@@ -260,107 +480,204 @@ void SampleLayerPanel::step (int direction)
     int index = data != nullptr ? files.indexOf (data->file) : -1;
     index = index < 0 ? (direction > 0 ? 0 : files.size() - 1)
                       : (index + direction + files.size()) % files.size();
-    processor.loadSampleIntoLayer (layer, files[index]);
+    processor.loadSampleIntoLayer (channel, files[index]);
 }
 
-void SampleLayerPanel::chooseFile()
+void ChannelStrip::randomSample()
 {
-    auto data = processor.getLayerSample (layer);
+    auto data = processor.getLayerSample (channel);
+    const auto folder = data != nullptr ? data->file.getParentDirectory() : processor.getLibraryFolder();
+    const auto files = listAudioFilesInFolder (folder);
+    if (! files.isEmpty())
+        processor.loadSampleIntoLayer (channel, files[juce::Random::getSystemRandom().nextInt (files.size())]);
+}
+
+void ChannelStrip::chooseFile()
+{
+    auto data = processor.getLayerSample (channel);
     const auto start = data != nullptr ? data->file.getParentDirectory() : processor.getLibraryFolder();
-    chooser = std::make_unique<juce::FileChooser> ("Choose a sample for layer " + juce::String (layer + 1), start, audioWildcard);
+    chooser = std::make_unique<juce::FileChooser> ("Choose a sample for layer " + juce::String (channel + 1), start, audioWildcard);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& fc)
                           {
                               const auto file = fc.getResult();
-                              if (file.existsAsFile() && ! processor.loadSampleIntoLayer (layer, file))
+                              if (file.existsAsFile() && ! processor.loadSampleIntoLayer (channel, file))
                                   juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                                           "DrumStapler", "Cannot read this file:\n" + file.getFullPathName());
                           });
 }
 
 //==============================================================================
-SynthPanel::SynthPanel (DrumStaplerProcessor& p)
-    : Section ("Drum Synth"),
-      onButton (p.apvts, ids::synOn, "On"),
-      waveChoice (p.apvts, ids::synWave, waveNames())
+FilterStrip::FilterStrip (DrumStaplerProcessor& p, int ch)
+    : colour (channelColour (ch)),
+      power (p.apvts, channelId (ch, ids::filterOn), channelColour (ch).darker (0.2f)),
+      lowRes (p.apvts, channelId (ch, ids::lowRes), "Rez", channelColour (ch), false, lightText),
+      highRes (p.apvts, channelId (ch, ids::highRes), "Rez", channelColour (ch), false, lightText)
 {
-    addAndMakeVisible (onButton);
-    addAndMakeVisible (waveChoice);
+    power.setColour (juce::ToggleButton::tickDisabledColourId, juce::Colour (0xff9a9a9a));
+    addAndMakeVisible (power);
 
-    auto& s = p.apvts;
-    addKnob (s, ids::synGain,       "Gain");
-    addKnob (s, ids::synPan,        "Pan");
-    addKnob (s, ids::synStartFreq,  "Start Hz");
-    addKnob (s, ids::synEndFreq,    "End Hz");
-    addKnob (s, ids::synPitchDecay, "Pitch Dcy");
-    addKnob (s, ids::synAttack,     "Attack");
-    addKnob (s, ids::synDecay,      "Decay");
-    addKnob (s, ids::synOffset,     "Offset");
-    addKnob (s, ids::synNoise,      "Noise");
-    addKnob (s, ids::synNoiseDecay, "Noise Dcy");
-    addKnob (s, ids::synNoiseTone,  "Noise Tone");
-    addKnob (s, ids::synClick,      "Click");
-    addKnob (s, ids::synDrive,      "Drive");
-    addKnob (s, ids::synVelSens,    "Velocity");
+    for (auto* s : { &lowSlider, &highSlider })
+    {
+        s->setSliderStyle (juce::Slider::LinearVertical);
+        s->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        s->setPopupDisplayEnabled (true, true, nullptr);
+        s->getProperties().set (styleProp, "filter");
+        s->setColour (juce::Slider::thumbColourId, colour);
+        addAndMakeVisible (s);
+    }
+    lowAttachment = std::make_unique<SliderAttachment> (p.apvts, channelId (ch, ids::lowCut), lowSlider);
+    highAttachment = std::make_unique<SliderAttachment> (p.apvts, channelId (ch, ids::highCut), highSlider);
+    installFormatter (lowSlider, p.apvts, channelId (ch, ids::lowCut));
+    installFormatter (highSlider, p.apvts, channelId (ch, ids::highCut));
+
+    addAndMakeVisible (lowRes);
+    addAndMakeVisible (highRes);
 }
 
-void SynthPanel::resized()
+void FilterStrip::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().reduced (8);
-    auto header = r.removeFromTop (20);
-    onButton.setBounds (header.removeFromRight (60));
-    r.removeFromTop (4);
-    waveChoice.setBounds (r.removeFromTop (22));
-    r.removeFromTop (4);
-    layoutKnobs (r, 4);
+    auto r = getLocalBounds().toFloat();
+    g.setGradientFill (juce::ColourGradient (lightTop, 0.0f, 0.0f, lightBottom, 0.0f, r.getBottom(), false));
+    g.fillRect (r);
+    g.setColour (juce::Colour (0xffb8b8b8));
+    g.drawVerticalLine (getWidth() - 1, 0.0f, r.getBottom());
+
+    g.setColour (power.getToggleState() ? lightText : juce::Colour (0xff9a9a9a));
+    g.setFont (uiFont (15.0f, true));
+    g.drawText ("FILTERS", power.getRight() + 6, 10, 100, 22, juce::Justification::centredLeft);
+
+    g.setColour (lightText);
+    g.setFont (uiFont (10.5f, true));
+    g.drawText ("LOW", lowSlider.getBounds().withY (lowSlider.getBottom() + 4).withHeight (14), juce::Justification::centred);
+    g.drawText ("HI", highSlider.getBounds().withY (highSlider.getBottom() + 4).withHeight (14), juce::Justification::centred);
+}
+
+void FilterStrip::resized()
+{
+    const int w = getWidth();
+    power.setBounds (14, 10, 22, 22);
+    lowSlider.setBounds (w / 4 - 15, 50, 30, 150);
+    highSlider.setBounds (3 * w / 4 - 15, 50, 30, 150);
+    lowRes.setBounds (w / 4 - 30, 222, 60, 58);
+    highRes.setBounds (3 * w / 4 - 30, 222, 60, 58);
 }
 
 //==============================================================================
-ScatterPanel::ScatterPanel (DrumStaplerProcessor& p) : Section ("Scatter")
+ChannelGridPage::ChannelGridPage (DrumStaplerProcessor& p, std::vector<Row> r) : rows (std::move (r))
 {
-    auto& s = p.apvts;
-    addKnob (s, ids::scTime,   "Time");
-    addKnob (s, ids::scSpread, "Spread");
-    addKnob (s, ids::scGain,   "Level");
-    addKnob (s, ids::scPitch,  "Pitch");
+    for (int row = 0; row < (int) rows.size(); ++row)
+    {
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            const auto& id = rows[(size_t) row].paramIds[(size_t) ch];
+            if (id.isEmpty() || p.apvts.getParameter (id) == nullptr)
+                continue;
+
+            juce::Component* comp = nullptr;
+            if (rows[(size_t) row].isToggle)
+            {
+                auto* b = toggles.add (new juce::TextButton (rows[(size_t) row].label.toUpperCase()));
+                b->setClickingTogglesState (true);
+                b->setColour (juce::TextButton::buttonOnColourId, channelColour (ch));
+                b->setColour (juce::TextButton::textColourOnId, wellColour);
+                buttonAttachments.add (new ButtonAttachment (p.apvts, id, *b));
+                comp = b;
+            }
+            else
+            {
+                auto* s = pills.add (new juce::Slider (juce::Slider::LinearBar, juce::Slider::TextBoxAbove));
+                s->setColour (juce::Slider::thumbColourId, channelColour (ch));
+                s->setColour (juce::Slider::textBoxTextColourId, channelColour (ch));
+                s->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+                s->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+                s->setVelocityBasedMode (false);
+                sliderAttachments.add (new SliderAttachment (p.apvts, id, *s));
+                installFormatter (*s, p.apvts, id);
+                comp = s;
+            }
+            addAndMakeVisible (comp);
+            cells.push_back ({ comp, { row, ch } });
+        }
+    }
 }
 
-void ScatterPanel::resized() { layoutKnobs (contentArea(), 2); }
-
-//==============================================================================
-FxPanel::FxPanel (DrumStaplerProcessor& p) : Section ("FX")
+void ChannelGridPage::paint (juce::Graphics& g)
 {
-    auto& s = p.apvts;
-    addKnob (s, ids::fxDrive,      "Drive");
-    addKnob (s, ids::fxDriveMix,   "Drive Mix");
-    addKnob (s, ids::fxLow,        "Low");
-    addKnob (s, ids::fxMid,        "Mid");
-    addKnob (s, ids::fxMidFreq,    "Mid Freq");
-    addKnob (s, ids::fxHigh,       "High");
-    addKnob (s, ids::fxCompThr,    "Threshold");
-    addKnob (s, ids::fxCompRatio,  "Ratio");
-    addKnob (s, ids::fxCompAtk,    "Attack");
-    addKnob (s, ids::fxCompRel,    "Release");
-    addKnob (s, ids::fxCompMakeup, "Makeup");
-    addKnob (s, ids::fxCompMix,    "Comp Mix");
+    g.fillAll (darkBg);
+    auto area = getLocalBounds().reduced (14, 10);
+    g.setColour (wellColour);
+    g.fillRoundedRectangle (area.toFloat(), 6.0f);
+
+    const int labelW = 110;
+    const int rowH = juce::jmin (30, (area.getHeight() - 10) / juce::jmax (1, (int) rows.size()));
+    g.setFont (uiFont (11.0f, true));
+    for (int row = 0; row < (int) rows.size(); ++row)
+    {
+        g.setColour (juce::Colour (0xff6aa3ea).withAlpha (0.85f));
+        g.drawText (rows[(size_t) row].label.toUpperCase(),
+                    area.getRight() - labelW, area.getY() + 5 + row * rowH, labelW - 12, rowH,
+                    juce::Justification::centredLeft);
+    }
 }
 
-void FxPanel::resized() { layoutKnobs (contentArea(), 6); }
+void ChannelGridPage::resized()
+{
+    auto area = getLocalBounds().reduced (14, 10);
+    const int labelW = 110;
+    const int colW = (area.getWidth() - labelW - 10) / numChannels;
+    const int rowH = juce::jmin (30, (area.getHeight() - 10) / juce::jmax (1, (int) rows.size()));
+    for (auto& [comp, cell] : cells)
+        comp->setBounds (area.getX() + 10 + cell.y * colW + 6, area.getY() + 5 + cell.x * rowH + 3, colW - 12, rowH - 6);
+}
 
 //==============================================================================
-PumpPanel::PumpPanel (DrumStaplerProcessor& p)
-    : Section ("Pump"), processor (p),
+KnobPage::KnobPage (DrumStaplerProcessor& p, std::vector<std::pair<juce::String, juce::String>> list, int cols)
+    : columns (cols)
+{
+    for (auto& [id, name] : list)
+        addAndMakeVisible (knobs.add (new Knob (p.apvts, id, name, juce::Colour (0xff6aa3ea), true, textColour)));
+}
+
+void KnobPage::paint (juce::Graphics& g)
+{
+    g.fillAll (darkBg);
+    g.setColour (wellColour);
+    g.fillRoundedRectangle (getLocalBounds().reduced (14, 10).toFloat(), 6.0f);
+}
+
+void KnobPage::resized()
+{
+    auto area = getLocalBounds().reduced (22, 16);
+    extraArea = area.removeFromLeft (leftWidth);
+    if (knobs.isEmpty())
+        return;
+    const int rows = (knobs.size() + columns - 1) / columns;
+    const int w = area.getWidth() / columns;
+    const int h = juce::jmin (90, area.getHeight() / rows);
+    const int y0 = area.getY() + (area.getHeight() - rows * h) / 2;
+    for (int i = 0; i < knobs.size(); ++i)
+        knobs[i]->setBounds (area.getX() + (i % columns) * w, y0 + (i / columns) * h, w, h);
+}
+
+//==============================================================================
+PumpPage::PumpPage (DrumStaplerProcessor& p)
+    : KnobPage (p, { { ids::pDelayFb, "Feedback" }, { ids::pDelayTone, "Tone" }, { ids::pDelayMix, "Delay Mix" },
+                     { ids::pDuck, "Duck" }, { ids::pDuckRel, "Duck Rel" }, { ids::pRoomSize, "Size" },
+                     { ids::pRoomDamp, "Damp" }, { ids::pRoomMix, "Room Mix" } }, 4),
+      processor (p),
       syncChoice (p.apvts, ids::pDelaySync, delaySyncNames())
 {
-    syncLabel.setText ("Delay", juce::dontSendNotification);
-    syncLabel.setFont (uiFont (11.0f));
-    syncLabel.setColour (juce::Label::textColourId, dimTextColour);
+    leftWidth = 200;
+    syncLabel.setText ("DELAY TIME", juce::dontSendNotification);
+    syncLabel.setFont (uiFont (10.5f, true));
+    syncLabel.setColour (juce::Label::textColourId, dimText);
     addAndMakeVisible (syncLabel);
     addAndMakeVisible (syncChoice);
 
-    impulseLabel.setFont (uiFont (12.0f));
+    impulseLabel.setFont (uiFont (11.0f));
     impulseLabel.setColour (juce::Label::textColourId, textColour);
-    impulseLabel.setColour (juce::Label::backgroundColourId, bgColour);
+    impulseLabel.setColour (juce::Label::backgroundColourId, darkBg);
     addAndMakeVisible (impulseLabel);
     addAndMakeVisible (impulseButton);
     addAndMakeVisible (impulseClear);
@@ -378,53 +695,141 @@ PumpPanel::PumpPanel (DrumStaplerProcessor& p)
                               });
     };
     impulseClear.onClick = [this] { processor.loadImpulse ({}); };
-
-    auto& s = p.apvts;
-    addKnob (s, ids::pDelayFb,   "Feedback");
-    addKnob (s, ids::pDelayTone, "Tone");
-    addKnob (s, ids::pDelayMix,  "Delay Mix");
-    addKnob (s, ids::pDuck,      "Duck");
-    addKnob (s, ids::pDuckRel,   "Duck Rel");
-    addKnob (s, ids::pRoomSize,  "Size");
-    addKnob (s, ids::pRoomDamp,  "Damp");
-    addKnob (s, ids::pRoomMix,   "Room Mix");
-
     refresh();
 }
 
-void PumpPanel::resized()
+void PumpPage::resized()
 {
-    auto r = contentArea();
-    auto row = r.removeFromTop (22);
-    syncLabel.setBounds (row.removeFromLeft (40));
-    syncChoice.setBounds (row.removeFromLeft (80));
-    row.removeFromLeft (10);
-    impulseClear.setBounds (row.removeFromRight (24));
-    impulseButton.setBounds (row.removeFromRight (64));
-    impulseLabel.setBounds (row.withTrimmedRight (4));
+    KnobPage::resized();
+    auto r = extraArea.reduced (0, 6);
+    syncLabel.setBounds (r.removeFromTop (16));
+    syncChoice.setBounds (r.removeFromTop (24).withWidth (100));
+    r.removeFromTop (14);
+    auto irRow = r.removeFromTop (24);
+    impulseClear.setBounds (irRow.removeFromRight (24));
+    impulseButton.setBounds (irRow.removeFromLeft (80));
     r.removeFromTop (6);
-    layoutKnobs (r, 4);
+    impulseLabel.setBounds (r.removeFromTop (40));
 }
 
-void PumpPanel::refresh()
+void PumpPage::refresh()
 {
     const auto f = processor.getImpulseFile();
-    impulseLabel.setText (f.existsAsFile() ? "IR: " + f.getFileName() : "IR: none (algorithmic room)",
-                          juce::dontSendNotification);
+    impulseLabel.setText (f.existsAsFile() ? "IR: " + f.getFileNameWithoutExtension()
+                                           : "No IR: algorithmic room", juce::dontSendNotification);
     impulseLabel.setTooltip (f.getFullPathName());
 }
 
 //==============================================================================
+GlobalPage::GlobalPage (DrumStaplerProcessor& p)
+    : processor (p),
+      chokeButton (p.apvts, ids::choke, "CHOKE", juce::Colour (0xffd9d9d9)),
+      keyTrackButton (p.apvts, ids::keyTrack, "KEYTRACK", juce::Colour (0xffd9d9d9))
+{
+    addAndMakeVisible (chokeButton);
+    addAndMakeVisible (keyTrackButton);
+
+    rootSlider.setSliderStyle (juce::Slider::IncDecButtons);
+    rootSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 44, 22);
+    addAndMakeVisible (rootSlider);
+    rootAttachment = std::make_unique<SliderAttachment> (p.apvts, ids::rootNote, rootSlider);
+    rootSlider.textFromValueFunction = [] (double v) { return juce::MidiMessage::getMidiNoteName ((int) v, true, true, 3); };
+    rootSlider.updateText();
+
+    rootLabel.setText ("ROOT NOTE (PLAY + KEYTRACK)", juce::dontSendNotification);
+    rootLabel.setFont (uiFont (10.5f, true));
+    rootLabel.setColour (juce::Label::textColourId, dimText);
+    addAndMakeVisible (rootLabel);
+
+    libraryLabel.setFont (uiFont (11.0f));
+    libraryLabel.setColour (juce::Label::textColourId, textColour);
+    addAndMakeVisible (libraryLabel);
+    addAndMakeVisible (libraryButton);
+    libraryButton.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Choose the sample library folder", processor.getLibraryFolder());
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  if (fc.getResult().isDirectory())
+                                      processor.setLibraryFolder (fc.getResult());
+                              });
+    };
+    refresh();
+}
+
+void GlobalPage::paint (juce::Graphics& g)
+{
+    g.fillAll (darkBg);
+    g.setColour (wellColour);
+    g.fillRoundedRectangle (getLocalBounds().reduced (14, 10).toFloat(), 6.0f);
+}
+
+void GlobalPage::resized()
+{
+    auto r = getLocalBounds().reduced (30, 24);
+    auto left = r.removeFromLeft (180);
+    chokeButton.setBounds (left.removeFromTop (28).withWidth (110));
+    left.removeFromTop (12);
+    keyTrackButton.setBounds (left.removeFromTop (28).withWidth (110));
+
+    auto mid = r.removeFromLeft (230);
+    rootLabel.setBounds (mid.removeFromTop (16));
+    rootSlider.setBounds (mid.removeFromTop (26).withWidth (110));
+
+    libraryButton.setBounds (r.removeFromTop (28).withWidth (150));
+    r.removeFromTop (6);
+    libraryLabel.setBounds (r.removeFromTop (40));
+}
+
+void GlobalPage::refresh()
+{
+    const auto lib = processor.getLibraryFolder();
+    libraryLabel.setText (lib.isDirectory() ? lib.getFullPathName() : "No library folder set", juce::dontSendNotification);
+}
+
+//==============================================================================
+void ScopeView::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (juce::Colour (0xff17181a));
+    g.fillRoundedRectangle (r, 4.0f);
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2d3035), 0.0f, r.getY(),
+                                             juce::Colour (0xff1e2023), 0.0f, r.getBottom(), false));
+    g.fillRoundedRectangle (r.reduced (3.0f), 3.0f);
+
+    const auto inner = r.reduced (6.0f);
+    const float mid = inner.getCentreY();
+    const int n = DrumStaplerProcessor::scopeBins;
+    juce::Path upper;
+    upper.startNewSubPath (inner.getX(), mid);
+    for (int i = 0; i < n; ++i)
+    {
+        const float level = juce::jmin (1.0f, processor.getScopeBin (i));
+        const float x = inner.getX() + inner.getWidth() * (float) i / (float) (n - 1);
+        upper.lineTo (x, mid - level * inner.getHeight() * 0.48f);
+    }
+    upper.lineTo (inner.getRight(), mid);
+    juce::Path shape (upper);
+    shape.applyTransform (juce::AffineTransform::verticalFlip (mid * 2.0f));
+    shape.addPath (upper);
+
+    g.setColour (juce::Colour (0xff6aa3ea).withAlpha (0.35f));
+    g.fillPath (shape);
+    g.setColour (juce::Colour (0xffb7d4f7));
+    g.strokePath (shape, juce::PathStrokeType (1.0f));
+}
+
 void DragHitBox::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat().reduced (1.0f);
-    g.setColour (dragging ? accentColour : panelColour);
-    g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (accentColour);
-    g.drawRoundedRectangle (r, 4.0f, 1.0f);
-    g.setColour (dragging ? bgColour : textColour);
-    g.setFont (uiFont (12.0f));
-    g.drawText ("Drag hit to DAW", getLocalBounds(), juce::Justification::centred);
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (dragging ? juce::Colour (0xff6aa3ea) : wellColour);
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setColour (juce::Colour (0xff6aa3ea));
+    g.drawRoundedRectangle (r, 3.0f, 1.0f);
+    g.setColour (dragging ? wellColour : textColour);
+    g.setFont (uiFont (11.0f, true));
+    g.drawText ("DRAG HIT", getLocalBounds(), juce::Justification::centred);
 }
 
 void DragHitBox::mouseDrag (const juce::MouseEvent& e)
@@ -442,7 +847,7 @@ void DragHitBox::mouseDrag (const juce::MouseEvent& e)
 
     const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DrumStapler");
     folder.createDirectory();
-    const auto file = folder.getNonexistentChildFile ("DrumStapler_Hit", ".wav");
+    const auto file = folder.getNonexistentChildFile (juce::File::createLegalFileName (processor.getPresetName()), ".wav");
 
     if (DrumStaplerProcessor::writeWavFile (hit, sr, file))
         juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this,
@@ -456,153 +861,251 @@ void DragHitBox::mouseDrag (const juce::MouseEvent& e)
 
 //==============================================================================
 DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
-    : AudioProcessorEditor (&p), processor (p),
-      dragHit (p),
-      outputKnob (p.apvts, ids::outGain, "Output"),
-      chokeButton (p.apvts, ids::choke, "Choke"),
-      keyTrackButton (p.apvts, ids::keyTrack, "Key Track"),
-      synthPanel (p), scatterPanel (p), fxPanel (p), pumpPanel (p)
+    : AudioProcessorEditor (&p), processor (p), scopeView (p), dragHit (p)
 {
-    lookAndFeel.setColourScheme (juce::LookAndFeel_V4::getDarkColourScheme());
-    lookAndFeel.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff353a43));
-    lookAndFeel.setColour (juce::ComboBox::backgroundColourId, bgColour);
-    lookAndFeel.setColour (juce::PopupMenu::highlightedBackgroundColourId, accentColour);
     setLookAndFeel (&lookAndFeel);
 
-    for (auto* b : { &libraryButton, &loadPresetButton, &savePresetButton, &exportButton, &playButton })
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        addAndMakeVisible (strips.add (new ChannelStrip (p, ch)));
+        addAndMakeVisible (filters.add (new FilterStrip (p, ch)));
+    }
+
+    // Bottom tabs
+    auto ids4 = [] (const juce::String& id) -> std::array<juce::String, numChannels>
+    {
+        return { layerId (0, id), layerId (1, id), layerId (2, id), juce::String() };
+    };
+    auto withSynth = [] (std::array<juce::String, numChannels> a, const juce::String& synthId)
+    {
+        a[(size_t) synthChannel] = synthId;
+        return a;
+    };
+
+    using Row = ChannelGridPage::Row;
+    const auto tabColour = juce::Colour (0xff303338);
+    tabs.addTab ("AMP", tabColour, new ChannelGridPage (p, {
+        Row { "Start",    ids4 (ids::start) },
+        Row { "Attack",   withSynth (ids4 (ids::attack), ids::synAttack) },
+        Row { "Hold",     ids4 (ids::hold) },
+        Row { "Decay",    withSynth (ids4 (ids::decay), ids::synDecay) },
+        Row { "Velocity", withSynth (ids4 (ids::velSens), ids::synVelSens) },
+        Row { "Offset",   withSynth (ids4 (ids::offset), ids::synOffset) },
+        Row { "Reverse",  ids4 (ids::reverse), true } }), true);
+    tabs.addTab ("PITCH", tabColour, new ChannelGridPage (p, {
+        Row { "Fine",        ids4 (ids::fine) },
+        Row { "Start Freq",  withSynth ({}, ids::synStartFreq) },
+        Row { "End Freq",    withSynth ({}, ids::synEndFreq) },
+        Row { "Pitch Decay", withSynth ({}, ids::synPitchDecay) } }), true);
+    tabs.addTab ("SYNTH", tabColour, new KnobPage (p, {
+        { ids::synNoise, "Noise" }, { ids::synNoiseDecay, "Noise Decay" }, { ids::synNoiseTone, "Noise Tone" },
+        { ids::synClick, "Click" }, { ids::synDrive, "Drive" } }, 5), true);
+    tabs.addTab ("SCATTER", tabColour, new KnobPage (p, {
+        { ids::scTime, "Time" }, { ids::scSpread, "Spread" }, { ids::scGain, "Level" }, { ids::scPitch, "Pitch" } }, 4), true);
+    tabs.addTab ("FX", tabColour, new KnobPage (p, {
+        { ids::fxDrive, "Drive" }, { ids::fxDriveMix, "Drive Mix" }, { ids::fxLow, "EQ Low" }, { ids::fxMid, "EQ Mid" },
+        { ids::fxMidFreq, "Mid Freq" }, { ids::fxHigh, "EQ High" }, { ids::fxCompThr, "Threshold" },
+        { ids::fxCompRatio, "Ratio" }, { ids::fxCompAtk, "Attack" }, { ids::fxCompRel, "Release" },
+        { ids::fxCompMakeup, "Makeup" }, { ids::fxCompMix, "Comp Mix" } }, 6), true);
+    pumpPage = new PumpPage (p);
+    tabs.addTab ("PUMP", tabColour, pumpPage, true);
+    globalPage = new GlobalPage (p);
+    tabs.addTab ("GLOBAL", tabColour, globalPage, true);
+    tabs.setTabBarDepth (30);
+    tabs.setOutline (0);
+    addAndMakeVisible (tabs);
+
+    // Right panel
+    masterFader.setSliderStyle (juce::Slider::LinearVertical);
+    masterFader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    masterFader.setPopupDisplayEnabled (true, true, nullptr);
+    masterFader.getProperties().set (styleProp, "fader");
+    addAndMakeVisible (masterFader);
+    masterAttachment = std::make_unique<ds::ui::SliderAttachment> (p.apvts, ids::outGain, masterFader);
+    installFormatter (masterFader, p.apvts, ids::outGain);
+
+    addAndMakeVisible (scopeView);
+
+    presetLabel.setJustificationType (juce::Justification::centredLeft);
+    presetLabel.setFont (uiFont (13.0f, true));
+    presetLabel.setColour (juce::Label::textColourId, textColour);
+    presetLabel.setColour (juce::Label::backgroundColourId, wellColour);
+    presetLabel.setColour (juce::Label::outlineColourId, juce::Colour (0xff17181a));
+    addAndMakeVisible (presetLabel);
+
+    for (auto* b : { &prevPreset, &nextPreset, &savePresetButton, &playButton, &exportButton })
         addAndMakeVisible (b);
-    playButton.setColour (juce::TextButton::buttonColourId, accentColour);
-    playButton.setColour (juce::TextButton::textColourOffId, bgColour);
-
-    libraryButton.onClick    = [this] { chooseLibraryFolder(); };
-    loadPresetButton.onClick = [this] { loadPreset(); };
+    playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff6aa3ea));
+    playButton.setColour (juce::TextButton::textColourOffId, wellColour);
+    prevPreset.onClick       = [this] { stepPreset (-1); };
+    nextPreset.onClick       = [this] { stepPreset (+1); };
     savePresetButton.onClick = [this] { savePreset(); };
-    exportButton.onClick     = [this] { exportWav(); };
     playButton.onClick       = [this] { processor.triggerAudition (110); };
-
-    libraryLabel.setFont (uiFont (12.0f));
-    libraryLabel.setColour (juce::Label::textColourId, dimTextColour);
-    addAndMakeVisible (libraryLabel);
-
+    exportButton.onClick     = [this] { exportWav(); };
     addAndMakeVisible (dragHit);
-    addAndMakeVisible (outputKnob);
-    addAndMakeVisible (chokeButton);
-    addAndMakeVisible (keyTrackButton);
 
-    rootSlider.setSliderStyle (juce::Slider::IncDecButtons);
-    rootSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 36, 20);
-    rootSlider.textFromValueFunction = [] (double v) { return juce::MidiMessage::getMidiNoteName ((int) v, true, true, 3); };
-    addAndMakeVisible (rootSlider);
-    rootAttachment = std::make_unique<SliderAttachment> (p.apvts, ids::rootNote, rootSlider);
-    rootLabel.setText ("Root", juce::dontSendNotification);
-    rootLabel.setFont (uiFont (11.0f));
-    rootLabel.setColour (juce::Label::textColourId, dimTextColour);
-    addAndMakeVisible (rootLabel);
-
-    for (int i = 0; i < numSampleLayers; ++i)
-        addAndMakeVisible (layerPanels.add (new SampleLayerPanel (p, i)));
-    addAndMakeVisible (synthPanel);
-    addAndMakeVisible (scatterPanel);
-    addAndMakeVisible (fxPanel);
-    addAndMakeVisible (pumpPanel);
+    directoryThread.startThread (juce::Thread::Priority::low);
+    presetList.setDirectory (DrumStaplerProcessor::getPresetFolder(), true, true);
+    presetTree.setColour (juce::FileTreeComponent::backgroundColourId, juce::Colour (0xff1f2a38));
+    presetTree.setColour (juce::FileTreeComponent::linesColourId, juce::Colour (0xff3a4a60));
+    presetTree.setColour (juce::FileTreeComponent::highlightColourId, juce::Colour (0xff6aa3ea));
+    presetTree.setColour (juce::FileTreeComponent::textColourId, textColour);
+    presetTree.setColour (juce::TreeView::oddItemsColourId, juce::Colour (0xff22303f));
+    presetTree.setColour (juce::TreeView::evenItemsColourId, juce::Colour (0xff1f2a38));
+    presetTree.setItemHeight (20);
+    presetTree.addListener (this);
+    addAndMakeVisible (presetTree);
 
     processor.addChangeListener (this);
     refreshAll();
-    setSize (1240, 830);
+    setSize (1040, 790);
+    startTimerHz (30);
 }
 
 DrumStaplerEditor::~DrumStaplerEditor()
 {
+    stopTimer();
+    presetTree.removeListener (this);
     processor.removeChangeListener (this);
+    directoryThread.stopThread (2000);
     setLookAndFeel (nullptr);
 }
 
 void DrumStaplerEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (bgColour);
+    g.fillAll (darkBg);
+
+    // Right panel background
+    const juce::Rectangle<float> right (740.0f, 0.0f, (float) getWidth() - 740.0f, 280.0f);
+    g.setGradientFill (juce::ColourGradient (stripTop, 0.0f, 0.0f, stripBottom, 0.0f, right.getBottom(), false));
+    g.fillRect (right);
+
+    // Master meters beside the fader
+    const auto f = masterFader.getBounds().toFloat();
+    const auto well = f.expanded (16.0f, 8.0f);
+    g.setColour (juce::Colour (0xff202225));
+    g.fillRoundedRectangle (well, 3.0f);
+    drawMeterBar (g, { well.getX() + 3.0f, f.getY(), 5.0f, f.getHeight() }, masterLevel[0], juce::Colour (0xff8fc0f5));
+    drawMeterBar (g, { well.getRight() - 8.0f, f.getY(), 5.0f, f.getHeight() }, masterLevel[1], juce::Colour (0xff8fc0f5));
+
     g.setColour (textColour);
-    g.setFont (uiFont (20.0f, true));
-    g.drawText ("DRUM", 14, 14, 70, 26, juce::Justification::centredLeft);
-    g.setColour (accentColour);
-    g.drawText ("STAPLER", 76, 14, 100, 26, juce::Justification::centredLeft);
-    g.setColour (dimTextColour);
-    g.setFont (uiFont (11.0f));
-    g.drawText ("drum layering", 14, 40, 150, 14, juce::Justification::centredLeft);
+    g.setFont (uiFont (12.0f, true));
+    g.drawText ("OUTPUT", juce::Rectangle<int> ((int) well.getX() - 6, (int) well.getBottom() + 4, (int) well.getWidth() + 12, 16),
+                juce::Justification::centred);
+
+    // Logo: four channel bars and the name
+    const int lx = 840, ly = 150;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        g.setColour (channelColour (ch));
+        g.fillRoundedRectangle ((float) lx, (float) (ly + ch * 7), 26.0f, 4.0f, 2.0f);
+    }
+    g.setColour (juce::Colour (0xffd8dbe0));
+    g.setFont (uiFont (24.0f, true));
+    g.drawText ("DRUM", lx + 34, ly - 6, 80, 22, juce::Justification::centredLeft);
+    g.setColour (juce::Colour (0xff6aa3ea));
+    g.drawText ("STAPLER", lx + 34, ly + 13, 120, 22, juce::Justification::centredLeft);
+
+    // Preset header
+    g.setColour (juce::Colour (0xff1d1f22));
+    g.fillRect (740, 280, getWidth() - 740, getHeight() - 280);
+    g.setColour (textColour);
+    g.setFont (uiFont (14.0f, true));
+    g.drawText ("PRESETS", 756, 288, 120, 26, juce::Justification::centredLeft);
+}
+
+void DrumStaplerEditor::paintOverChildren (juce::Graphics& g)
+{
+    g.setColour (juce::Colour (0xff111214));
+    g.drawVerticalLine (740, 0.0f, (float) getHeight());
+    g.drawHorizontalLine (280, 0.0f, (float) getWidth());
+    g.drawHorizontalLine (560, 0.0f, 740.0f);
 }
 
 void DrumStaplerEditor::resized()
 {
-    auto r = getLocalBounds().reduced (6);
-    auto top = r.removeFromTop (70);
-    top.removeFromLeft (180);
+    const int stripW = 740 / numChannels;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        strips[ch]->setBounds (ch * stripW, 0, stripW, 280);
+        filters[ch]->setBounds (ch * stripW, 280, stripW, 280);
+    }
+    tabs.setBounds (0, 560, 740, getHeight() - 560);
 
-    outputKnob.setBounds (top.removeFromRight (70));
-    auto toggles = top.removeFromRight (100);
-    chokeButton.setBounds (toggles.removeFromTop (28));
-    keyTrackButton.setBounds (toggles);
-    auto root = top.removeFromRight (110).reduced (2, 22);
-    rootLabel.setBounds (root.removeFromLeft (32));
-    rootSlider.setBounds (root);
+    masterFader.setBounds (774, 22, 28, 200);
+    scopeView.setBounds (830, 14, 196, 120);
+    prevPreset.setBounds (756, 252, 24, 22);
+    nextPreset.setBounds (782, 252, 24, 22);
+    presetLabel.setBounds (810, 252, 216, 22);
+    playButton.setBounds (840, 204, 80, 26);
+    dragHit.setBounds (926, 204, 100, 26);
 
-    auto buttons = top.reduced (0, 18);
-    playButton.setBounds (buttons.removeFromLeft (70));
-    buttons.removeFromLeft (8);
-    dragHit.setBounds (buttons.removeFromLeft (120));
-    buttons.removeFromLeft (8);
-    exportButton.setBounds (buttons.removeFromLeft (90));
-    buttons.removeFromLeft (4);
-    loadPresetButton.setBounds (buttons.removeFromLeft (90));
-    buttons.removeFromLeft (4);
-    savePresetButton.setBounds (buttons.removeFromLeft (90));
-    buttons.removeFromLeft (8);
-    libraryButton.setBounds (buttons.removeFromLeft (80));
-    libraryLabel.setBounds (buttons.withTrimmedLeft (4));
-
-    auto upper = r.removeFromTop (440);
-    const int colW = upper.getWidth() / 4;
-    for (auto* panel : layerPanels)
-        panel->setBounds (upper.removeFromLeft (colW));
-    synthPanel.setBounds (upper);
-
-    scatterPanel.setBounds (r.removeFromLeft (200));
-    fxPanel.setBounds (r.removeFromLeft (560));
-    pumpPanel.setBounds (r);
+    savePresetButton.setBounds (getWidth() - 86, 290, 70, 22);
+    presetTree.setBounds (754, 320, getWidth() - 768, getHeight() - 366);
+    exportButton.setBounds (754, getHeight() - 38, getWidth() - 768, 26);
 }
 
 void DrumStaplerEditor::changeListenerCallback (juce::ChangeBroadcaster*) { refreshAll(); }
 
 void DrumStaplerEditor::refreshAll()
 {
-    for (auto* panel : layerPanels)
-        panel->refresh();
-    pumpPanel.refresh();
-    const auto lib = processor.getLibraryFolder();
-    libraryLabel.setText (lib.isDirectory() ? lib.getFullPathName() : "No library folder set", juce::dontSendNotification);
-    libraryLabel.setTooltip (lib.getFullPathName());
+    for (auto* s : strips)
+        s->refresh();
+    pumpPage->refresh();
+    globalPage->refresh();
+    presetLabel.setText (processor.getPresetName().toUpperCase(), juce::dontSendNotification);
 }
 
-void DrumStaplerEditor::chooseLibraryFolder()
+void DrumStaplerEditor::timerCallback()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Choose the sample library folder", processor.getLibraryFolder());
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-                          [this] (const juce::FileChooser& fc)
-                          {
-                              if (fc.getResult().isDirectory())
-                                  processor.setLibraryFolder (fc.getResult());
-                          });
+    constexpr float decay = 0.82f;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        channelLevels[(size_t) ch] = juce::jmax (processor.takeChannelPeak (ch), channelLevels[(size_t) ch] * decay);
+        strips[ch]->setMeterLevel (channelLevels[(size_t) ch]);
+    }
+    for (int side = 0; side < 2; ++side)
+        masterLevel[side] = juce::jmax (processor.takeOutputPeak (side), masterLevel[side] * decay);
+
+    repaint (masterFader.getBounds().expanded (18, 10));
+    scopeView.repaint();
 }
 
-juce::File DrumStaplerEditor::presetFolder() const
+void DrumStaplerEditor::fileDoubleClicked (const juce::File& file)
 {
-    auto folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                      .getChildFile ("DrumStapler").getChildFile ("Presets");
-    folder.createDirectory();
-    return folder;
+    if (file.existsAsFile() && ! processor.loadPresetFile (file))
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "DrumStapler", "Cannot read the preset.");
+}
+
+void DrumStaplerEditor::stepPreset (int direction)
+{
+    juce::Array<juce::File> presets;
+    for (const auto& entry : juce::RangedDirectoryIterator (DrumStaplerProcessor::getPresetFolder(), true, "*.dspreset"))
+        presets.add (entry.getFile());
+    if (presets.isEmpty())
+        return;
+
+    struct ByPath
+    {
+        static int compareElements (const juce::File& a, const juce::File& b)
+        {
+            return a.getFullPathName().compareNatural (b.getFullPathName());
+        }
+    } sorter;
+    presets.sort (sorter);
+
+    int index = -1;
+    for (int i = 0; i < presets.size(); ++i)
+        if (presets[i].getFileNameWithoutExtension() == processor.getPresetName())
+            index = i;
+    index = index < 0 ? 0 : (index + direction + presets.size()) % presets.size();
+    processor.loadPresetFile (presets[index]);
 }
 
 void DrumStaplerEditor::savePreset()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Save preset", presetFolder().getChildFile ("New Preset.dspreset"), "*.dspreset");
+    const auto start = DrumStaplerProcessor::getPresetFolder().getChildFile (processor.getPresetName() + ".dspreset");
+    chooser = std::make_unique<juce::FileChooser> ("Save preset", start, "*.dspreset");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
                           {
@@ -613,25 +1116,14 @@ void DrumStaplerEditor::savePreset()
                               if (! processor.savePresetFile (file))
                                   juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                                           "DrumStapler", "Cannot save the preset.");
-                          });
-}
-
-void DrumStaplerEditor::loadPreset()
-{
-    chooser = std::make_unique<juce::FileChooser> ("Load preset", presetFolder(), "*.dspreset");
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
-                          {
-                              if (fc.getResult().existsAsFile() && ! processor.loadPresetFile (fc.getResult()))
-                                  juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                                          "DrumStapler", "Cannot read the preset.");
+                              presetList.refresh();
                           });
 }
 
 void DrumStaplerEditor::exportWav()
 {
     const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                           .getChildFile ("DrumStapler").getChildFile ("Hit.wav");
+                           .getChildFile ("DrumStapler").getChildFile (juce::File::createLegalFileName (processor.getPresetName()) + ".wav");
     chooser = std::make_unique<juce::FileChooser> ("Export hit as WAV", start, "*.wav");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)

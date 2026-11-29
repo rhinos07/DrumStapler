@@ -136,9 +136,10 @@ int main (int argc, char* argv[])
     check (p.loadSampleIntoLayer (1, snare), "load sample into layer 2");
     check (! p.loadSampleIntoLayer (2, outDir.getChildFile ("missing.wav")), "missing file is rejected");
 
-    setParam (p, layerId (1, ids::on), 1.0f);
-    setParam (p, layerId (1, ids::filterType), 2.0f);   // high pass
-    setParam (p, layerId (1, ids::cutoff), 800.0f);
+    setParam (p, channelId (1, ids::filterOn), 1.0f);
+    setParam (p, channelId (1, ids::lowCut), 800.0f);
+    setParam (p, channelId (synthChannel, ids::filterOn), 1.0f);
+    setParam (p, channelId (synthChannel, ids::highCut), 3000.0f);
     setParam (p, layerId (1, ids::tune), 3.0f);
     setParam (p, layerId (0, ids::decay), 300.0f);
     setParam (p, layerId (0, ids::hold), 20.0f);
@@ -190,6 +191,31 @@ int main (int argc, char* argv[])
         setParam (p, ids::choke, 1.0f);
     }
 
+    // 4b. Mute and solo
+    {
+        DrumStaplerProcessor q;
+        q.setPlayConfigDetails (0, 2, sr, blockSize);
+        q.prepareToPlay (sr, blockSize);
+        q.loadSampleIntoLayer (0, kick);
+        setParam (q, ids::synOn, 1.0f);
+
+        setParam (q, channelId (synthChannel, ids::solo), 1.0f);
+        renderNotes (q, sr, blockSize, 0.3, { 0.0 });
+        const float soloLayer = q.takeChannelPeak (0), soloSynth = q.takeChannelPeak (synthChannel);
+        check (soloLayer == 0.0f && soloSynth > 0.0f, "solo on synth silences layer 1");
+
+        setParam (q, channelId (synthChannel, ids::solo), 0.0f);
+        setParam (q, channelId (0, ids::mute), 1.0f);
+        renderNotes (q, sr, blockSize, 0.3, { 0.0 });
+        const float muteLayer = q.takeChannelPeak (0), muteSynth = q.takeChannelPeak (synthChannel);
+        check (muteLayer == 0.0f && muteSynth > 0.0f, "mute on layer 1 silences only layer 1");
+
+        setParam (q, channelId (0, ids::mute), 0.0f);
+        renderNotes (q, sr, blockSize, 0.3, { 0.0 });
+        check (q.takeChannelPeak (0) > 0.0f, "layer 1 plays again after unmute");
+        check (q.getScopeBin (2) > 0.0f, "scope shows the last hit");
+    }
+
     // 5. State round trip
     juce::MemoryBlock state;
     p.getStateInformation (state);
@@ -203,7 +229,7 @@ int main (int argc, char* argv[])
         check (d1 != nullptr && d1->file == snare, "state restores layer 2 sample");
         check (d2 == nullptr, "state keeps layer 3 empty");
         check (q.getImpulseFile() == ir, "state restores impulse file");
-        check (std::abs (q.apvts.getRawParameterValue (layerId (1, ids::cutoff))->load() - 800.0f) < 1.0f,
+        check (std::abs (q.apvts.getRawParameterValue (channelId (1, ids::lowCut))->load() - 800.0f) < 1.0f,
                "state restores parameter value");
     }
 
@@ -231,14 +257,12 @@ int main (int argc, char* argv[])
         DrumStaplerProcessor q;
         q.setPlayConfigDetails (0, 2, sr, blockSize);
         q.prepareToPlay (sr, blockSize);
-        setParam (q, layerId (0, ids::on), 0.0f);
         setParam (q, ids::synOn, 1.0f);
         const auto s = analyse (renderNotes (q, sr, blockSize, 1.0, { 0.0 }));
         check (s.finite && s.peak > 0.1f, "synth layer alone is audible");
 
         q.loadSampleIntoLayer (0, kick);
         setParam (q, ids::synOn, 0.0f);
-        setParam (q, layerId (0, ids::on), 1.0f);
         setParam (q, layerId (0, ids::reverse), 1.0f);
         const auto r = renderNotes (q, sr, blockSize, 1.2, { 0.0 });
         // Reversed kick: the end is louder than the start

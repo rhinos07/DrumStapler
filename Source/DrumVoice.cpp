@@ -23,15 +23,37 @@ namespace
         return std::exp (-6.9078f / juce::jmax (1.0f, samples));
     }
 
-    juce::dsp::StateVariableTPTFilterType toFilterType (int type)
-    {
-        switch (type)
-        {
-            case 2:  return juce::dsp::StateVariableTPTFilterType::highpass;
-            case 3:  return juce::dsp::StateVariableTPTFilterType::bandpass;
-            default: return juce::dsp::StateVariableTPTFilterType::lowpass;
-        }
-    }
+}
+
+void ChannelFilter::prepare (const juce::dsp::ProcessSpec& spec)
+{
+    highPass.prepare (spec);
+    lowPass.prepare (spec);
+    highPass.setType (juce::dsp::StateVariableTPTFilterType::highpass);
+    lowPass.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+}
+
+void ChannelFilter::start (const ChannelFilterSetup& setup, double sampleRate)
+{
+    active = setup.on;
+    highPass.reset();
+    lowPass.reset();
+    if (! active)
+        return;
+
+    const float limit = (float) (sampleRate * 0.45);
+    highPass.setCutoffFrequency (juce::jlimit (20.0f, limit, setup.lowCut));
+    highPass.setResonance (setup.lowRes);
+    lowPass.setCutoffFrequency (juce::jlimit (20.0f, limit, setup.highCut));
+    lowPass.setResonance (setup.highRes);
+}
+
+void ChannelFilter::process (float& left, float& right) noexcept
+{
+    if (! active)
+        return;
+    left  = lowPass.processSample (0, highPass.processSample (0, left));
+    right = lowPass.processSample (1, highPass.processSample (1, right));
 }
 
 void DrumVoice::prepare (double newSampleRate, int maxBlockSize)
@@ -41,6 +63,7 @@ void DrumVoice::prepare (double newSampleRate, int maxBlockSize)
     for (auto& layer : sampleLayers)
         layer.filter.prepare (spec);
     synthLayer.noiseFilter.prepare (spec);
+    synthLayer.filter.prepare (spec);
     scratch.setSize (2, maxBlockSize);
     kill();
 }
@@ -76,13 +99,7 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
         if (s.setup.startPos > 0.0)
             s.setup.attackSamples = juce::jmax (s.setup.attackSamples, 16);
 
-        s.filter.reset();
-        if (s.setup.filterType != 0)
-        {
-            s.filter.setType (toFilterType (s.setup.filterType));
-            s.filter.setCutoffFrequency (juce::jlimit (20.0f, nyquistLimit, s.setup.cutoff));
-            s.filter.setResonance (s.setup.reso);
-        }
+        s.filter.start (s.setup.filter, sampleRate);
         active = true;
     }
 
@@ -108,6 +125,7 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
         y.noiseFilter.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
         y.noiseFilter.setCutoffFrequency (juce::jlimit (20.0f, nyquistLimit, y.setup.noiseTone));
         y.noiseFilter.setResonance (0.9f);
+        y.filter.start (y.setup.filter, sampleRate);
         active = true;
     }
 }
@@ -133,7 +151,7 @@ void DrumVoice::kill()
     synthLayer.running = false;
 }
 
-void DrumVoice::render (juce::AudioBuffer<float>& out, int startSample, int numSamples)
+void DrumVoice::render (juce::AudioBuffer<float>& out, int startSample, int numSamples, float* channelPeaks)
 {
     if (! active || numSamples <= 0)
         return;
@@ -144,12 +162,24 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, int startSample, int numS
     auto* right = scratch.getWritePointer (1);
 
     bool anyRunning = false;
-    for (auto& s : sampleLayers)
+    const float fadeNow = fading ? fadeGain : 1.0f;
+    for (size_t i = 0; i < sampleLayers.size(); ++i)
+    {
+        auto& s = sampleLayers[i];
         if (s.running)
-            anyRunning |= renderSampleLayer (s, left, right, numSamples);
+        {
+            float peak = 0.0f;
+            anyRunning |= renderSampleLayer (s, left, right, numSamples, peak);
+            channelPeaks[i] = juce::jmax (channelPeaks[i], peak * fadeNow);
+        }
+    }
 
     if (synthLayer.running)
-        anyRunning |= renderSynthLayer (synthLayer, left, right, numSamples);
+    {
+        float peak = 0.0f;
+        anyRunning |= renderSynthLayer (synthLayer, left, right, numSamples, peak);
+        channelPeaks[synthChannel] = juce::jmax (channelPeaks[synthChannel], peak * fadeNow);
+    }
 
     if (fading)
     {
@@ -179,13 +209,12 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, int startSample, int numS
         kill();
 }
 
-bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* right, int numSamples)
+bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* right, int numSamples, float& peak)
 {
     const auto& data = *s.setup.data;
     const int frames = data.numFrames();
     const float* srcL = data.buffer.getReadPointer (0);
     const float* srcR = data.buffer.getReadPointer (data.buffer.getNumChannels() > 1 ? 1 : 0);
-    const bool filtered = s.setup.filterType != 0;
     const int attack = s.setup.attackSamples;
     const int holdEnd = attack + s.setup.holdSamples;
     const int end = holdEnd + s.setup.decaySamples;
@@ -217,14 +246,13 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         float l = readHermite (srcL, frames, readPos);
         float r = readHermite (srcR, frames, readPos);
 
-        if (filtered)
-        {
-            l = s.filter.processSample (0, l);
-            r = s.filter.processSample (1, r);
-        }
+        s.filter.process (l, r);
 
-        left[i]  += l * s.env * s.setup.gainL;
-        right[i] += r * s.env * s.setup.gainR;
+        l *= s.env * s.setup.gainL;
+        r *= s.env * s.setup.gainR;
+        left[i]  += l;
+        right[i] += r;
+        peak = juce::jmax (peak, std::abs (l), std::abs (r));
 
         s.pos += s.setup.rate;
         ++s.t;
@@ -232,7 +260,7 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
     return true;
 }
 
-bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right, int numSamples)
+bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right, int numSamples, float& peak)
 {
     const auto& p = y.setup;
     const int bodyEnd = p.attackSamples + p.decaySamples;
@@ -304,8 +332,11 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         if (p.drive > 0.001f)
             x = std::tanh (x * driveK) * driveNorm;
 
-        left[i]  += x * p.gainL;
-        right[i] += x * p.gainR;
+        float l = x * p.gainL, r = x * p.gainR;
+        y.filter.process (l, r);
+        left[i]  += l;
+        right[i] += r;
+        peak = juce::jmax (peak, std::abs (l), std::abs (r));
         ++y.t;
     }
     return true;

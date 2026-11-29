@@ -7,24 +7,31 @@ It does not contain any Stacker code or content.
 
 ## Features
 
-| Section | Function |
-|---|---|
-| **Layer 1–3** | One sample per layer (WAV, AIFF, FLAC, OGG). Gain, pan, tune, fine tune, start offset, time offset, attack / hold / decay envelope, reverse, filter (low pass, high pass, band pass) with cutoff and resonance, velocity sensitivity. Browse the samples of a folder with `<` and `>`. Drag and drop files from Explorer / Finder. |
-| **Drum Synth** | Analogue-style layer: sine / triangle / soft square body with pitch sweep (start Hz → end Hz), attack, decay, band-pass noise with its own decay and tone, click transient, drive, velocity, time offset. |
-| **Scatter** | Displaces the layers in time for each hit. *Time* sets the maximum offset; *Spread* blends from random (0) to an ordered roll from layer 1 to the synth (1). *Level* and *Pitch* add random variation per hit. |
-| **FX** | Drive with dry/wet, 3-band EQ (low shelf 100 Hz, mid peak, high shelf 8 kHz), compressor with makeup gain and parallel mix. |
-| **Pump** | Tempo-synced delay (feedback, tone) and a room. The dry signal ducks both (*Duck*, *Duck Rel*). Load an impulse response with **Load IR** to use convolution; *Size* and *Damp* only apply to the built-in algorithmic room (when no IR is loaded). |
-| **Master** | Output gain, Choke (a new hit fades out the previous hits), Key Track (pitch follows the MIDI note relative to *Root*). |
+The user interface follows the Stacker layout: four channel strips (layer 1–3 and the drum synth),
+a filter section, tabs for the details, and a right panel with output, hit display and presets.
 
-Every MIDI note triggers the full stack. With *Key Track* off, all notes give the same sound.
+| Area | Function |
+|---|---|
+| **Channel strip** | Fader (gain) with level meter, **M**ute and **S**olo, Pan, Tune. Sample layers: `...` load, `<` / `>` previous / next sample in the folder, `RND` random sample from the folder. Drop files from Explorer / Finder on a strip. Right-click the sample name to remove the sample. Synth strip: power and waveform. |
+| **Filters** | Per channel: power, LOW (low cut / high pass) and HI (high cut / low pass) with resonance (REZ). |
+| **AMP tab** | Per channel: start offset, attack, hold, decay, velocity sensitivity, time offset, reverse. |
+| **PITCH tab** | Fine tune of the layers; start frequency, end frequency and pitch decay of the synth. |
+| **SYNTH tab** | Noise level, decay and tone, click, drive. |
+| **SCATTER tab** | Displaces the channels in time for each hit. *Time* sets the maximum offset; *Spread* blends from random (0) to an ordered roll from layer 1 to the synth (1). *Level* and *Pitch* add random variation per hit. |
+| **FX tab** | Drive with dry/wet, 3-band EQ (low shelf 100 Hz, mid peak, high shelf 8 kHz), compressor with makeup gain and parallel mix. |
+| **PUMP tab** | Tempo-synced delay (feedback, tone) and a room. The dry signal ducks both (*Duck*, *Duck Rel*). **Load IR** loads an impulse response for convolution; *Size* and *Damp* only apply to the built-in algorithmic room (when no IR is loaded). |
+| **GLOBAL tab** | Choke (a new hit fades out the previous hits), Keytrack (pitch follows the MIDI note relative to the root note), root note, sample library folder. |
+| **Right panel** | Output fader with meter, display of the last hit, PLAY, DRAG HIT, preset name with `<` / `>`, preset browser (double-click to load), Save, Export WAV. |
+
+Every MIDI note triggers the full stack. With *Keytrack* off, all notes give the same sound.
 
 Other functions:
 
-- **PLAY** plays one hit (velocity 110) without MIDI input.
-- **Drag hit to DAW** renders the current sound and lets you drag it as a WAV file into the DAW.
+- **PLAY** plays one hit (velocity 110) at the root note without MIDI input.
+- **DRAG HIT** renders the current sound and lets you drag it as a WAV file into the DAW.
 - **Export WAV** writes the current sound to a WAV file (24 bit, tail trimmed at −80 dB).
-- **Load / Save Preset** uses `.dspreset` files in `Documents/DrumStapler/Presets`.
-- **Library...** sets the folder of your sample library. The setting is kept for all instances.
+- Presets are `.dspreset` files in `Documents/DrumStapler/Presets`. Sub-folders (for example *Kicks*, *Snares*) appear in the preset browser.
+- The sample library folder is kept for all instances.
   When a project is opened on another computer and a sample path does not exist,
   DrumStapler searches the library folder for a file with the same name.
 

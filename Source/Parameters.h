@@ -7,12 +7,22 @@
 namespace ds
 {
 constexpr int numSampleLayers = 3;
+constexpr int numChannels = numSampleLayers + 1;   // sample layers + synth layer
+constexpr int synthChannel = numSampleLayers;
 constexpr int maxVoices = 16;
 
 namespace ids
 {
+    // Per channel (prefix with channelPrefix(i)); valid for sample layers and the synth
+    inline const juce::String mute      { "mute" };
+    inline const juce::String solo      { "solo" };
+    inline const juce::String filterOn  { "fon" };
+    inline const juce::String lowCut    { "hp" };
+    inline const juce::String lowRes    { "hpres" };
+    inline const juce::String highCut   { "lp" };
+    inline const juce::String highRes   { "lpres" };
+
     // Per sample layer (prefix with layerPrefix(i))
-    inline const juce::String on        { "on" };
     inline const juce::String gain      { "gain" };
     inline const juce::String pan       { "pan" };
     inline const juce::String tune      { "tune" };
@@ -23,15 +33,13 @@ namespace ids
     inline const juce::String hold      { "hold" };
     inline const juce::String decay     { "decay" };
     inline const juce::String reverse   { "reverse" };
-    inline const juce::String filterType{ "ftype" };
-    inline const juce::String cutoff    { "cutoff" };
-    inline const juce::String reso      { "reso" };
     inline const juce::String velSens   { "vel" };
 
     // Synth layer
     inline const juce::String synOn         { "S_on" };
     inline const juce::String synGain       { "S_gain" };
     inline const juce::String synPan        { "S_pan" };
+    inline const juce::String synTune       { "S_tune" };
     inline const juce::String synWave       { "S_wave" };
     inline const juce::String synStartFreq  { "S_fstart" };
     inline const juce::String synEndFreq    { "S_fend" };
@@ -86,8 +94,9 @@ namespace ids
 
 juce::String layerPrefix (int layerIndex);                        // 0 -> "L1_"
 juce::String layerId (int layerIndex, const juce::String& id);    // 0, "gain" -> "L1_gain"
+juce::String channelPrefix (int channel);                         // 0..2 -> "L1_".."L3_", 3 -> "S_"
+juce::String channelId (int channel, const juce::String& id);
 
-juce::StringArray filterTypeNames();
 juce::StringArray waveNames();
 juce::StringArray delaySyncNames();
 double delaySyncBeats (int index);

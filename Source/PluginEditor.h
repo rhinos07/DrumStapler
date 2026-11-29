@@ -9,29 +9,59 @@ using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
 using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
 using ComboAttachment  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
 
+// Colours of the channels: layer 1-3 and synth.
+juce::Colour channelColour (int channel);
+
+// Draws knobs, faders, filter sliders, value pills and power buttons.
+class DrumLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    DrumLookAndFeel();
+
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
+                           float startAngle, float endAngle, juce::Slider&) override;
+    void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
+                           juce::Slider::SliderStyle, juce::Slider&) override;
+    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool highlighted, bool down) override;
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour& background,
+                               bool highlighted, bool down) override;
+    juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
+    juce::Label* createSliderTextBox (juce::Slider&) override;
+};
+
 // Rotary knob with a name label below. Bound to one parameter.
 class Knob : public juce::Component
 {
 public:
-    Knob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name);
+    Knob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name,
+          juce::Colour colour, bool showValue, juce::Colour labelColour);
     void resized() override;
 
 private:
     juce::Slider slider;
     juce::Label label;
+    bool showValue;
     std::unique_ptr<SliderAttachment> attachment;   // declared last: destroyed first
 };
 
-// Toggle button bound to a bool parameter.
-class Toggle : public juce::ToggleButton
+// Small toggle button bound to a bool parameter (M, S, power).
+class ParamButton : public juce::TextButton
 {
 public:
-    Toggle (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name);
+    ParamButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramId,
+                 const juce::String& buttonText, juce::Colour onColour);
 private:
     std::unique_ptr<ButtonAttachment> attachment;
 };
 
-// Combo box bound to a choice parameter.
+class PowerButton : public juce::ToggleButton
+{
+public:
+    PowerButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, juce::Colour colour);
+private:
+    std::unique_ptr<ButtonAttachment> attachment;
+};
+
 class Choice : public juce::ComboBox
 {
 public:
@@ -40,39 +70,19 @@ private:
     std::unique_ptr<ComboAttachment> attachment;
 };
 
-// Base class for a titled panel with a grid of knobs.
-class Section : public juce::Component
+//==============================================================================
+// Upper part of a channel: fader with meter, mute/solo, pan/tune, sample navigation.
+class ChannelStrip : public juce::Component,
+                     public juce::FileDragAndDropTarget
 {
 public:
-    explicit Section (juce::String title);
-    void paint (juce::Graphics& g) override;
-
-protected:
-    Knob& addKnob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name);
-    void layoutKnobs (juce::Rectangle<int> area, int columns);
-    juce::Rectangle<int> contentArea() const;
-
-    juce::String title;
-    juce::OwnedArray<Knob> knobs;
-};
-
-class WaveformView : public juce::Component
-{
-public:
-    void setSample (SampleDataPtr data) { sample = std::move (data); repaint(); }
-    void paint (juce::Graphics& g) override;
-private:
-    SampleDataPtr sample;
-};
-
-class SampleLayerPanel : public Section,
-                         public juce::FileDragAndDropTarget
-{
-public:
-    SampleLayerPanel (DrumStaplerProcessor& p, int layerIndex);
+    ChannelStrip (DrumStaplerProcessor& p, int channel);
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
-    void paint (juce::Graphics& g) override;
     void refresh();
+    void setMeterLevel (float level);
+    void mouseDown (const juce::MouseEvent&) override;
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
@@ -80,50 +90,90 @@ public:
     void filesDropped (const juce::StringArray& files, int, int) override;
 
 private:
+    bool isSynth() const { return channel == synthChannel; }
     void step (int direction);
+    void randomSample();
     void chooseFile();
 
     DrumStaplerProcessor& processor;
-    int layer;
+    int channel;
+    juce::Colour colour;
     bool dragOver = false;
+    float meterLevel = 0.0f;
 
-    Toggle onButton;
-    juce::Label fileLabel;
-    juce::TextButton loadButton { "Load" }, prevButton { "<" }, nextButton { ">" }, clearButton { "X" };
-    WaveformView waveform;
-    Choice filterChoice;
-    Toggle reverseButton;
+    juce::Slider fader;
+    std::unique_ptr<SliderAttachment> faderAttachment;
+    ParamButton muteButton, soloButton;
+    Knob panKnob, tuneKnob;
+    juce::TextButton browseButton { "..." }, prevButton { "<" }, nextButton { ">" }, randomButton { "RND" };
+    std::unique_ptr<PowerButton> synthPower;
+    std::unique_ptr<Choice> waveChoice;
+    juce::Label nameLabel;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
-class SynthPanel : public Section
+// Filter section of a channel: power, low cut and high cut sliders, two resonance knobs.
+class FilterStrip : public juce::Component
 {
 public:
-    explicit SynthPanel (DrumStaplerProcessor& p);
+    FilterStrip (DrumStaplerProcessor& p, int channel);
+    void paint (juce::Graphics&) override;
     void resized() override;
+
 private:
-    Toggle onButton;
-    Choice waveChoice;
+    juce::Colour colour;
+    PowerButton power;
+    juce::Slider lowSlider, highSlider;
+    std::unique_ptr<SliderAttachment> lowAttachment, highAttachment;
+    Knob lowRes, highRes;
 };
 
-class ScatterPanel : public Section
+//==============================================================================
+// Tab page with one row per parameter and one value pill per channel.
+class ChannelGridPage : public juce::Component
 {
 public:
-    explicit ScatterPanel (DrumStaplerProcessor& p);
+    struct Row
+    {
+        juce::String label;
+        std::array<juce::String, numChannels> paramIds;   // empty = no control in this column
+        bool isToggle = false;
+    };
+
+    ChannelGridPage (DrumStaplerProcessor& p, std::vector<Row> rows);
+    void paint (juce::Graphics&) override;
     void resized() override;
+
+private:
+    std::vector<Row> rows;
+    juce::OwnedArray<juce::Slider> pills;
+    juce::OwnedArray<juce::TextButton> toggles;
+    juce::OwnedArray<SliderAttachment> sliderAttachments;
+    juce::OwnedArray<ButtonAttachment> buttonAttachments;
+    std::vector<std::pair<juce::Component*, juce::Point<int>>> cells;   // component, (row, column)
 };
 
-class FxPanel : public Section
+// Tab page with a row of knobs and optional extra controls at the left.
+class KnobPage : public juce::Component
 {
 public:
-    explicit FxPanel (DrumStaplerProcessor& p);
+    KnobPage (DrumStaplerProcessor& p, std::vector<std::pair<juce::String, juce::String>> knobs, int columns);
+    void paint (juce::Graphics&) override;
     void resized() override;
+
+protected:
+    juce::Rectangle<int> extraArea;   // area for controls of derived pages
+    int leftWidth = 0;
+
+private:
+    juce::OwnedArray<Knob> knobs;
+    int columns;
 };
 
-class PumpPanel : public Section
+class PumpPage : public KnobPage
 {
 public:
-    explicit PumpPanel (DrumStaplerProcessor& p);
+    explicit PumpPage (DrumStaplerProcessor& p);
     void resized() override;
     void refresh();
 private:
@@ -134,13 +184,41 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
+class GlobalPage : public juce::Component
+{
+public:
+    explicit GlobalPage (DrumStaplerProcessor& p);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void refresh();
+private:
+    DrumStaplerProcessor& processor;
+    ParamButton chokeButton, keyTrackButton;
+    juce::Slider rootSlider;
+    juce::Label rootLabel, libraryLabel;
+    juce::TextButton libraryButton { "Sample Library..." };
+    std::unique_ptr<SliderAttachment> rootAttachment;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+//==============================================================================
+// Envelope of the last hit.
+class ScopeView : public juce::Component
+{
+public:
+    explicit ScopeView (DrumStaplerProcessor& p) : processor (p) {}
+    void paint (juce::Graphics&) override;
+private:
+    DrumStaplerProcessor& processor;
+};
+
 // Drag this box into the DAW to get the current hit as a WAV file.
 class DragHitBox : public juce::Component
 {
 public:
     explicit DragHitBox (DrumStaplerProcessor& p) : processor (p) {}
-    void paint (juce::Graphics& g) override;
-    void mouseDrag (const juce::MouseEvent& e) override;
+    void paint (juce::Graphics&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
 private:
     DrumStaplerProcessor& processor;
     bool dragging = false;
@@ -148,42 +226,57 @@ private:
 } // namespace ds::ui
 
 class DrumStaplerEditor : public juce::AudioProcessorEditor,
-                         private juce::ChangeListener
+                          private juce::ChangeListener,
+                          private juce::FileBrowserListener,
+                          private juce::Timer
 {
 public:
     explicit DrumStaplerEditor (DrumStaplerProcessor&);
     ~DrumStaplerEditor() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void timerCallback() override;
+
+    // FileBrowserListener (preset tree)
+    void selectionChanged() override {}
+    void fileClicked (const juce::File&, const juce::MouseEvent&) override {}
+    void fileDoubleClicked (const juce::File& file) override;
+    void browserRootChanged (const juce::File&) override {}
+
     void refreshAll();
-    void chooseLibraryFolder();
     void savePreset();
-    void loadPreset();
+    void stepPreset (int direction);
     void exportWav();
-    juce::File presetFolder() const;
 
     DrumStaplerProcessor& processor;
-    juce::LookAndFeel_V4 lookAndFeel;
+    ds::ui::DrumLookAndFeel lookAndFeel;
 
-    juce::TextButton libraryButton { "Library..." }, loadPresetButton { "Load Preset" },
-                     savePresetButton { "Save Preset" }, exportButton { "Export WAV" }, playButton { "PLAY" };
-    juce::Label libraryLabel;
+    juce::OwnedArray<ds::ui::ChannelStrip> strips;
+    juce::OwnedArray<ds::ui::FilterStrip> filters;
+    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
+    ds::ui::PumpPage* pumpPage = nullptr;
+    ds::ui::GlobalPage* globalPage = nullptr;
+
+    // Right panel
+    juce::Slider masterFader;
+    std::unique_ptr<ds::ui::SliderAttachment> masterAttachment;
+    float masterLevel[2] { 0.0f, 0.0f };
+    std::array<float, ds::numChannels> channelLevels {};
+    ds::ui::ScopeView scopeView;
+    juce::TextButton prevPreset { "<" }, nextPreset { ">" }, savePresetButton { "Save" },
+                     playButton { "PLAY" }, exportButton { "Export WAV" };
+    juce::Label presetLabel;
     ds::ui::DragHitBox dragHit;
-    ds::ui::Knob outputKnob;
-    ds::ui::Toggle chokeButton, keyTrackButton;
-    juce::Slider rootSlider;
-    juce::Label rootLabel;
-    std::unique_ptr<ds::ui::SliderAttachment> rootAttachment;
 
-    juce::OwnedArray<ds::ui::SampleLayerPanel> layerPanels;
-    ds::ui::SynthPanel synthPanel;
-    ds::ui::ScatterPanel scatterPanel;
-    ds::ui::FxPanel fxPanel;
-    ds::ui::PumpPanel pumpPanel;
+    juce::TimeSliceThread directoryThread { "DrumStapler preset scan" };
+    juce::WildcardFileFilter presetFilter { "*.dspreset", "*", "Presets" };
+    juce::DirectoryContentsList presetList { &presetFilter, directoryThread };
+    juce::FileTreeComponent presetTree { presetList };
 
     std::unique_ptr<juce::FileChooser> chooser;
 

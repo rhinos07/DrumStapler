@@ -7,6 +7,25 @@
 
 namespace ds
 {
+// Low cut (high pass) and high cut (low pass) filter of one channel.
+struct ChannelFilterSetup
+{
+    bool on = false;
+    float lowCut = 20.0f, lowRes = 0.707f;
+    float highCut = 20000.0f, highRes = 0.707f;
+};
+
+// Two-stage filter (high pass, then low pass), stereo.
+struct ChannelFilter
+{
+    void prepare (const juce::dsp::ProcessSpec& spec);
+    void start (const ChannelFilterSetup& setup, double sampleRate);
+    void process (float& left, float& right) noexcept;
+
+    bool active = false;
+    juce::dsp::StateVariableTPTFilter<float> highPass, lowPass;
+};
+
 // Settings for one sample layer, latched at note-on (one-shot drum behaviour).
 struct SampleLayerSetup
 {
@@ -20,9 +39,7 @@ struct SampleLayerSetup
     int holdSamples = 0;
     int decaySamples = 1;
     bool reverse = false;
-    int filterType = 0;                 // 0 off, 1 LP, 2 HP, 3 BP
-    float cutoff = 20000.0f;
-    float reso = 0.707f;
+    ChannelFilterSetup filter;
 };
 
 // Settings for the synth layer, latched at note-on.
@@ -41,6 +58,7 @@ struct SynthLayerSetup
     float click = 0.0f;
     float drive = 0.0f;
     int delaySamples = 0;
+    ChannelFilterSetup filter;
 };
 
 struct VoiceSetup
@@ -62,7 +80,8 @@ public:
     void setAge (juce::uint64 a) noexcept { age = a; }
 
     // Adds the voice output to the buffer (stereo).
-    void render (juce::AudioBuffer<float>& out, int startSample, int numSamples);
+    // 'channelPeaks' receives the maximum absolute level of each channel (for the meters).
+    void render (juce::AudioBuffer<float>& out, int startSample, int numSamples, float* channelPeaks);
 
 private:
     struct SampleLayerState
@@ -74,7 +93,7 @@ private:
         float env = 0.0f;
         float decayCoef = 0.0f;
         bool running = false;
-        juce::dsp::StateVariableTPTFilter<float> filter;
+        ChannelFilter filter;
     };
 
     struct SynthLayerState
@@ -90,11 +109,12 @@ private:
         float clickEnv = 1.0f, clickCoef = 0.0f;
         double clickPhase = 0.0;
         juce::dsp::StateVariableTPTFilter<float> noiseFilter;
+        ChannelFilter filter;
         juce::Random random;
     };
 
-    bool renderSampleLayer (SampleLayerState& s, float* left, float* right, int numSamples);
-    bool renderSynthLayer (SynthLayerState& s, float* left, float* right, int numSamples);
+    bool renderSampleLayer (SampleLayerState& s, float* left, float* right, int numSamples, float& peak);
+    bool renderSynthLayer (SynthLayerState& s, float* left, float* right, int numSamples, float& peak);
 
     double sampleRate = 44100.0;
     bool active = false;
