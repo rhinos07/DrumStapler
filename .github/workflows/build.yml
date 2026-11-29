@@ -20,22 +20,21 @@ jobs:
         include:
           - name: Windows
             os: windows-latest
-            generator: "Visual Studio 17 2022"
-            extra: "-A x64"
+            # No generator given: CMake uses the newest Visual Studio on the runner.
+            cmake_args: "-A x64"
             test: build/DrumStaplerTest_artefacts/Release/DrumStaplerTest.exe
           - name: macOS
             os: macos-latest
-            generator: "Unix Makefiles"
-            extra: ""   # CMakeLists.txt builds arm64 + x86_64 by default
+            # CMakeLists.txt builds arm64 + x86_64 by default
+            cmake_args: "-G \"Unix Makefiles\" -DCMAKE_BUILD_TYPE=Release"
             test: build/DrumStaplerTest_artefacts/Release/DrumStaplerTest
           - name: Linux
             os: ubuntu-22.04
-            generator: "Unix Makefiles"
-            extra: ""
+            cmake_args: "-G \"Unix Makefiles\" -DCMAKE_BUILD_TYPE=Release"
             test: build/DrumStaplerTest_artefacts/Release/DrumStaplerTest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install Linux packages
         if: runner.os == 'Linux'
@@ -47,7 +46,7 @@ jobs:
 
       - name: Configure
         shell: bash
-        run: cmake -B build -G "${{ matrix.generator }}" ${{ matrix.extra }} -DCMAKE_BUILD_TYPE=Release
+        run: eval cmake -B build ${{ matrix.cmake_args }}
 
       - name: Build
         shell: bash
