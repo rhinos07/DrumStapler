@@ -1,0 +1,128 @@
+#include "Parameters.h"
+
+namespace ds
+{
+juce::String layerPrefix (int layerIndex) { return "L" + juce::String (layerIndex + 1) + "_"; }
+juce::String layerId (int layerIndex, const juce::String& id) { return layerPrefix (layerIndex) + id; }
+
+juce::StringArray filterTypeNames() { return { "Off", "Low Pass", "High Pass", "Band Pass" }; }
+juce::StringArray waveNames()       { return { "Sine", "Triangle", "Soft Square" }; }
+juce::StringArray delaySyncNames()  { return { "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4", "1/2" }; }
+
+double delaySyncBeats (int index)
+{
+    static const double beats[] = { 0.125, 1.0 / 6.0, 0.25, 0.375, 1.0 / 3.0, 0.5, 0.75, 1.0, 2.0 };
+    return beats[juce::jlimit (0, 8, index)];
+}
+
+namespace
+{
+    using Range = juce::NormalisableRange<float>;
+
+    Range skewed (float min, float max, float centre, float step = 0.0f)
+    {
+        Range r (min, max, step);
+        r.setSkewForCentre (centre);
+        return r;
+    }
+
+    void addFloat (juce::AudioProcessorValueTreeState::ParameterLayout& layout,
+                   const juce::String& id, const juce::String& name,
+                   Range range, float def, const juce::String& label = {})
+    {
+        layout.add (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { id, 1 }, name, range, def,
+            juce::AudioParameterFloatAttributes().withLabel (label)));
+    }
+
+    void addBool (juce::AudioProcessorValueTreeState::ParameterLayout& layout,
+                  const juce::String& id, const juce::String& name, bool def)
+    {
+        layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { id, 1 }, name, def));
+    }
+
+    void addChoice (juce::AudioProcessorValueTreeState::ParameterLayout& layout,
+                    const juce::String& id, const juce::String& name,
+                    const juce::StringArray& choices, int def)
+    {
+        layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { id, 1 }, name, choices, def));
+    }
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+
+    for (int i = 0; i < numSampleLayers; ++i)
+    {
+        const auto n = "Layer " + juce::String (i + 1) + " ";
+        addBool   (layout, layerId (i, ids::on),         n + "On", i == 0);
+        addFloat  (layout, layerId (i, ids::gain),       n + "Gain", Range (-60.0f, 12.0f, 0.1f), 0.0f, "dB");
+        addFloat  (layout, layerId (i, ids::pan),        n + "Pan", Range (-1.0f, 1.0f, 0.01f), 0.0f);
+        addFloat  (layout, layerId (i, ids::tune),       n + "Tune", Range (-24.0f, 24.0f, 1.0f), 0.0f, "st");
+        addFloat  (layout, layerId (i, ids::fine),       n + "Fine", Range (-100.0f, 100.0f, 1.0f), 0.0f, "ct");
+        addFloat  (layout, layerId (i, ids::start),      n + "Start", skewed (0.0f, 500.0f, 50.0f), 0.0f, "ms");
+        addFloat  (layout, layerId (i, ids::offset),     n + "Offset", skewed (0.0f, 100.0f, 15.0f), 0.0f, "ms");
+        addFloat  (layout, layerId (i, ids::attack),     n + "Attack", skewed (0.0f, 100.0f, 10.0f), 0.0f, "ms");
+        addFloat  (layout, layerId (i, ids::hold),       n + "Hold", skewed (0.0f, 3000.0f, 200.0f), 3000.0f, "ms");
+        addFloat  (layout, layerId (i, ids::decay),      n + "Decay", skewed (1.0f, 5000.0f, 400.0f), 1000.0f, "ms");
+        addBool   (layout, layerId (i, ids::reverse),    n + "Reverse", false);
+        addChoice (layout, layerId (i, ids::filterType), n + "Filter", filterTypeNames(), 0);
+        addFloat  (layout, layerId (i, ids::cutoff),     n + "Cutoff", skewed (20.0f, 20000.0f, 1000.0f), 20000.0f, "Hz");
+        addFloat  (layout, layerId (i, ids::reso),       n + "Reso", skewed (0.3f, 10.0f, 1.0f), 0.707f);
+        addFloat  (layout, layerId (i, ids::velSens),    n + "Velocity", Range (0.0f, 1.0f, 0.01f), 0.7f);
+    }
+
+    addBool   (layout, ids::synOn,         "Synth On", false);
+    addFloat  (layout, ids::synGain,       "Synth Gain", Range (-60.0f, 12.0f, 0.1f), -6.0f, "dB");
+    addFloat  (layout, ids::synPan,        "Synth Pan", Range (-1.0f, 1.0f, 0.01f), 0.0f);
+    addChoice (layout, ids::synWave,       "Synth Wave", waveNames(), 0);
+    addFloat  (layout, ids::synStartFreq,  "Synth Start Freq", skewed (20.0f, 2000.0f, 200.0f), 220.0f, "Hz");
+    addFloat  (layout, ids::synEndFreq,    "Synth End Freq", skewed (20.0f, 500.0f, 60.0f), 50.0f, "Hz");
+    addFloat  (layout, ids::synPitchDecay, "Synth Pitch Decay", skewed (1.0f, 500.0f, 40.0f), 40.0f, "ms");
+    addFloat  (layout, ids::synAttack,     "Synth Attack", skewed (0.0f, 50.0f, 5.0f), 0.0f, "ms");
+    addFloat  (layout, ids::synDecay,      "Synth Decay", skewed (10.0f, 3000.0f, 300.0f), 400.0f, "ms");
+    addFloat  (layout, ids::synNoise,      "Synth Noise", Range (0.0f, 1.0f, 0.01f), 0.0f);
+    addFloat  (layout, ids::synNoiseDecay, "Synth Noise Decay", skewed (1.0f, 1000.0f, 100.0f), 120.0f, "ms");
+    addFloat  (layout, ids::synNoiseTone,  "Synth Noise Tone", skewed (200.0f, 16000.0f, 3000.0f), 4000.0f, "Hz");
+    addFloat  (layout, ids::synClick,      "Synth Click", Range (0.0f, 1.0f, 0.01f), 0.2f);
+    addFloat  (layout, ids::synDrive,      "Synth Drive", Range (0.0f, 1.0f, 0.01f), 0.1f);
+    addFloat  (layout, ids::synVelSens,    "Synth Velocity", Range (0.0f, 1.0f, 0.01f), 0.7f);
+    addFloat  (layout, ids::synOffset,     "Synth Offset", skewed (0.0f, 100.0f, 15.0f), 0.0f, "ms");
+
+    addFloat (layout, ids::scTime,   "Scatter Time", skewed (0.0f, 100.0f, 15.0f), 0.0f, "ms");
+    addFloat (layout, ids::scGain,   "Scatter Level", Range (0.0f, 12.0f, 0.1f), 0.0f, "dB");
+    addFloat (layout, ids::scPitch,  "Scatter Pitch", Range (0.0f, 100.0f, 1.0f), 0.0f, "ct");
+    addFloat (layout, ids::scSpread, "Scatter Spread", Range (0.0f, 1.0f, 0.01f), 0.0f);
+
+    addFloat (layout, ids::fxDrive,      "Drive", Range (0.0f, 1.0f, 0.01f), 0.0f);
+    addFloat (layout, ids::fxDriveMix,   "Drive Mix", Range (0.0f, 1.0f, 0.01f), 1.0f);
+    addFloat (layout, ids::fxLow,        "EQ Low", Range (-12.0f, 12.0f, 0.1f), 0.0f, "dB");
+    addFloat (layout, ids::fxMid,        "EQ Mid", Range (-12.0f, 12.0f, 0.1f), 0.0f, "dB");
+    addFloat (layout, ids::fxMidFreq,    "EQ Mid Freq", skewed (200.0f, 8000.0f, 1200.0f), 1000.0f, "Hz");
+    addFloat (layout, ids::fxHigh,       "EQ High", Range (-12.0f, 12.0f, 0.1f), 0.0f, "dB");
+    addFloat (layout, ids::fxCompThr,    "Comp Threshold", Range (-60.0f, 0.0f, 0.1f), 0.0f, "dB");
+    addFloat (layout, ids::fxCompRatio,  "Comp Ratio", skewed (1.0f, 20.0f, 4.0f), 4.0f, ":1");
+    addFloat (layout, ids::fxCompAtk,    "Comp Attack", skewed (0.1f, 100.0f, 10.0f), 10.0f, "ms");
+    addFloat (layout, ids::fxCompRel,    "Comp Release", skewed (10.0f, 1000.0f, 120.0f), 120.0f, "ms");
+    addFloat (layout, ids::fxCompMakeup, "Comp Makeup", Range (0.0f, 24.0f, 0.1f), 0.0f, "dB");
+    addFloat (layout, ids::fxCompMix,    "Comp Mix", Range (0.0f, 1.0f, 0.01f), 1.0f);
+
+    addChoice (layout, ids::pDelaySync, "Delay Time", delaySyncNames(), 2);
+    addFloat  (layout, ids::pDelayFb,   "Delay Feedback", Range (0.0f, 0.95f, 0.01f), 0.3f);
+    addFloat  (layout, ids::pDelayTone, "Delay Tone", skewed (500.0f, 20000.0f, 4000.0f), 6000.0f, "Hz");
+    addFloat  (layout, ids::pDelayMix,  "Delay Mix", Range (0.0f, 1.0f, 0.01f), 0.0f);
+    addFloat  (layout, ids::pDuck,      "Pump Duck", Range (0.0f, 1.0f, 0.01f), 0.5f);
+    addFloat  (layout, ids::pDuckRel,   "Pump Release", skewed (10.0f, 1000.0f, 150.0f), 150.0f, "ms");
+    addFloat  (layout, ids::pRoomSize,  "Room Size", Range (0.0f, 1.0f, 0.01f), 0.3f);
+    addFloat  (layout, ids::pRoomDamp,  "Room Damping", Range (0.0f, 1.0f, 0.01f), 0.5f);
+    addFloat  (layout, ids::pRoomMix,   "Room Mix", Range (0.0f, 1.0f, 0.01f), 0.0f);
+
+    addFloat (layout, ids::outGain,  "Output", Range (-36.0f, 12.0f, 0.1f), 0.0f, "dB");
+    addBool  (layout, ids::choke,    "Choke", true);
+    addBool  (layout, ids::keyTrack, "Key Track", false);
+    layout.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { ids::rootNote, 1 }, "Root Note", 0, 127, 60));
+
+    return layout;
+}
+} // namespace ds

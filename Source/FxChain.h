@@ -1,0 +1,71 @@
+#pragma once
+
+#include <juce_dsp/juce_dsp.h>
+#include <atomic>
+
+namespace ds
+{
+struct FxSettings
+{
+    float drive = 0.0f, driveMix = 1.0f;
+    float lowDb = 0.0f, midDb = 0.0f, midFreq = 1000.0f, highDb = 0.0f;
+    float compThreshold = 0.0f, compRatio = 4.0f, compAttack = 10.0f, compRelease = 120.0f;
+    float compMakeupDb = 0.0f, compMix = 1.0f;
+
+    double delaySeconds = 0.125;
+    float delayFeedback = 0.3f, delayTone = 6000.0f, delayMix = 0.0f;
+    float duck = 0.5f, duckReleaseMs = 150.0f;
+    float roomSize = 0.3f, roomDamp = 0.5f, roomMix = 0.0f;
+
+    float outputDb = 0.0f;
+};
+
+// Master effect chain: Drive -> EQ -> Compressor -> Pump (ducked delay + room) -> Output.
+class FxChain
+{
+public:
+    void prepare (double sampleRate, int maxBlockSize);
+    void reset();
+    void process (juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& settings);
+
+    // Impulse response for the room. Call from the message thread.
+    // An empty file removes the impulse; the algorithmic room is then used.
+    bool loadImpulse (const juce::File& file);
+    bool hasImpulse() const noexcept { return impulseLoaded.load(); }
+
+    // Size of the impulse that the audio thread currently uses (0 = not loaded yet).
+    int currentImpulseSize() const { return convolution.getCurrentIRSize(); }
+
+private:
+    void updateEq (const FxSettings& s);
+    void processChunk (juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& settings);
+
+    using StereoIIR = juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>>;
+
+    double sampleRate = 44100.0;
+    int maxBlock = 512;
+
+    StereoIIR lowShelf, midPeak, highShelf;
+    float lastLow = 1000.0f, lastMid = 1000.0f, lastMidFreq = -1.0f, lastHigh = 1000.0f;
+
+    juce::dsp::Compressor<float> compressor;
+    juce::AudioBuffer<float> dryBuffer;
+    juce::AudioBuffer<float> wetBuffer;
+
+    // Delay
+    juce::AudioBuffer<float> delayLine;
+    int delayWrite = 0;
+    juce::SmoothedValue<float> delayTimeSmoothed;
+    float toneState[2] { 0.0f, 0.0f };
+
+    // Ducking envelope
+    float duckEnv = 0.0f;
+
+    bool delayLineSilent = true;
+
+    juce::Reverb reverb;
+    juce::dsp::Convolution convolution;
+    std::atomic<bool> impulseLoaded { false };
+    juce::SmoothedValue<float> outputGain;
+};
+} // namespace ds

@@ -1,0 +1,92 @@
+cmake_minimum_required(VERSION 3.22)
+
+# macOS: one binary for Intel and Apple Silicon unless the caller overrides it.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
+if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
+    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
+endif()
+
+# Windows: link the C++ runtime statically, so no extra runtime installer is necessary.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+project(DrumStapler VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+option(DRUMSTAPLER_BUILD_TESTS "Build the headless test program" ON)
+
+# JUCE: use a local checkout if JUCE_DIR is given, otherwise download a pinned release.
+if(DEFINED JUCE_DIR)
+    add_subdirectory(${JUCE_DIR} ${CMAKE_BINARY_DIR}/JUCE)
+else()
+    include(FetchContent)
+    FetchContent_Declare(JUCE
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG 8.0.9
+        GIT_SHALLOW ON)
+    FetchContent_MakeAvailable(JUCE)
+endif()
+
+set(DRUMSTAPLER_SOURCES
+    Source/Parameters.cpp
+    Source/SampleData.cpp
+    Source/DrumVoice.cpp
+    Source/FxChain.cpp
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp)
+
+set(DRUMSTAPLER_MODULES
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+    juce::juce_dsp
+    juce::juce_gui_extra)
+
+if(APPLE)
+    set(DRUMSTAPLER_FORMATS VST3 AU Standalone)
+else()
+    set(DRUMSTAPLER_FORMATS VST3 Standalone)
+endif()
+
+juce_add_plugin(DrumStapler
+    COMPANY_NAME "Carsten"
+    PRODUCT_NAME "DrumStapler"
+    PLUGIN_MANUFACTURER_CODE Crst
+    PLUGIN_CODE Dstp
+    FORMATS ${DRUMSTAPLER_FORMATS}
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    VST3_CATEGORIES Instrument Drum
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice)
+
+target_sources(DrumStapler PRIVATE ${DRUMSTAPLER_SOURCES})
+
+target_compile_definitions(DrumStapler PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+target_link_libraries(DrumStapler
+    PRIVATE ${DRUMSTAPLER_MODULES}
+    PUBLIC juce::juce_recommended_config_flags
+           juce::juce_recommended_lto_flags
+           juce::juce_recommended_warning_flags)
+
+if(DRUMSTAPLER_BUILD_TESTS)
+    juce_add_console_app(DrumStaplerTest PRODUCT_NAME "DrumStaplerTest")
+    target_sources(DrumStaplerTest PRIVATE ${DRUMSTAPLER_SOURCES} Tests/RenderTest.cpp)
+    target_include_directories(DrumStaplerTest PRIVATE Source)
+    target_compile_definitions(DrumStaplerTest PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        DRUMSTAPLER_HEADLESS_TEST=1)
+    target_link_libraries(DrumStaplerTest
+        PRIVATE ${DRUMSTAPLER_MODULES}
+                juce::juce_recommended_config_flags)
+endif()

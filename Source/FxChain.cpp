@@ -1,0 +1,260 @@
+#include "FxChain.h"
+
+namespace ds
+{
+void FxChain::prepare (double newSampleRate, int maxBlockSize)
+{
+    sampleRate = newSampleRate;
+    maxBlock = maxBlockSize;
+
+    juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) maxBlockSize, 2 };
+    lowShelf.prepare (spec);
+    midPeak.prepare (spec);
+    highShelf.prepare (spec);
+    compressor.prepare (spec);
+
+    dryBuffer.setSize (2, maxBlockSize);
+    wetBuffer.setSize (2, maxBlockSize);
+
+    delayLine.setSize (2, (int) (sampleRate * 4.0) + 4);
+    delayTimeSmoothed.reset (sampleRate, 0.05);
+    outputGain.reset (sampleRate, 0.02);
+
+    reverb.setSampleRate (sampleRate);
+    convolution.prepare (spec);
+
+    lastLow = lastMid = lastHigh = 1000.0f;   // forces coefficient update
+    lastMidFreq = -1.0f;
+    reset();
+}
+
+void FxChain::reset()
+{
+    lowShelf.reset();
+    midPeak.reset();
+    highShelf.reset();
+    compressor.reset();
+    delayLine.clear();
+    delayWrite = 0;
+    toneState[0] = toneState[1] = 0.0f;
+    duckEnv = 0.0f;
+    reverb.reset();
+    convolution.reset();
+    delayLineSilent = true;
+}
+
+bool FxChain::loadImpulse (const juce::File& file)
+{
+    if (file == juce::File() || ! file.existsAsFile())
+    {
+        impulseLoaded = false;
+        return false;
+    }
+
+    // Size 0 means: use the full impulse length.
+    convolution.loadImpulseResponse (file, juce::dsp::Convolution::Stereo::yes,
+                                     juce::dsp::Convolution::Trim::yes, 0,
+                                     juce::dsp::Convolution::Normalise::yes);
+    impulseLoaded = true;
+    return true;
+}
+
+void FxChain::updateEq (const FxSettings& s)
+{
+    if (! juce::exactlyEqual (s.lowDb, lastLow))
+    {
+        *lowShelf.state = *juce::dsp::IIR::Coefficients<float>::makeLowShelf (sampleRate, 100.0f, 0.707f,
+                                                                              juce::Decibels::decibelsToGain (s.lowDb));
+        lastLow = s.lowDb;
+    }
+    if (! juce::exactlyEqual (s.midDb, lastMid) || ! juce::exactlyEqual (s.midFreq, lastMidFreq))
+    {
+        const float f = juce::jlimit (20.0f, (float) (sampleRate * 0.45), s.midFreq);
+        *midPeak.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter (sampleRate, f, 1.0f,
+                                                                               juce::Decibels::decibelsToGain (s.midDb));
+        lastMid = s.midDb;
+        lastMidFreq = s.midFreq;
+    }
+    if (! juce::exactlyEqual (s.highDb, lastHigh))
+    {
+        const float f = juce::jmin (8000.0f, (float) (sampleRate * 0.4));
+        *highShelf.state = *juce::dsp::IIR::Coefficients<float>::makeHighShelf (sampleRate, f, 0.707f,
+                                                                                juce::Decibels::decibelsToGain (s.highDb));
+        lastHigh = s.highDb;
+    }
+}
+
+void FxChain::process (juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& s)
+{
+    if (buffer.getNumChannels() < 2 || numSamples <= 0)
+        return;
+
+    // Internal buffers have the prepared block size. Larger host blocks are split.
+    for (int start = 0; start < numSamples; start += maxBlock)
+    {
+        const int n = juce::jmin (maxBlock, numSamples - start);
+        juce::AudioBuffer<float> view (buffer.getArrayOfWritePointers(), 2, start, n);
+        processChunk (view, n, s);
+    }
+}
+
+void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& s)
+{
+    auto* left = buffer.getWritePointer (0);
+    auto* right = buffer.getWritePointer (1);
+
+    // 1. Drive (tanh saturation with dry/wet)
+    if (s.drive > 0.001f && s.driveMix > 0.0f)
+    {
+        const float k = 1.0f + s.drive * 15.0f;
+        const float norm = 1.0f / std::tanh (k);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            left[i]  += s.driveMix * (std::tanh (left[i] * k) * norm - left[i]);
+            right[i] += s.driveMix * (std::tanh (right[i] * k) * norm - right[i]);
+        }
+    }
+
+    juce::dsp::AudioBlock<float> block (buffer.getArrayOfWritePointers(), 2, (size_t) numSamples);
+    juce::dsp::ProcessContextReplacing<float> ctx (block);
+
+    // 2. EQ
+    updateEq (s);
+    if (std::abs (s.lowDb) > 0.01f)  lowShelf.process (ctx);
+    if (std::abs (s.midDb) > 0.01f)  midPeak.process (ctx);
+    if (std::abs (s.highDb) > 0.01f) highShelf.process (ctx);
+
+    // 3. Compressor (parallel mix)
+    if (s.compThreshold < -0.05f || s.compMakeupDb > 0.05f)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+
+        compressor.setThreshold (s.compThreshold);
+        compressor.setRatio (s.compRatio);
+        compressor.setAttack (s.compAttack);
+        compressor.setRelease (s.compRelease);
+        compressor.process (ctx);
+
+        const float makeup = juce::Decibels::decibelsToGain (s.compMakeupDb);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            auto* d = buffer.getWritePointer (ch);
+            const auto* dry = dryBuffer.getReadPointer (ch);
+            for (int i = 0; i < numSamples; ++i)
+                d[i] = dry[i] + s.compMix * (d[i] * makeup - dry[i]);
+        }
+    }
+
+    // 4. Pump: delay and room, both ducked by the dry signal
+    const bool useDelay = s.delayMix > 0.001f;
+    const bool useRoom = s.roomMix > 0.001f;
+    if (useDelay || useRoom)
+    {
+        wetBuffer.clear (0, numSamples);
+        auto* wetL = wetBuffer.getWritePointer (0);
+        auto* wetR = wetBuffer.getWritePointer (1);
+
+        const float duckRelCoef = std::exp (-1.0f / (float) (s.duckReleaseMs * 0.001 * sampleRate));
+        const float duckAtkCoef = std::exp (-1.0f / (float) (0.001 * sampleRate));
+        const int delayLen = delayLine.getNumSamples();
+        const float toneCoef = std::exp (-juce::MathConstants<float>::twoPi * s.delayTone / (float) sampleRate);
+        delayTimeSmoothed.setTargetValue ((float) juce::jlimit (0.001, 3.9, s.delaySeconds));
+
+        if (useDelay)
+            delayLineSilent = false;
+
+        float* dlL = delayLine.getWritePointer (0);
+        float* dlR = delayLine.getWritePointer (1);
+
+        // Room input is the dry signal; the room runs in its own buffer.
+        if (useRoom && impulseLoaded.load())
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+            juce::dsp::AudioBlock<float> roomBlock (dryBuffer.getArrayOfWritePointers(), 2, (size_t) numSamples);
+            juce::dsp::ProcessContextReplacing<float> roomCtx (roomBlock);
+            convolution.process (roomCtx);
+        }
+        else if (useRoom)
+        {
+            juce::Reverb::Parameters rp;
+            rp.roomSize = s.roomSize;
+            rp.damping = s.roomDamp;
+            rp.wetLevel = 1.0f;
+            rp.dryLevel = 0.0f;
+            rp.width = 1.0f;
+            reverb.setParameters (rp);
+            for (int ch = 0; ch < 2; ++ch)
+                dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+            reverb.processStereo (dryBuffer.getWritePointer (0), dryBuffer.getWritePointer (1), numSamples);
+        }
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float inL = left[i], inR = right[i];
+
+            // Envelope follower for ducking
+            const float level = juce::jmax (std::abs (inL), std::abs (inR));
+            const float coef = level > duckEnv ? duckAtkCoef : duckRelCoef;
+            duckEnv = level + coef * (duckEnv - level);
+            const float duckGain = 1.0f - s.duck * juce::jmin (1.0f, duckEnv * 2.0f);
+
+            if (useDelay)
+            {
+                const float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
+                float readPos = (float) delayWrite - delaySamples;
+                while (readPos < 0.0f)
+                    readPos += (float) delayLen;
+                const int i0 = (int) readPos;
+                const int i1 = (i0 + 1) % delayLen;
+                const float frac = readPos - (float) i0;
+                const float dL = dlL[i0] + frac * (dlL[i1] - dlL[i0]);
+                const float dR = dlR[i0] + frac * (dlR[i1] - dlR[i0]);
+
+                // Tone filter in the feedback path (one-pole low pass)
+                toneState[0] = dL + toneCoef * (toneState[0] - dL);
+                toneState[1] = dR + toneCoef * (toneState[1] - dR);
+
+                dlL[delayWrite] = inL + toneState[0] * s.delayFeedback;
+                dlR[delayWrite] = inR + toneState[1] * s.delayFeedback;
+                delayWrite = (delayWrite + 1) % delayLen;
+
+                wetL[i] += toneState[0] * s.delayMix;
+                wetR[i] += toneState[1] * s.delayMix;
+            }
+
+            if (useRoom)
+            {
+                wetL[i] += dryBuffer.getSample (0, i) * s.roomMix;
+                wetR[i] += dryBuffer.getSample (1, i) * s.roomMix;
+            }
+
+            wetL[i] *= duckGain;
+            wetR[i] *= duckGain;
+        }
+
+        buffer.addFrom (0, 0, wetBuffer, 0, 0, numSamples);
+        buffer.addFrom (1, 0, wetBuffer, 1, 0, numSamples);
+    }
+    else
+    {
+        // Keep the delay line silent so old echoes do not return when the mix goes up again.
+        if (! delayLineSilent)
+        {
+            delayLine.clear();
+            delayLineSilent = true;
+        }
+        duckEnv = 0.0f;
+    }
+
+    // 5. Output gain
+    outputGain.setTargetValue (juce::Decibels::decibelsToGain (s.outputDb));
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float g = outputGain.getNextValue();
+        left[i] *= g;
+        right[i] *= g;
+    }
+}
+} // namespace ds

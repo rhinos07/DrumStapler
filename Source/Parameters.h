@@ -1,0 +1,96 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+// Parameter IDs and layout for DrumStapler.
+// Sample layers use the prefix "L1_", "L2_", "L3_". The synth layer uses "S_".
+namespace ds
+{
+constexpr int numSampleLayers = 3;
+constexpr int maxVoices = 16;
+
+namespace ids
+{
+    // Per sample layer (prefix with layerPrefix(i))
+    inline const juce::String on        { "on" };
+    inline const juce::String gain      { "gain" };
+    inline const juce::String pan       { "pan" };
+    inline const juce::String tune      { "tune" };
+    inline const juce::String fine      { "fine" };
+    inline const juce::String start     { "start" };
+    inline const juce::String offset    { "offset" };
+    inline const juce::String attack    { "attack" };
+    inline const juce::String hold      { "hold" };
+    inline const juce::String decay     { "decay" };
+    inline const juce::String reverse   { "reverse" };
+    inline const juce::String filterType{ "ftype" };
+    inline const juce::String cutoff    { "cutoff" };
+    inline const juce::String reso      { "reso" };
+    inline const juce::String velSens   { "vel" };
+
+    // Synth layer
+    inline const juce::String synOn         { "S_on" };
+    inline const juce::String synGain       { "S_gain" };
+    inline const juce::String synPan        { "S_pan" };
+    inline const juce::String synWave       { "S_wave" };
+    inline const juce::String synStartFreq  { "S_fstart" };
+    inline const juce::String synEndFreq    { "S_fend" };
+    inline const juce::String synPitchDecay { "S_pdecay" };
+    inline const juce::String synAttack     { "S_attack" };
+    inline const juce::String synDecay      { "S_decay" };
+    inline const juce::String synNoise      { "S_noise" };
+    inline const juce::String synNoiseDecay { "S_ndecay" };
+    inline const juce::String synNoiseTone  { "S_ntone" };
+    inline const juce::String synClick      { "S_click" };
+    inline const juce::String synDrive      { "S_drive" };
+    inline const juce::String synVelSens    { "S_vel" };
+    inline const juce::String synOffset     { "S_offset" };
+
+    // Scatter (random time, level and pitch displacement per layer and hit)
+    inline const juce::String scTime  { "SC_time" };
+    inline const juce::String scGain  { "SC_gain" };
+    inline const juce::String scPitch { "SC_pitch" };
+    inline const juce::String scSpread{ "SC_spread" };
+
+    // FX
+    inline const juce::String fxDrive     { "FX_drive" };
+    inline const juce::String fxDriveMix  { "FX_drivemix" };
+    inline const juce::String fxLow       { "FX_low" };
+    inline const juce::String fxMid       { "FX_mid" };
+    inline const juce::String fxMidFreq   { "FX_midfreq" };
+    inline const juce::String fxHigh      { "FX_high" };
+    inline const juce::String fxCompThr   { "FX_cthr" };
+    inline const juce::String fxCompRatio { "FX_cratio" };
+    inline const juce::String fxCompAtk   { "FX_catk" };
+    inline const juce::String fxCompRel   { "FX_crel" };
+    inline const juce::String fxCompMakeup{ "FX_cmakeup" };
+    inline const juce::String fxCompMix   { "FX_cmix" };
+
+    // Pump (ducked delay and short impulse room)
+    inline const juce::String pDelaySync { "P_dsync" };
+    inline const juce::String pDelayFb   { "P_dfb" };
+    inline const juce::String pDelayTone { "P_dtone" };
+    inline const juce::String pDelayMix  { "P_dmix" };
+    inline const juce::String pDuck      { "P_duck" };
+    inline const juce::String pDuckRel   { "P_duckrel" };
+    inline const juce::String pRoomSize  { "P_rsize" };
+    inline const juce::String pRoomDamp  { "P_rdamp" };
+    inline const juce::String pRoomMix   { "P_rmix" };
+
+    // Master
+    inline const juce::String outGain  { "M_out" };
+    inline const juce::String choke    { "M_choke" };
+    inline const juce::String keyTrack { "M_keytrack" };
+    inline const juce::String rootNote { "M_root" };
+}
+
+juce::String layerPrefix (int layerIndex);                        // 0 -> "L1_"
+juce::String layerId (int layerIndex, const juce::String& id);    // 0, "gain" -> "L1_gain"
+
+juce::StringArray filterTypeNames();
+juce::StringArray waveNames();
+juce::StringArray delaySyncNames();
+double delaySyncBeats (int index);
+
+juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+} // namespace ds
