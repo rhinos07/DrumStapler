@@ -277,7 +277,10 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
     if (synthOn)
     {
         setParamValue (ids::synTune, (float) juce::roundToInt (stacker::transposeSemitones (sk.f ("SynthTranspose", 0.5f))));
-        setParamValue (ids::synWave, (float) juce::roundToInt (sk.f ("SynthWaveform") * 2.0f));
+        const float waveform = sk.f ("SynthWaveform", 0.5f);
+        setParamValue (ids::synWave, (float) stacker::synthWave (waveform));
+        if (oscOn && stacker::isSynthWaveMorph (waveform))
+            notes.add ("Synth: waveform morph is approximated");
         // ESTIMATE: the click belongs to the oscillator and is off with it.
         setParamValue (ids::synClick, oscOn ? sk.f ("SynthClick") : 0.0f);
         setParamValue (ids::synOsc, oscOn ? 1.0f : 0.0f);

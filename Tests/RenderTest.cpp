@@ -454,6 +454,43 @@ int main (int argc, char* argv[])
         check (clipFilterModeNames() == juce::StringArray { "Off", "Low Pass", "Band Pass", "High Pass" },
                "Clip Filter choices keep their order (stored in presets and projects)");
 
+        check ((int) value (ids::synWave) == 1
+                   && ! q.getLastImportNotes().joinIntoString (" | ").contains ("waveform morph"),
+               "Stacker synth waveform 0 = triangle, without a note");
+        check (stacker::synthWave (0.0f) == 1 && stacker::synthWave (0.481f) == 0 && stacker::synthWave (0.5f) == 0
+                   && stacker::synthWave (1.0f) == 2,
+               "Stacker synth waveforms: triangle, sine, square");
+        check (! stacker::isSynthWaveMorph (0.0f) && ! stacker::isSynthWaveMorph (0.48f) && ! stacker::isSynthWaveMorph (0.5f)
+                   && ! stacker::isSynthWaveMorph (0.52f) && ! stacker::isSynthWaveMorph (1.0f)
+                   && stacker::isSynthWaveMorph (0.47f) && stacker::isSynthWaveMorph (0.525f) && stacker::isSynthWaveMorph (0.25f),
+               "Stacker synth waveform: only clear mixes count as a morph");
+        check (waveNames() == juce::StringArray { "Sine", "Triangle", "Soft Square" },
+               "synth waveform choices keep their order (stored in presets and projects)");
+        {
+            DrumStaplerProcessor w;
+            w.setPlayConfigDetails (0, 2, sr, blockSize);
+            w.prepareToPlay (sr, blockSize);
+            w.setStackerFolder (stacker);
+            const auto variantFile = outDir.getChildFile ("Test Waveform.sk");
+            auto importSynth = [&] (const juce::String& synth)
+            {
+                variantFile.replaceWithText (sk.replace ("SynthActive=\"1\"", synth).replace ("SynthWaveform=\"0\" ", ""));
+                return w.loadPresetFile (variantFile);
+            };
+            auto wave = [&w] { return (int) w.apvts.getRawParameterValue (ids::synWave)->load(); };
+            auto hasNote = [&w] { return w.getLastImportNotes().joinIntoString (" | ").contains ("waveform morph is approximated"); };
+
+            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"0.5\"") && wave() == 0 && ! hasNote(),
+                   "import Stacker synth waveform 0.5 = sine");
+            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"1\"") && wave() == 2 && ! hasNote(),
+                   "import Stacker synth waveform 1 = soft square");
+            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"0.4\"") && wave() == 0 && hasNote(),
+                   "a mixed Stacker waveform gives the nearest shape and a note");
+            check (importSynth ("SynthActive=\"0\" SynthNoiseActive=\"1\" SynthNoiseAmp=\"0.5\" SynthWaveform=\"0.4\"")
+                       && w.apvts.getRawParameterValue (ids::synOn)->load() > 0.5f && ! hasNote(),
+                   "no waveform note when only the noise of the Stacker synth is on");
+        }
+
         const auto s = analyse (renderNotes (q, sr, blockSize, 1.0, { 0.0 }));
         check (s.finite && s.peak > 0.05f, "imported Stacker preset is audible");
 
