@@ -26,9 +26,10 @@ namespace
     {
     public:
         NamedChoice (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name,
-                     const juce::StringArray& items)
+                     const juce::StringArray& items, UnitSwitchPtr unit)
             : box (state, paramId, items)
         {
+            box.setUnit (std::move (unit));
             if (auto* p = state.getParameter (paramId))
                 box.setTooltip (p->getName (64));
             addAndMakeVisible (box);
@@ -54,9 +55,11 @@ namespace
     class ToggleCell : public juce::Component
     {
     public:
-        ToggleCell (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name, juce::Colour colour)
+        ToggleCell (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& name, juce::Colour colour,
+                    UnitSwitchPtr unit)
             : button (state, paramId, name.toUpperCase(), colour)
         {
+            button.setUnit (std::move (unit));
             addAndMakeVisible (button);
         }
         void resized() override { button.setBounds (getLocalBounds().withSizeKeepingCentre (juce::jmin (getWidth() - 6, 100), 26)); }
@@ -71,10 +74,16 @@ ControlSection::ControlSection (DrumStaplerProcessor& p, const juce::String& t, 
 {
     if (powerParamId.isNotEmpty())
     {
-        power = std::make_unique<PowerButton> (p.apvts, powerParamId, colour);
-        power->setComponentID (controlId (powerParamId));
-        power->setTitle (title);
-        addAndMakeVisible (*power);
+        unit = std::make_shared<UnitSwitch> (p.apvts, powerParamId);
+        titleButton = std::make_unique<UnitTitle> (unit, title, 12.0f, textColour, dimText);
+        addAndMakeVisible (*titleButton);
+
+        auto powerButton = std::make_unique<PowerButton> (p.apvts, powerParamId, colour);
+        powerButton->setComponentID (controlId (powerParamId));
+        powerButton->setTitle (title);
+        powerButton->onStateChange = [this] { titleButton->repaint(); };
+        addAndMakeVisible (*powerButton);
+        power = std::move (powerButton);
     }
 }
 
@@ -89,18 +98,19 @@ void ControlSection::add (juce::Component* control, const juce::String& paramId)
 Knob& ControlSection::addKnob (const juce::String& paramId, const juce::String& name)
 {
     auto* knob = new Knob (processor.apvts, paramId, name, colour, true, textColour);
+    knob->setUnit (unit);
     add (knob, paramId);
     return *knob;
 }
 
 void ControlSection::addChoice (const juce::String& paramId, const juce::String& name, const juce::StringArray& items)
 {
-    add (new NamedChoice (processor.apvts, paramId, name, items), paramId);
+    add (new NamedChoice (processor.apvts, paramId, name, items, unit), paramId);
 }
 
 void ControlSection::addToggle (const juce::String& paramId, const juce::String& name)
 {
-    add (new ToggleCell (processor.apvts, paramId, name, colour), paramId);
+    add (new ToggleCell (processor.apvts, paramId, name, colour, unit), paramId);
 }
 
 juce::Rectangle<int> ControlSection::getHeaderArea() const
@@ -112,15 +122,21 @@ void ControlSection::paint (juce::Graphics& g)
 {
     g.setColour (wellColour);
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
-    g.setColour (textColour);
-    g.setFont (uiFont (12.0f, true));
-    g.drawText (title, power != nullptr ? 36 : 12, 0, getWidth() - 48, titleHeight, juce::Justification::centredLeft);
+    if (titleButton == nullptr)
+    {
+        g.setColour (textColour);
+        g.setFont (uiFont (12.0f, true));
+        g.drawText (title, 12, 0, getWidth() - 24, titleHeight, juce::Justification::centredLeft);
+    }
 }
 
 void ControlSection::resized()
 {
     if (power != nullptr)
+    {
         power->setBounds (8, 3, 24, 24);
+        titleButton->setBounds (34, 3, titleButton->getIdealWidth(), 24);
+    }
     if (controls.isEmpty())
         return;
 
@@ -208,14 +224,23 @@ void SampleEditPage::resized()
 //==============================================================================
 SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
     : processor (p),
-      power (std::make_unique<PowerButton> (p.apvts, ids::synOn, channelColour (synthChannel))),
+      unit (std::make_shared<UnitSwitch> (p.apvts, ids::synOn)),
+      title (unit, "SYNTH", 13.0f, textColour, dimText),
       osc (p, "OSC", channelColour (synthChannel), 2),
       noise (p, "NOISE", channelColour (synthChannel), 2),
       tuning (p, "PAN, TUNING AND TIMING", channelColour (synthChannel), 3)
 {
-    power->setComponentID (controlId (ids::synOn));
-    power->setTitle ("SYNTH");
-    addAndMakeVisible (*power);
+    auto powerButton = std::make_unique<PowerButton> (p.apvts, ids::synOn, channelColour (synthChannel));
+    powerButton->setComponentID (controlId (ids::synOn));
+    powerButton->setTitle ("SYNTH");
+    powerButton->onStateChange = [this] { title.repaint(); };
+    addAndMakeVisible (*powerButton);
+    power = std::move (powerButton);
+    addAndMakeVisible (title);
+
+    // OSC and NOISE switch the synth on. Pan, tuning, velocity, key track and offset do not.
+    osc.setUnit (unit);
+    noise.setUnit (unit);
 
     // Two columns, so that the names in the lists fit
     osc.addChoice (ids::synWave, "Wave", waveNames());
@@ -249,9 +274,6 @@ void SynthEditPage::refresh()
 void SynthEditPage::paint (juce::Graphics& g)
 {
     // SYNTH is above OSC and NOISE, because its switch acts on both.
-    g.setColour (textColour);
-    g.setFont (uiFont (13.0f, true));
-    g.drawText ("SYNTH", power->getRight() + 6, power->getY(), 200, power->getHeight(), juce::Justification::centredLeft);
     g.setColour (channelColour (synthChannel).withAlpha (0.6f));
     g.fillRect (osc.getX(), power->getBottom() + 1, noise.getRight() - osc.getX(), 2);
 }
@@ -263,7 +285,9 @@ void SynthEditPage::resized()
     area.removeFromRight (sectionGap);
     tuning.setBounds (right);
 
-    power->setBounds (area.removeFromTop (26).withWidth (26));
+    const auto titleRow = area.removeFromTop (26);
+    power->setBounds (titleRow.withWidth (26));
+    title.setBounds (titleRow.withTrimmedLeft (30).withWidth (title.getIdealWidth()));
     area.removeFromTop (6);
     osc.setBounds (area.removeFromLeft ((area.getWidth() - sectionGap) / 2));
     area.removeFromLeft (sectionGap);

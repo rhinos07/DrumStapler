@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "UnitInput.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <functional>
 
@@ -8,14 +9,18 @@ namespace ds::ui
 {
 class Knob;
 
-// Group of controls with a title and, if there is a parameter for it, a power button. The controls are
-// in a grid. The component ID of each control is "ctl-" and the ID of its parameter.
+// Group of controls with a title. If there is a parameter for it, the section is a unit: it has a power
+// button, a click on the title switches it on or off, and direct input at a control switches it on.
+// The controls are in a grid. The component ID of each control is "ctl-" and the ID of its parameter.
 class ControlSection : public juce::Component
 {
 public:
     ControlSection (DrumStaplerProcessor& p, const juce::String& title, juce::Colour colour, int columns,
                     const juce::String& powerParamId = {});
     ~ControlSection() override;
+
+    // Controls that are added after this call switch this unit on (for a section without its own switch).
+    void setUnit (UnitSwitchPtr newUnit) { unit = std::move (newUnit); }
 
     Knob& addKnob (const juce::String& paramId, const juce::String& name);
     void addChoice (const juce::String& paramId, const juce::String& name, const juce::StringArray& items);
@@ -36,7 +41,9 @@ private:
     juce::Colour colour;
     int columns;
     int headerHeight = 0;
+    UnitSwitchPtr unit;
     std::unique_ptr<juce::Component> power;
+    std::unique_ptr<UnitTitle> titleButton;
     juce::OwnedArray<juce::Component> controls;
 };
 
@@ -73,7 +80,9 @@ public:
 
 private:
     DrumStaplerProcessor& processor;
+    UnitSwitchPtr unit;
     std::unique_ptr<juce::Component> power;
+    UnitTitle title;
     ControlSection osc, noise, tuning;
     Knob* noiseDecay = nullptr;
 };

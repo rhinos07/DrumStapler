@@ -4,6 +4,7 @@
 #include "EnvelopeEditor.h"
 #include "MacroPage.h"
 #include "PluginProcessor.h"
+#include "UnitInput.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 
 namespace ds::ui
@@ -43,16 +44,19 @@ public:
     // A knob without effect is disabled and dimmed, and its tooltip tells why. Its value stays the same.
     void setAvailable (bool available, const juce::String& reason);
 
+    // Direct input at this knob switches the unit on.
+    void setUnit (UnitSwitchPtr unit) { slider.setUnit (std::move (unit)); }
+
 private:
     juce::String tooltip;
-    juce::Slider slider;
+    UnitSlider slider;
     juce::Label label;
     bool showValue;
     std::unique_ptr<SliderAttachment> attachment;   // declared last: destroyed first
 };
 
 // Small toggle button bound to a bool parameter (M, S, power).
-class ParamButton : public juce::TextButton
+class ParamButton : public UnitToggle
 {
 public:
     ParamButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramId,
@@ -69,7 +73,7 @@ private:
     std::unique_ptr<ButtonAttachment> attachment;
 };
 
-class Choice : public juce::ComboBox
+class Choice : public UnitComboBox
 {
 public:
     Choice (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::StringArray& items);
@@ -162,9 +166,10 @@ public:
 
 private:
     juce::Colour colour;
-    juce::String title;         // with the short name of the channel: colour must not be the only sign
+    UnitSwitchPtr unit;
+    UnitTitle title;            // with the short name of the channel: colour must not be the only sign
     PowerButton power;
-    juce::Slider lowSlider, highSlider;
+    UnitSlider lowSlider, highSlider;
     std::unique_ptr<SliderAttachment> lowAttachment, highAttachment;
     Knob lowRes, highRes;
 };

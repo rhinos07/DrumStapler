@@ -324,7 +324,7 @@ void Knob::resized()
 
 ParamButton::ParamButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramId,
                           const juce::String& buttonText, juce::Colour onColour)
-    : juce::TextButton (buttonText)
+    : UnitToggle (buttonText)
 {
     setClickingTogglesState (true);
     setColour (juce::TextButton::buttonOnColourId, onColour);
@@ -632,13 +632,23 @@ void ChannelStrip::chooseFile()
 //==============================================================================
 FilterStrip::FilterStrip (DrumStaplerProcessor& p, int ch)
     : colour (channelColour (ch)),
-      title (channelShortName (ch) + " FILTERS"),
+      unit (std::make_shared<UnitSwitch> (p.apvts, channelId (ch, ids::filterOn))),
+      title (unit, channelShortName (ch) + " FILTERS", 15.0f, lightText, juce::Colour (0xff6a6a6a)),
       power (p.apvts, channelId (ch, ids::filterOn), channelColour (ch).darker (0.2f)),
       lowRes (p.apvts, channelId (ch, ids::lowRes), "Rez", channelColour (ch), false, lightText),
       highRes (p.apvts, channelId (ch, ids::highRes), "Rez", channelColour (ch), false, lightText)
 {
     power.setColour (juce::ToggleButton::tickDisabledColourId, juce::Colour (0xff9a9a9a));
+    power.setComponentID ("ctl-" + channelId (ch, ids::filterOn));
+    power.onStateChange = [this] { title.repaint(); };
     addAndMakeVisible (power);
+    addAndMakeVisible (title);
+    lowSlider.setComponentID ("ctl-" + channelId (ch, ids::lowCut));
+    highSlider.setComponentID ("ctl-" + channelId (ch, ids::highCut));
+    lowRes.setComponentID ("ctl-" + channelId (ch, ids::lowRes));
+    highRes.setComponentID ("ctl-" + channelId (ch, ids::highRes));
+    lowRes.setUnit (unit);
+    highRes.setUnit (unit);
 
     for (auto* s : { &lowSlider, &highSlider })
     {
@@ -646,6 +656,8 @@ FilterStrip::FilterStrip (DrumStaplerProcessor& p, int ch)
         s->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         s->setPopupDisplayEnabled (true, true, nullptr);
         s->getProperties().set (styleProp, "filter");
+        s->setUnit (unit);
+        s->setSliderSnapsToMousePosition (false);       // a click alone does not change the value
         s->setColour (juce::Slider::thumbColourId, colour);
         addAndMakeVisible (s);
     }
@@ -666,10 +678,6 @@ void FilterStrip::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xffb8b8b8));
     g.drawVerticalLine (getWidth() - 1, 0.0f, r.getBottom());
 
-    g.setColour (power.getToggleState() ? lightText : juce::Colour (0xff9a9a9a));
-    g.setFont (uiFont (15.0f, true));
-    g.drawText (title, power.getRight() + 6, 8, 100, 22, juce::Justification::centredLeft);
-
     g.setColour (lightText);
     g.setFont (uiFont (10.5f, true));
     g.drawText ("LOW", lowSlider.getBounds().withY (lowSlider.getBottom() + 2).withHeight (14), juce::Justification::centred);
@@ -681,6 +689,7 @@ void FilterStrip::resized()
     const int w = getWidth();
     const int h = getHeight();
     power.setBounds (14, 8, 22, 22);
+    title.setBounds (power.getRight() + 4, 7, title.getIdealWidth(), 24);
     const int resY = h - 62, sliderH = resY - 18 - 38;
     lowSlider.setBounds (w / 4 - 15, 38, 30, sliderH);
     highSlider.setBounds (3 * w / 4 - 15, 38, 30, sliderH);

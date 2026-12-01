@@ -1346,7 +1346,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
     // Values of the visible controls inside a component
     std::function<void (juce::Component&, juce::StringArray&)> readVisible = [&] (juce::Component& c, juce::StringArray& values)
     {
-        if (! c.isVisible())
+        if (! c.isVisible() || dynamic_cast<ds::ui::UnitTitle*> (&c) != nullptr)      // titles have no value
             return;
         if (auto* slider = dynamic_cast<juce::Slider*> (&c))      values.add (juce::String (slider->getValue(), 6));
         else if (auto* box = dynamic_cast<juce::ComboBox*> (&c))  values.add (juce::String (box->getSelectedId()));
@@ -1744,6 +1744,544 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
     clickButton (*editor, "tab-pitch");
     shots = shots && writeScreenshot (*editor, outDir.getChildFile ("step3_sy_edit_pitch_simple.png"));
     check (shots, "screenshots of EDIT, FX, AMP and PITCH");
+}
+
+// Moving a control switches its unit on (stage A, step 4), but only with direct input that changes the
+// value. The list of units and controls is written here again on purpose.
+void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
+{
+    struct Unit { juce::String power, page; int channel; bool fx; juce::StringArray controls; };
+    std::vector<Unit> units;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        const juce::String n = (ch == 3 ? juce::String ("S") : "L" + juce::String (ch + 1)) + "_";
+        const juce::String name = ds::ui::channelShortName (ch);
+        auto ids = [&n] (std::initializer_list<const char*> list)
+        {
+            juce::StringArray result;
+            for (const auto* id : list)
+                result.add (n + id);
+            return result;
+        };
+        units.push_back ({ n + "fon", "filter-" + name, ch, false, ids ({ "hp", "hpres", "lp", "lpres" }) });
+        units.push_back ({ n + "eqon", "fx-" + name, ch, true, ids ({ "eq1mode", "eq1f", "eq1g", "eq1q", "eq2mode", "eq2f", "eq2g", "eq2q" }) });
+        units.push_back ({ n + "clon", "fx-" + name, ch, true, ids ({ "cldrive", "clmodel", "clfmode", "clf", "clres", "clpost", "clmix" }) });
+    }
+    units.push_back ({ "S_on", "edit-SY", 3, false, { "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone" } });
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+    p->loadSampleIntoLayer (0, sample);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto& view = p->getEditorViewState();
+    auto param = [&] (const juce::String& id) { return p->apvts.getParameter (id); };
+    auto isOn = [&] (const juce::String& id) { return param (id)->getValue() >= 0.5f; };
+    auto set = [&] (const juce::String& id, float v) { param (id)->setValueNotifyingHost (v); };
+    auto allOff = [&]
+    {
+        for (const auto& u : units)
+            set (u.power, 0.0f);
+    };
+    auto onlyOn = [&] (const juce::String& power)         // "" = all units are off
+    {
+        for (const auto& u : units)
+            if (isOn (u.power) != (u.power == power))
+                return false;
+        return true;
+    };
+    auto show = [&] (const Unit& u)
+    {
+        view = {};
+        view.selected = view.lastSound = u.channel == 0 ? 1 : 0;
+        clickWithMouse (*findById (*editor, "channel-" + ds::ui::channelShortName (u.channel)), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier));
+        clickButton (*editor, u.fx ? "page-fx" : "page-edit");
+    };
+    std::function<juce::Component* (juce::Component&)> findInput = [&] (juce::Component& c) -> juce::Component*
+    {
+        if (dynamic_cast<juce::Slider*> (&c) != nullptr || dynamic_cast<juce::ComboBox*> (&c) != nullptr
+            || dynamic_cast<juce::Button*> (&c) != nullptr)
+            return &c;
+        for (auto* child : c.getChildren())
+            if (auto* found = findInput (*child))
+                return found;
+        return nullptr;
+    };
+    auto inputOf = [&] (const juce::String& page, const juce::String& id) -> juce::Component*
+    {
+        auto* area = findById (*editor, page);
+        auto* c = area != nullptr ? findById (*area, "ctl-" + id) : nullptr;
+        auto* input = c != nullptr ? findInput (*c) : nullptr;
+        if (auto* slider = dynamic_cast<juce::Slider*> (input))
+            slider->setPopupDisplayEnabled (false, false, nullptr);     // the popup would need a window
+        return input;
+    };
+
+    //--- Input as JUCE sends it
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+    juce::int64 clock = 0;                                              // wheel events need different times
+    auto event = [&] (juce::Component& c, float dy, juce::ModifierKeys mods, int clicks)
+    {
+        const auto down = c.getLocalBounds().getCentre().toFloat();
+        const auto time = juce::Time (1000000 + 50 * ++clock);
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), down.translated (0.0f, dy), mods,
+                                 juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                 juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                 juce::MouseInputSource::defaultTiltY, &c, &c, time, down, time, clicks, dy != 0.0f);
+    };
+    auto drag = [&] (juce::Component& c, std::initializer_list<float> path)
+    {
+        c.mouseDown (event (c, 0.0f, left, 1));
+        for (const float dy : path)
+            c.mouseDrag (event (c, dy, left, 1));
+        c.mouseUp (event (c, 0.0f, left, 1));
+    };
+    auto wheel = [&] (juce::Component& c, bool inertial)
+    {
+        juce::MouseWheelDetails w;
+        w.deltaX = 0.0f;
+        w.deltaY = 0.2f;
+        w.isReversed = false;
+        w.isSmooth = true;
+        w.isInertial = inertial;
+        c.mouseWheelMove (event (c, 0.0f, {}, 0), w);
+    };
+    auto textBox = [] (juce::Component& slider)
+    {
+        for (auto* child : slider.getChildren())
+            if (auto* label = dynamic_cast<juce::Label*> (child))
+                return label;
+        return (juce::Label*) nullptr;
+    };
+    constexpr int clickMessage = 0x2f3f4f99;                            // Button::triggerClick() sends this
+
+    // All kinds of direct input for a control. Each one changes the value.
+    struct Input { juce::String name; std::function<void()> act; };
+    auto directInputs = [&] (juce::Component& c)
+    {
+        std::vector<Input> list;
+        if (auto* slider = dynamic_cast<juce::Slider*> (&c))
+        {
+            list.push_back ({ "drag", [&, slider] { drag (*slider, { -10.0f, -30.0f }); } });
+            list.push_back ({ "wheel", [&, slider] { wheel (*slider, false); } });
+            list.push_back ({ "key", [slider] { slider->keyPressed (juce::KeyPress (juce::KeyPress::upKey)); } });
+            if (auto* label = textBox (*slider))
+                list.push_back ({ "text", [slider, label]
+                {
+                    label->setText (juce::String (slider->getMinimum() + 0.3 * (slider->getMaximum() - slider->getMinimum()), 3), juce::sendNotificationSync);
+                } });
+        }
+        else if (auto* box = dynamic_cast<ds::ui::UnitComboBox*> (&c))
+        {
+            list.push_back ({ "menu", [box] { box->userSelect (box->getSelectedId() == 1 ? 2 : 1); } });
+            list.push_back ({ "key", [box] { box->keyPressed (juce::KeyPress (box->getSelectedId() == 1 ? juce::KeyPress::downKey : juce::KeyPress::upKey)); } });
+        }
+        else if (auto* b = dynamic_cast<juce::Button*> (&c))
+        {
+            list.push_back ({ "click", [b, left] { clickWithMouse (*b, left); } });
+            list.push_back ({ "key", [b] { static_cast<juce::Component*> (b)->handleCommandMessage (clickMessage); } });
+        }
+        return list;
+    };
+    auto shownValue = [] (juce::Component& c)
+    {
+        if (auto* slider = dynamic_cast<juce::Slider*> (&c))  return slider->getValue();
+        if (auto* box = dynamic_cast<juce::ComboBox*> (&c))   return (double) box->getSelectedId();
+        if (auto* b = dynamic_cast<juce::Button*> (&c))       return b->getToggleState() ? 1.0 : 0.0;
+        return -1.0;
+    };
+
+    // Counts the gestures that the host gets for each parameter.
+    struct GestureCounter : juce::AudioProcessorListener
+    {
+        explicit GestureCounter (int n) : begins ((size_t) n), ends ((size_t) n) {}
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int i) override { ++begins[(size_t) i]; }
+        void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int i) override { ++ends[(size_t) i]; }
+        void clear() { std::fill (begins.begin(), begins.end(), 0); std::fill (ends.begin(), ends.end(), 0); }
+        std::vector<int> begins, ends;
+    } gestures (p->getParameters().size());
+    p->addListener (&gestures);
+
+    //--- Every control with every kind of direct input
+    juce::StringArray problems, gestureProblems, stayOff;
+    int numControls = 0;
+    std::map<juce::String, int> kinds;
+    for (const auto& u : units)
+    {
+        show (u);
+        for (const auto& id : u.controls)
+        {
+            ++numControls;
+            auto* c = inputOf (u.page, id);
+            if (c == nullptr)
+            {
+                problems.add (id + " not found");
+                continue;
+            }
+            for (const auto& input : directInputs (*c))
+            {
+                ++kinds[input.name];
+                allOff();
+                set (id, 0.5f);
+                gestures.clear();
+                const double before = shownValue (*c);
+                input.act();
+                if (juce::exactlyEqual (shownValue (*c), before))
+                    problems.add (id + " " + input.name + ": the value did not change");
+                if (! onlyOn (u.power))
+                    problems.add (id + " " + input.name + ": wrong units are on");
+                const auto power = (size_t) param (u.power)->getParameterIndex();
+                for (size_t i = 0; i < gestures.begins.size(); ++i)
+                    if (gestures.begins[i] != gestures.ends[i] || gestures.begins[i] > 1 || (i == power && gestures.begins[i] != 1))
+                        gestureProblems.addIfNotAlreadyThere (id + " " + input.name);
+
+                // A unit that is on stays on, and nothing else changes.
+                set (u.power, 1.0f);
+                set (id, 0.5f);
+                gestures.clear();
+                input.act();
+                if (! onlyOn (u.power) || gestures.begins[power] != 0)
+                    problems.add (id + " " + input.name + ": unit that is on");
+            }
+        }
+    }
+    check (problems.isEmpty() && numControls == 4 * 19 + 8,
+           "direct input: " + juce::String (numControls) + " controls switch on exactly their unit"
+               + (problems.isEmpty() ? juce::String() : "; " + problems.joinIntoString (", ").substring (0, 400)));
+    juce::StringArray kindText;
+    for (const auto& [name, count] : kinds)
+        kindText.add (name + " " + juce::String (count));
+    check (kinds.size() == 6, "direct input: tested kinds: " + kindText.joinIntoString (", "));
+    check (gestureProblems.isEmpty(), "direct input: the host gets one complete gesture for the power parameter, and all gestures end"
+                                          + (gestureProblems.isEmpty() ? juce::String() : "; " + gestureProblems.joinIntoString (", ").substring (0, 300)));
+
+    //--- What must not switch a unit on. 'reached' makes sure that the input really arrives.
+    int defaults = 0, altDefaults = 0, inertialMoves = 0, hostMoves = 0;
+    for (const auto& u : units)
+    {
+        show (u);
+        for (const auto& id : u.controls)
+        {
+            auto* c = inputOf (u.page, id);
+            if (c == nullptr)
+                continue;
+            auto expectOff = [&] (const juce::String& what)
+            {
+                if (! onlyOn ({}))
+                    stayOff.add (id + " " + what);
+                allOff();
+            };
+            allOff();
+            if (auto* slider = dynamic_cast<juce::Slider*> (c))
+            {
+                const double def = slider->getDoubleClickReturnValue();
+                auto moveAway = [&] { set (id, param (id)->getDefaultValue() < 0.5f ? 0.8f : 0.2f); };
+                auto isDefault = [&] { return std::abs (slider->getValue() - def) <= 1.0e-3 * juce::jmax (1.0, std::abs (def)); };
+
+                // Click without a change, also next to the thumb
+                moveAway();
+                const double before = slider->getValue();
+                drag (*slider, {});
+                for (const float y : { 0.1f, 0.9f })
+                {
+                    const auto e = event (*slider, 0.0f, left, 1)
+                                       .withNewPosition (juce::Point<float> ((float) slider->getWidth() * 0.5f, (float) slider->getHeight() * y));
+                    slider->mouseDown (e);
+                    slider->mouseUp (e);
+                }
+                if (! juce::exactlyEqual (slider->getValue(), before))
+                    stayOff.add (id + ": a click changes the value");
+                expectOff ("click");
+
+                // Double-click, with a small movement before the button is released. JUCE ignores this movement;
+                // this check shows when that changes.
+                moveAway();
+                slider->mouseDown (event (*slider, 0.0f, left, 1));
+                slider->mouseUp (event (*slider, 0.0f, left, 1));
+                slider->mouseDown (event (*slider, 0.0f, left, 2));
+                static_cast<juce::Component*> (slider)->mouseDoubleClick (event (*slider, 0.0f, left, 2));
+                defaults += isDefault() ? 1 : 0;
+                slider->mouseDrag (event (*slider, -2.0f, left, 2));
+                slider->mouseDrag (event (*slider, -4.0f, left, 2));
+                slider->mouseUp (event (*slider, -4.0f, left, 2));
+                expectOff ("double-click");
+
+                // Alt-click sets the default value too.
+                moveAway();
+                const juce::ModifierKeys alt (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+                slider->mouseDown (event (*slider, 0.0f, alt, 1));
+                altDefaults += isDefault() ? 1 : 0;
+                slider->mouseUp (event (*slider, 0.0f, alt, 1));
+                expectOff ("alt-click");
+
+                // Events after the fingers left the trackpad
+                set (id, 0.5f);
+                const double beforeWheel = slider->getValue();
+                wheel (*slider, true);
+                inertialMoves += juce::exactlyEqual (slider->getValue(), beforeWheel) ? 0 : 1;
+                expectOff ("inertial wheel");
+
+                // The same text again, and a drag back to the same value
+                if (auto* label = textBox (*slider))
+                {
+                    set (id, param (id)->getDefaultValue());
+                    const auto text = label->getText();
+                    label->setText ("x", juce::dontSendNotification);
+                    label->setText (text, juce::sendNotificationSync);
+                    if (juce::exactlyEqual (slider->getValue(), def) || isDefault())
+                        expectOff ("same text");
+                    allOff();
+                }
+            }
+            if (auto* box = dynamic_cast<ds::ui::UnitComboBox*> (c))
+            {
+                box->userSelect (box->getSelectedId());
+                box->keyPressed (juce::KeyPress (juce::KeyPress::tabKey));
+                expectOff ("same entry");
+            }
+            if (auto* b = dynamic_cast<juce::Button*> (c))
+            {
+                static_cast<juce::Component*> (b)->handleCommandMessage (1);
+                expectOff ("other message");
+            }
+
+            // Automation, also while the mouse button is down
+            for (const bool mouseDown : { false, true })
+            {
+                set (id, 0.5f);
+                const double beforeHost = shownValue (*c);
+                if (mouseDown)
+                    c->mouseDown (event (*c, 0.0f, left, 1));
+                set (id, 0.0f);
+                const bool movedDown = ! juce::exactlyEqual (shownValue (*c), beforeHost);
+                set (id, 1.0f);
+                hostMoves += movedDown || ! juce::exactlyEqual (shownValue (*c), beforeHost) ? 1 : 0;
+                if (! onlyOn ({}))
+                    stayOff.add (id + " automation");
+                if (mouseDown && dynamic_cast<juce::Slider*> (c) != nullptr)
+                    c->mouseUp (event (*c, 0.0f, left, 1));
+                expectOff (mouseDown ? "automation with the button down" : "automation");
+            }
+        }
+    }
+    const int numSliders = kinds["drag"];
+    check (stayOff.isEmpty(), "no switch-on: click, double-click, Alt-click, inertial wheel, same value and automation"
+                                  + (stayOff.isEmpty() ? juce::String() : "; " + stayOff.joinIntoString (", ").substring (0, 400)));
+    check (defaults == numSliders && altDefaults == numSliders && inertialMoves == numSliders && hostMoves == 2 * numControls,
+           "no switch-on: the excluded input really arrives (" + juce::String (defaults) + " double-clicks, " + juce::String (altDefaults)
+               + " Alt-clicks, " + juce::String (inertialMoves) + " wheel events, " + juce::String (hostMoves) + " changes by the host)");
+
+    //--- A unit that is switched off during a drag stays off until the next gesture.
+    bool midDragOk = true;
+    int midDrags = 0;
+    for (const auto& u : units)
+    {
+        show (u);
+        for (const auto& id : u.controls)
+            if (auto* slider = dynamic_cast<juce::Slider*> (inputOf (u.page, id)))
+                for (const bool onAtStart : { false, true })
+                {
+                    ++midDrags;
+                    allOff();
+                    set (id, 0.5f);
+                    set (u.power, onAtStart ? 1.0f : 0.0f);
+                    slider->mouseDown (event (*slider, 0.0f, left, 1));
+                    slider->mouseDrag (event (*slider, -10.0f, left, 1));
+                    midDragOk = midDragOk && onlyOn (u.power);
+                    for (int i = 2; i < 8; ++i)
+                    {
+                        set (u.power, 0.0f);                              // for example automation of the power parameter
+                        const double before = slider->getValue();
+                        slider->mouseDrag (event (*slider, -10.0f * (float) i, left, 1));
+                        midDragOk = midDragOk && onlyOn ({}) && ! juce::exactlyEqual (slider->getValue(), before);
+                    }
+                    slider->mouseUp (event (*slider, -70.0f, left, 1));
+                    midDragOk = midDragOk && onlyOn ({});
+                    set (id, 0.5f);
+                    drag (*slider, { -20.0f });
+                    midDragOk = midDragOk && onlyOn (u.power);
+                }
+    }
+    check (midDragOk && midDrags == 2 * numSliders, "a unit that is switched off during a drag stays off; the next drag switches it on ("
+                                                        + juce::String (midDrags) + " drags)");
+
+    //--- Other controls do not switch anything on.
+    allOff();
+    juce::StringArray unitControls;
+    for (const auto& u : units)
+        unitControls.addArray (u.controls);
+    int others = 0;
+    bool othersOk = true;
+    std::function<void (juce::Component&)> moveOthers = [&] (juce::Component& c)
+    {
+        if (! c.isVisible())
+            return;
+        if (c.getComponentID().startsWith ("ctl-"))
+        {
+            const auto id = c.getComponentID().substring (4);
+            bool isPower = false;
+            for (const auto& u : units)
+                isPower = isPower || u.power == id;
+            auto* input = findInput (c);
+            if (! isPower && ! unitControls.contains (id) && input != nullptr)
+            {
+                if (auto* slider = dynamic_cast<juce::Slider*> (input))
+                    slider->setPopupDisplayEnabled (false, false, nullptr);
+                for (const auto& act : directInputs (*input))
+                {
+                    ++others;
+                    set (id, 0.5f);
+                    act.act();
+                    othersOk = othersOk && onlyOn ({});
+                }
+            }
+            return;
+        }
+        for (auto* child : c.getChildren())
+            moveOthers (*child);
+    };
+    for (int ch = 0; ch < numChannels; ++ch)
+        for (const auto* tab : { "tab-amp", "tab-pitch" })
+        {
+            show ({ {}, {}, ch, false, {} });
+            clickButton (*editor, tab);
+            for (auto* child : editor->getChildren())       // the editor itself is not visible in the test
+                moveOthers (*child);
+        }
+    check (othersOk && others > 100, "pan, tuning, velocity, key track, offset, start, reverse and envelopes switch nothing on ("
+                                         + juce::String (others) + " inputs)");
+
+    //--- Macros, loading, projects, import and the view
+    auto changeControls = [&] (DrumStaplerProcessor& proc, float v)
+    {
+        for (const auto& id : unitControls)
+            proc.apvts.getParameter (id)->setValueNotifyingHost (v);
+    };
+    bool otherWaysOk = true;
+    allOff();
+    ModSlots slots;
+    slots.add ({ 0, 0, ModTarget::eq1Gain, 1.0f, false });
+    slots.add ({ 0, 1, ModTarget::clipDrive, 1.0f, false });
+    slots.add ({ 0, 2, ModTarget::lowCut, 1.0f, false });
+    slots.add ({ 0, synthChannel, ModTarget::synthDrive, 1.0f, false });
+    p->setModSlots (slots);
+    set (macroId (0), 1.0f);
+    renderNotes (*p, 44100.0, 512, 0.1, { 0.0 });
+    p->dispatchPendingMessages();
+    otherWaysOk = otherWaysOk && onlyOn ({});
+
+    auto other = std::make_unique<DrumStaplerProcessor>();
+    changeControls (*other, 0.9f);
+    for (const auto& u : units)
+        other->apvts.getParameter (u.power)->setValueNotifyingHost (0.0f);
+    juce::MemoryBlock state, own;
+    other->getStateInformation (state);
+    const auto presetFile = outDir.getChildFile ("Units Off.dspreset");
+    otherWaysOk = otherWaysOk && other->savePresetFile (presetFile);
+    p->getStateInformation (own);
+    bool moved = true;
+    auto controlsAre = [&] (float v) { return std::abs (param ("L1_eq1g")->getValue() - v) < 0.02f && std::abs (param ("S_drive")->getValue() - v) < 0.02f; };
+    for (int round = 0; round < 2; ++round)
+    {
+        changeControls (*p, 0.2f);
+        allOff();
+        if (round == 0) p->setStateInformation (state.getData(), (int) state.getSize());        // project, also undo by the host
+        else            otherWaysOk = otherWaysOk && p->loadPresetFile (presetFile);
+        p->dispatchPendingMessages();
+        moved = moved && controlsAre (0.9f);
+        otherWaysOk = otherWaysOk && onlyOn ({});
+    }
+
+    // Import of a preset with changed controls whose units are off
+    juce::XmlElement sk ("Stacker");
+    for (int ch = 1; ch <= numChannels; ++ch)
+    {
+        const juce::String n (ch);
+        for (const auto* name : { "FilterBandSwitch", "EQSwitch", "DistSwitch" })
+            sk.setAttribute (name + n, "0");
+        for (const auto* name : { "FilterBandLo", "DistDrive", "DistFilter", "DistMode" })
+            sk.setAttribute (name + n, "0.7");
+        sk.setAttribute ("EQGain1" + n, "0.9");
+    }
+    sk.setAttribute ("SynthActive", "0");
+    sk.setAttribute ("SynthDrive", "0.8");
+    const auto skFile = outDir.getChildFile ("Units Off.sk");
+    changeControls (*p, 0.2f);
+    allOff();
+    otherWaysOk = otherWaysOk && sk.writeTo (skFile) && p->loadPresetFile (skFile) && std::abs (param ("L1_eq1g")->getValue() - 0.9f) < 0.02f;
+    p->dispatchPendingMessages();
+    otherWaysOk = otherWaysOk && onlyOn ({});
+
+    for (const auto& u : units)
+    {
+        show (u);
+        clickButton (*editor, "tab-global");
+        clickButton (*editor, "tab-scatter");
+    }
+    editor.reset();
+    editor.reset (p->createEditor());
+    otherWaysOk = otherWaysOk && onlyOn ({});
+    check (otherWaysOk && moved, "macros, project, preset, import, other views and a new window switch nothing on");
+
+    //--- Filters in GLOBAL, titles and power buttons
+    bool globalOk = true, titleOk = true;
+    for (const auto& u : units)
+    {
+        if (! u.page.startsWith ("filter-"))
+            continue;
+        show (u);
+        clickButton (*editor, "tab-global");
+        for (const auto& id : u.controls)
+        {
+            allOff();
+            set (id, 0.5f);
+            auto* c = inputOf (u.page, id);
+            globalOk = globalOk && c != nullptr && view.isGlobal() && findById (*editor, u.page)->isVisible();
+            if (c != nullptr)
+                drag (*c, { -20.0f });
+            globalOk = globalOk && onlyOn (u.power);
+        }
+    }
+    check (globalOk, "the filters in GLOBAL switch on too");
+    for (const auto& u : units)
+    {
+        show (u);
+        allOff();
+        auto* area = findById (*editor, u.page);
+        auto* title = area != nullptr ? findById (*area, "title-" + u.power) : nullptr;
+        auto* power = area != nullptr ? findById (*area, "ctl-" + u.power) : nullptr;
+        if (title == nullptr || power == nullptr || ! title->isVisible())
+        {
+            titleOk = false;
+            continue;
+        }
+        for (auto* b : { title, power })
+        {
+            gestures.clear();
+            clickWithMouse (*b, left);
+            titleOk = titleOk && onlyOn (u.power);
+            clickWithMouse (*b, left);
+            const auto i = (size_t) param (u.power)->getParameterIndex();
+            titleOk = titleOk && onlyOn ({}) && gestures.begins[i] == 2 && gestures.ends[i] == 2;
+        }
+        clickWithMouse (*title, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+        titleOk = titleOk && onlyOn ({}) && title->getWidth() > 10 && title->getHeight() >= 24;
+    }
+    check (titleOk, "a click on the title or the power button switches each unit on and off; a right-click on the title does not");
+    p->removeListener (&gestures);
+
+    // Screenshots: S1 FX with all units off, and after moving one control of the Clip Filter
+    const Unit shot { "L1_clon", "fx-S1", 0, true, {} };
+    allOff();
+    show (shot);
+    bool shots = writeScreenshot (*editor, outDir.getChildFile ("step4_off.png"));
+    set ("L1_cldrive", 0.3f);
+    if (auto* c = inputOf ("fx-S1", "L1_cldrive"))
+        drag (*c, { -60.0f });
+    shots = shots && onlyOn ("L1_clon") && writeScreenshot (*editor, outDir.getChildFile ("step4_clip_on.png"));
+    check (shots, "screenshots before and after switching on");
 }
 
 // Renders presets in a repeatable way, to compare two versions of the plugin.
@@ -2778,6 +3316,9 @@ int main (int argc, char* argv[])
 
     // 9f. EDIT, FX, AMP and PITCH
     testChannelPages (outDir, kick, snare);
+
+    // 9g. Moving a control switches its unit on
+    testAutoSwitchOn (outDir, kick);
 
     // 10. Editor screenshot
     {
