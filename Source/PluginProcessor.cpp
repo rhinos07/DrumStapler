@@ -682,15 +682,9 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     }
     setModSlots (slots);
 
-    // States without key tracking per channel (older version): off. Without this, replaceState()
-    // keeps the values of the preset that was loaded before.
-    for (int ch = 0; ch < numChannels; ++ch)
-    {
-        const auto id = channelId (ch, ids::channelKeyTrack);
-        if (! state.getChildWithProperty ("id", id).isValid())
-            state.appendChild (juce::ValueTree ("PARAM", { { "id", id }, { "value", 0.0f } }), nullptr);
-    }
-
+    // Parameters that are missing (older version) get their defaults: replaceState() adds them to the
+    // new state, and JUCE then sets the default value. testMissingParameters() checks this. The
+    // default of a new parameter must therefore keep the sound of older presets.
     apvts.replaceState (state);
 
     if (! files.isValid())
