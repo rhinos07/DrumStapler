@@ -362,6 +362,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
     //--- Macros and modulation slots
     // The target numbers come from the macro names of the factory presets (for example the macros
     // named "EQ 1" use target 24, "HI-PASS" target 25). Targets 0-7 depend on the kind of layer.
+    // VERIFIED. 12 is the Clip Filter drive: the matrix of "Stacker Kick STK 14" shows it.
+    // ESTIMATE. 10 is the Digitize mix. DrumStapler has no Digitize yet, so it is not converted.
     auto modTarget = [] (int target, bool synth)
     {
         switch (target)
@@ -370,9 +372,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
             case 2:  return synth ? ModTarget::synthDrive : ModTarget::none;
             case 3:  return synth ? ModTarget::synthClick : ModTarget::none;
             case 5:  return synth ? ModTarget::noiseTone : ModTarget::none;
-            case 10: return ModTarget::clipDrive;
             case 11: return ModTarget::clipCutoff;
-            case 12: return ModTarget::clipResonance;
+            case 12: return ModTarget::clipDrive;
             case 13: return ModTarget::clipMix;
             case 22: return ModTarget::eq1Gain;
             case 24: return ModTarget::eq2Gain;

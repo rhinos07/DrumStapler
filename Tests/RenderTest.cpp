@@ -376,6 +376,8 @@ int main (int argc, char* argv[])
   Mod3Switch="1" Mod3Source="0.6" Mod3Layer="0.6" Mod3Target="0.5" Mod3Depth="0.5" Mod3Polarity="0"
   Mod4Switch="1" Mod4Source="0" Mod4Layer="0" Mod4Target="0.925926" Mod4Depth="0.9" Mod4Polarity="0"
   Mod5Switch="1" Mod5Source="0.7" Mod5Layer="0.6" Mod5Target="0.296296" Mod5Depth="0.9" Mod5Polarity="0"
+  Mod6Switch="1" Mod6Source="0.4" Mod6Layer="0.2" Mod6Target="0.444444" Mod6Depth="0.80198" Mod6Polarity="0"
+  Mod7Switch="1" Mod7Source="0.4" Mod7Layer="0.4" Mod7Target="0.370370" Mod7Depth="1" Mod7Polarity="0"
   SampleLayerPath2="C:\ProgramData\Sample Magic\Stacker\AudioFiles/HiHat/HH Test/HH Test 01.wav"
   SampleLayerPath3="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Kicks/Tops/Kick Click 01.wav"
   ReverbImpulsePath="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Impulse Core/IR Test/IR Test 01.wav"/>
@@ -424,15 +426,18 @@ int main (int argc, char* argv[])
         {
             const auto slots = q.getModSlots();
             const auto notes = q.getLastImportNotes().joinIntoString (" | ");
-            check (slots.num == 2 && slots.slots[0].macro == 0 && slots.slots[0].channel == 1
+            check (slots.num == 3 && slots.slots[0].macro == 0 && slots.slots[0].channel == 1
                        && slots.slots[0].target == ModTarget::eq2Gain && slots.slots[0].bipolar
                        && std::abs (slots.slots[0].amount - 1.0f) < 0.001f
                        && slots.slots[1].macro == 1 && slots.slots[1].channel == 2
                        && slots.slots[1].target == ModTarget::lowCut && ! slots.slots[1].bipolar
                        && std::abs (slots.slots[1].amount - 0.5f) < 0.001f,
-                   "Stacker macro slots: 2 of 5 converted (depth 0.5 is skipped)");
-            check (notes.contains ("1 slot(s) with a source other than a macro") && notes.contains ("1 macro slot(s) with a target"),
-                   "Stacker import notes name the slots that are not converted");
+                   "Stacker macro slots: 3 of 7 converted (depth 0.5 is skipped)");
+            check (slots.slots[2].macro == 0 && slots.slots[2].channel == 1 && slots.slots[2].target == ModTarget::clipDrive
+                       && std::abs (slots.slots[2].amount - 0.604f) < 0.001f && ! slots.slots[2].bipolar,
+                   "Stacker macro target 12 = Clip Filter drive");
+            check (notes.contains ("1 slot(s) with a source other than a macro") && notes.contains ("2 macro slot(s) with a target"),
+                   "Stacker import notes name the slots that are not converted (target 10 counts too)");
             check (q.getMacroName (0) == "EQ TOP" && q.getMacroName (1) == "HP" && q.getMacroName (2) == "Macro 3"
                        && std::abs (value (macroId (0)) - 0.75f) < 0.001f && std::abs (value (macroId (2)) - 0.2f) < 0.001f,
                    "Stacker macro names and values");
