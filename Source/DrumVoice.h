@@ -42,8 +42,8 @@ struct SampleLayerSetup
     int decaySamples = 1;
     bool reverse = false;
     ChannelFilterSetup filter;
-    LayerEnvelope ampEnv;               // when on: replaces attack / hold / decay
-    LayerEnvelope pitchEnv;             // when on: semitones added to the pitch
+    LayerEnvelope ampEnv;               // shape: replaces attack / hold / decay; off: full level to the sample end
+    LayerEnvelope pitchEnv;             // shape: semitones added to the pitch
     LayerFxSetup fx;                    // insert effects: after filter and amp envelope, before the fader
 };
 
@@ -66,8 +66,8 @@ struct SynthLayerSetup
     float drive = 0.0f;
     int delaySamples = 0;
     ChannelFilterSetup filter;
-    LayerEnvelope ampEnv;               // when on: replaces attack / decay of the body
-    LayerEnvelope pitchEnv;             // when on: semitones relative to endFreq; replaces the sweep
+    LayerEnvelope ampEnv;               // shape: replaces attack / decay of the body
+    LayerEnvelope pitchEnv;             // shape: semitones relative to endFreq; replaces the sweep
     LayerFxSetup fx;                    // insert effects: after the filter, before the fader
 };
 

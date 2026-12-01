@@ -559,6 +559,298 @@ int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
               << ", silent (< -40 dB) " << silent << ", peak above +6 dB " << loud << ", missing files " << missing << std::endl;
     return failed + notFinite;
 }
+// Envelope modes SIMPLE, SHAPE and OFF: allowed modes, saved and older states, sound, import, ENV page.
+void testEnvelopeModes (const juce::File& outDir, const juce::File& stackerFolder, const juce::String& samplePath)
+{
+    using Mode = EnvelopeMode;
+    const double sr = 44100.0;
+    const int blockSize = 512;
+    const auto modes = { Mode::simple, Mode::shape, Mode::off };
+    auto newProcessor = [&]
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        return p;
+    };
+    auto modeOf = [] (DrumStaplerProcessor& p, bool pitch, int ch)
+    {
+        const auto e = p.getEnvelopes();
+        return (pitch ? e.pitch : e.amp)[(size_t) ch].mode;
+    };
+    auto setMode = [] (DrumStaplerProcessor& p, bool pitch, int ch, Mode mode)
+    {
+        auto e = p.getEnvelopes();
+        (pitch ? e.pitch : e.amp)[(size_t) ch].mode = mode;
+        p.setEnvelopes (e);
+    };
+    auto defaultMode = [] (bool pitch, int ch) { return pitch && ch < numSampleLayers ? Mode::off : Mode::simple; };
+    // The table of the allowed modes, written again here on purpose
+    auto allowed = [] (bool pitch, int ch, Mode m)
+    {
+        const bool synth = ch == synthChannel;
+        if (pitch)
+            return m == Mode::shape || m == (synth ? Mode::simple : Mode::off);
+        return m != Mode::off || ! synth;
+    };
+
+    // Data model, state round trip and the 'on' flag for older versions
+    bool defaultsOk = true, modelOk = true, roundTripOk = true, flagOk = true;
+    auto p = newProcessor();
+    auto q = newProcessor();
+    for (const bool pitch : { false, true })
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            defaultsOk = defaultsOk && modeOf (*newProcessor(), pitch, ch) == defaultMode (pitch, ch);
+            for (const auto m : modes)
+            {
+                const auto expected = allowed (pitch, ch, m) ? m : defaultMode (pitch, ch);
+                setMode (*p, pitch, ch, m);
+                modelOk = modelOk && modeOf (*p, pitch, ch) == expected;
+
+                juce::MemoryBlock state;
+                p->getStateInformation (state);
+                setMode (*q, pitch, ch, expected == Mode::shape ? defaultMode (pitch, ch) : Mode::shape);
+                q->setStateInformation (state.getData(), (int) state.getSize());
+                roundTripOk = roundTripOk && modeOf (*q, pitch, ch) == expected;
+
+                const auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+                const auto* envs = xml != nullptr ? xml->getChildByName ("Envelopes") : nullptr;
+                const auto* e = envs != nullptr ? envs->getChildByName ((pitch ? "Pitch" : "Amp") + juce::String (ch + 1)) : nullptr;
+                flagOk = flagOk && e != nullptr && e->getBoolAttribute ("on") == (expected == Mode::shape)
+                         && e->getStringAttribute ("mode") == (expected == Mode::shape ? "shape" : expected == Mode::off ? "off" : "simple");
+            }
+        }
+    check (defaultsOk, "envelope modes: defaults of a new processor");
+    check (modelOk, "envelope modes: modes that are not allowed are replaced by the default mode");
+    check (roundTripOk, "envelope modes: state round trip of all modes");
+    check (flagOk, "envelope modes: 'mode' is saved as text, and 'on' is true only for SHAPE");
+
+    // Older, incomplete and invalid states: loads a state whose envelopes were changed by 'edit', after
+    // a sound with other modes, and compares all modes.
+    auto loadsAs = [&] (const std::function<void (juce::XmlElement& root, juce::XmlElement& envs)>& edit,
+                        const std::function<Mode (bool pitch, int ch)>& expected)
+    {
+        auto source = newProcessor();
+        juce::MemoryBlock state, changed;
+        source->getStateInformation (state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto* envs = xml != nullptr ? xml->getChildByName ("Envelopes") : nullptr;
+        if (envs == nullptr)
+            return false;
+        edit (*xml, *envs);
+        juce::AudioProcessor::copyXmlToBinary (*xml, changed);
+
+        bool ok = true;
+        for (const bool shapesBefore : { false, true })
+        {
+            auto target = newProcessor();
+            for (const bool pitch : { false, true })
+                for (int ch = 0; ch < numChannels; ++ch)
+                    setMode (*target, pitch, ch, shapesBefore ? Mode::shape : Mode::off);
+            target->setStateInformation (changed.getData(), (int) changed.getSize());
+            for (const bool pitch : { false, true })
+                for (int ch = 0; ch < numChannels; ++ch)
+                    ok = ok && modeOf (*target, pitch, ch) == expected (pitch, ch);
+        }
+        return ok;
+    };
+    auto setAll = [] (const juce::String& mode, bool on)
+    {
+        return [mode, on] (juce::XmlElement&, juce::XmlElement& envs)
+        {
+            for (auto* e : envs.getChildIterator())
+            {
+                if (mode.isEmpty())
+                    e->removeAttribute ("mode");
+                else
+                    e->setAttribute ("mode", mode);
+                e->setAttribute ("on", on ? 1 : 0);
+            }
+        };
+    };
+    auto allShape = [] (bool, int) { return Mode::shape; };
+    check (loadsAs (setAll ({}, true), allShape), "older state with 'on' = true: SHAPE");
+    check (loadsAs (setAll ({}, false), defaultMode), "older state with 'on' = false: SIMPLE, or OFF for the pitch of the sample layers");
+    check (loadsAs ([] (juce::XmlElement& root, juce::XmlElement& envs) { root.removeChildElement (&envs, true); }, defaultMode),
+           "older state without envelopes: default modes");
+    check (loadsAs ([] (juce::XmlElement&, juce::XmlElement& envs) { envs.deleteAllChildElements(); }, defaultMode),
+           "state with an empty list of envelopes: default modes");
+    check (loadsAs (setAll ("other", true), allShape) && loadsAs (setAll ("other", false), defaultMode),
+           "unknown mode: same rule as for older states");
+    check (loadsAs (setAll ("off", false), [&] (bool pitch, int ch) { return allowed (pitch, ch, Mode::off) ? Mode::off : defaultMode (pitch, ch); })
+               && loadsAs (setAll ("off", true), [&] (bool pitch, int ch) { return allowed (pitch, ch, Mode::off) ? Mode::off : Mode::shape; })
+               && loadsAs (setAll ("simple", true), [&] (bool pitch, int ch) { return allowed (pitch, ch, Mode::simple) ? Mode::simple : Mode::shape; }),
+           "mode that is not allowed: same rule as for older states");
+
+    // Sound of OFF: a sample of 6 s. The left side has its level in steps of 1 s (0.1 to 0.6).
+    const auto longFile = outDir.getChildFile ("off_6s.wav");
+    {
+        juce::AudioBuffer<float> b (1, (int) (6.0 * sr));
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            b.setSample (0, i, 0.1f * (float) (1 + i / (int) sr) * std::sin (juce::MathConstants<float>::twoPi * 441.0f * (float) i / (float) sr));
+        check (DrumStaplerProcessor::writeWavFile (b, sr, longFile), "write the 6 s test sample");
+    }
+    auto peakBetween = [&] (const juce::AudioBuffer<float>& b, double from, double to)
+    {
+        float peak = 0.0f;
+        for (int i = (int) (from * sr); i < juce::jmin (b.getNumSamples(), (int) (to * sr)); ++i)
+            peak = juce::jmax (peak, std::abs (b.getSample (0, i)));
+        return peak;
+    };
+    auto longSound = [&] (Mode mode)
+    {
+        auto s = newProcessor();
+        s->loadSampleIntoLayer (0, longFile);
+        // Values that would end the sound early in the mode SIMPLE
+        setParam (*s, layerId (0, ids::attack), 50.0f);
+        setParam (*s, layerId (0, ids::hold), 100.0f);
+        setParam (*s, layerId (0, ids::decay), 100.0f);
+        setParam (*s, layerId (0, ids::gain), -12.0f);
+        setParam (*s, layerId (0, ids::velSens), 0.0f);
+        setMode (*s, false, 0, mode);
+        return s;
+    };
+    const float gain = juce::Decibels::decibelsToGain (-12.0f);
+    {
+        auto s = longSound (Mode::off);
+        const auto out = renderNotes (*s, sr, blockSize, 7.0, { 0.0 });
+        bool levels = true;
+        for (int second = 0; second < 6; ++second)
+            levels = levels && std::abs (peakBetween (out, second + 0.2, second + 0.8) / (0.1f * (float) (second + 1) * gain) - 1.0f) < 0.02f;
+        check (levels && peakBetween (out, 5.9, 5.99) > 0.5f * gain && peakBetween (out, 6.01, 7.0) == 0.0f,
+               "OFF: the 6 s sample keeps its level and stops at its end");
+        check (peakBetween (out, 0.0, 0.002) > 0.08f * gain, "OFF: attack, hold and decay have no effect");
+
+        auto simple = longSound (Mode::simple);
+        check (peakBetween (renderNotes (*simple, sr, blockSize, 1.0, { 0.0 }), 0.3, 1.0) == 0.0f, "SIMPLE: the same controls end the sound early");
+    }
+    {
+        // Start at 0.4006 s: 5.5994 s remain. Here the wave is at 84 % of its peak, so a missing fade shows up.
+        auto s = longSound (Mode::off);
+        setParam (*s, layerId (0, ids::start), 400.6f);
+        const auto out = renderNotes (*s, sr, blockSize, 7.0, { 0.0 });
+        check (std::abs (out.getSample (0, 0)) < 0.1f * 0.1f * gain && peakBetween (out, 0.001, 0.01) > 0.09f * gain
+                   && peakBetween (out, 5.3, 5.58) > 0.5f * gain && peakBetween (out, 5.61, 7.0) == 0.0f,
+               "OFF with a start position: short fade at the start, plays to the sample end");
+    }
+    {
+        auto s = longSound (Mode::off);
+        setParam (*s, layerId (0, ids::reverse), 1.0f);
+        const auto out = renderNotes (*s, sr, blockSize, 7.0, { 0.0 });
+        check (std::abs (peakBetween (out, 0.2, 0.8) / (0.6f * gain) - 1.0f) < 0.02f
+                   && std::abs (peakBetween (out, 5.2, 5.8) / (0.1f * gain) - 1.0f) < 0.02f && peakBetween (out, 6.01, 7.0) == 0.0f,
+               "OFF with reverse: plays backwards over the full length");
+    }
+    {
+        // Choke: the second hit plays another layer alone, so only the fade of the first hit remains.
+        auto s = longSound (Mode::off);
+        renderNotes (*s, sr, blockSize, 1.0, { 0.0 });
+        setParam (*s, layerId (0, ids::mute), 1.0f);
+        const auto out = renderNotes (*s, sr, blockSize, 1.0, { 0.1 });
+        check (peakBetween (out, 0.0, 0.09) > 0.1f * gain && peakBetween (out, 0.12, 1.0) == 0.0f, "OFF: choke stops the sound");
+
+        // Without choke: more hits than voices (voice stealing)
+        auto many = longSound (Mode::off);
+        setParam (*many, ids::choke, 0.0f);
+        std::vector<double> times;
+        for (int i = 0; i < 3 * maxVoices; ++i)
+            times.push_back (0.02 * i);
+        const auto stolen = analyse (renderNotes (*many, sr, blockSize, 2.0, times));
+        check (stolen.finite && stolen.peak > 0.0f && stolen.peak < 2.0f * (float) maxVoices, "OFF: voice stealing works");
+    }
+
+    // Import: switches on and off, sample layer and synth
+    auto r = newProcessor();
+    if (r->getStackerFolder() != stackerFolder)
+        r->setStackerFolder (stackerFolder);
+    const auto preset = outDir.getChildFile ("Test Modes.sk");
+    auto import = [&] (bool ampOn, bool pitchOn, const juce::String& synth, const juce::String& mute)
+    {
+        juce::XmlElement xml ("Stacker");
+        xml.setAttribute ("SampleLayerPath2", samplePath);
+        xml.setAttribute ("SynthActive", synth);
+        xml.setAttribute ("MixerMute4", mute);
+        for (const auto* n : { "2", "4" })
+        {
+            xml.setAttribute ("AmpEnv" + juce::String (n) + "Switch", ampOn ? "1" : "0");
+            xml.setAttribute ("PitchEnv" + juce::String (n) + "Switch", pitchOn ? "1" : "0");
+            xml.setAttribute ("PitchEnv" + juce::String (n) + "Level1", "0.9");
+        }
+        return xml.writeTo (preset) && r->loadPresetFile (preset);
+    };
+    auto hasNote = [&r] { return r->getLastImportNotes().joinIntoString ("|").contains ("Synth: amp envelope is off; its length is approximated"); };
+    auto value = [&r] (const juce::String& id) { return r->apvts.getRawParameterValue (id)->load(); };
+    auto modesAre = [&] (Mode amp2, Mode pitch2, Mode amp4, Mode pitch4)
+    {
+        return modeOf (*r, false, 1) == amp2 && modeOf (*r, true, 1) == pitch2 && modeOf (*r, false, 3) == amp4 && modeOf (*r, true, 3) == pitch4;
+    };
+    check (import (true, true, "1", "0") && modesAre (Mode::shape, Mode::shape, Mode::shape, Mode::shape) && ! hasNote(),
+           "import with all envelopes on: SHAPE, no note");
+    check (import (false, true, "1", "0") && modesAre (Mode::off, Mode::shape, Mode::simple, Mode::shape) && hasNote()
+               && std::abs (value (layerId (1, ids::hold)) - 3000.0f) < 1.0f && std::abs (value (layerId (1, ids::decay)) - 1000.0f) < 1.0f
+               && std::abs (value (ids::synDecay) - 1000.0f) < 1.0f,
+           "import with amp off: OFF for the sample, SIMPLE with a note for the synth; the old values stay for older versions");
+    check (import (true, false, "1", "0") && modesAre (Mode::shape, Mode::off, Mode::shape, Mode::simple) && ! hasNote()
+               && std::abs (value (ids::synStartFreq) - value (ids::synEndFreq)) < 0.01f,
+           "import with pitch off: OFF for the sample, SIMPLE without a sweep for the synth");
+    check (import (false, false, "0", "0") && ! hasNote() && import (false, false, "1", "1") && ! hasNote(),
+           "import with amp off: no note when the synth is off or muted");
+
+    // ENV page: only the allowed modes are visible, and a click changes the mode of this envelope alone.
+    auto u = newProcessor();
+    ds::ui::EnvelopePage page (*u);
+    page.setBounds (0, 0, 740, 200);
+    const std::array<juce::String, 3> buttonIds { "env-mode-simple", "env-mode-shape", "env-mode-off" };
+    auto button = [&] (Mode m) { return dynamic_cast<juce::TextButton*> (page.findChildWithID (buttonIds[(size_t) m])); };
+    bool visibleOk = true, clickOk = true, layoutOk = true;
+    for (const bool pitch : { false, true })
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            page.select (ch, pitch);
+            for (const auto m : modes)
+            {
+                auto* b = button (m);
+                visibleOk = visibleOk && b != nullptr && b->isVisible() == allowed (pitch, ch, m);
+                if (b == nullptr || ! b->isVisible())
+                    continue;
+                layoutOk = layoutOk && b->getWidth() >= 40 && page.getLocalBounds().contains (b->getBounds());
+                for (const auto other : modes)
+                    if (other != m && button (other)->isVisible())
+                        layoutOk = layoutOk && ! b->getBounds().intersects (button (other)->getBounds());
+
+                const auto before = u->getEnvelopes();
+                b->onClick();
+                clickOk = clickOk && modeOf (*u, pitch, ch) == m && b->getToggleState();
+                for (const bool pitch2 : { false, true })
+                    for (int ch2 = 0; ch2 < numChannels; ++ch2)
+                        if (pitch2 != pitch || ch2 != ch)
+                            clickOk = clickOk && modeOf (*u, pitch2, ch2) == (pitch2 ? before.pitch : before.amp)[(size_t) ch2].mode;
+            }
+        }
+    check (visibleOk, "ENV page: only the allowed modes are visible");
+    check (layoutOk, "ENV page: the mode buttons have enough space and do not overlap");
+    check (clickOk, "ENV page: a click changes only the mode of the selected envelope");
+
+    // Screenshots of the three modes of a sample layer
+    ds::ui::DrumLookAndFeel lookAndFeel;
+    page.setLookAndFeel (&lookAndFeel);
+    page.select (0, false);
+    bool shotsOk = true;
+    for (const auto m : modes)
+    {
+        button (m)->onClick();
+        const auto file = outDir.getChildFile (buttonIds[(size_t) m] + ".png");
+        file.deleteFile();
+        juce::FileOutputStream stream (file);
+        juce::PNGImageFormat png;
+        shotsOk = shotsOk && stream.openedOk()
+                  && png.writeImageToStream (page.createComponentSnapshot (page.getLocalBounds(), true, 2.0f), stream);
+    }
+    page.setLookAndFeel (nullptr);
+    check (shotsOk, "ENV page: screenshots of the three modes");
+}
+
 // Renders presets in a repeatable way, to compare two versions of the plugin.
 // Usage: DrumStaplerTest --render <stacker folder> <list.txt> <output folder> [--no-wav]
 // The list has one preset path per line (.dspreset or .sk). Each render uses a new processor, 48 kHz,
@@ -723,7 +1015,7 @@ int makeComparisonPresets (const juce::File& folder)
     for (size_t ch = 0; ch < (size_t) numChannels; ++ch)
     {
         auto& amp = shapes.amp[ch];
-        amp.on = true;
+        amp.mode = EnvelopeMode::shape;
         amp.lengthMs = 300.0f + 150.0f * (float) ch;
         amp.shape.numPoints = 4;
         amp.shape.level = { 0.2f, 1.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
@@ -731,7 +1023,7 @@ int makeComparisonPresets (const juce::File& folder)
         amp.shape.curve[1] = 0.3f;
         amp.shape.curve[2] = 0.7f;
         auto& pitch = shapes.pitch[ch];
-        pitch.on = true;
+        pitch.mode = EnvelopeMode::shape;
         pitch.lengthMs = 200.0f;
         pitch.shape.numPoints = 3;
         pitch.shape.level = { 12.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
@@ -746,8 +1038,9 @@ int makeComparisonPresets (const juce::File& folder)
             auto e = shapes;
             for (size_t ch = 0; ch < (size_t) numChannels; ++ch)
             {
-                e.amp[ch].on = amp;
-                e.pitch[ch].on = pitch;
+                // setEnvelopes() replaces modes that are not allowed.
+                e.amp[ch].mode = amp ? EnvelopeMode::shape : EnvelopeMode::simple;
+                e.pitch[ch].mode = pitch ? EnvelopeMode::shape : EnvelopeMode::simple;
             }
             p.setEnvelopes (e);
         };
@@ -1064,15 +1357,16 @@ int main (int argc, char* argv[])
             const auto envs = q.getEnvelopes();
             const auto& amp2 = envs.amp[1];
             const auto& pitch4 = envs.pitch[3];
-            check (amp2.on && std::abs (amp2.lengthMs - stacker::envelopeMs (0.36f)) < 0.01f && amp2.shape.numPoints == 3,
+            check (amp2.usesShape() && std::abs (amp2.lengthMs - stacker::envelopeMs (0.36f)) < 0.01f && amp2.shape.numPoints == 3,
                    "Stacker amp envelope of layer 2 (" + juce::String (amp2.lengthMs, 1) + " ms, "
                        + juce::String (amp2.shape.numPoints) + " points)");
-            check (! envs.amp[0].on && ! envs.amp[2].on && envs.amp[3].on, "Stacker amp envelope switches");
-            check (pitch4.on && pitch4.shape.numPoints == 3
+            check (envs.amp[0].mode == EnvelopeMode::off && envs.amp[2].mode == EnvelopeMode::off && envs.amp[3].usesShape(),
+                   "Stacker amp envelope switches");
+            check (pitch4.usesShape() && pitch4.shape.numPoints == 3
                        && std::abs (pitch4.shape.level[0] - stacker::pitchEnvSemitones (0.376f)) < 0.001f
                        && pitch4.shape.level[2] < pitch4.shape.level[1] && pitch4.shape.level[1] < pitch4.shape.level[0],
                    "Stacker pitch envelope of the synth falls over 3 points");
-            check (! envs.pitch[0].on && ! envs.pitch[1].on, "Stacker pitch envelopes of the sample layers are off");
+            check (envs.pitch[0].mode == EnvelopeMode::off && envs.pitch[1].mode == EnvelopeMode::off, "Stacker pitch envelopes of the sample layers are off");
         }
         check (q.getPresetName() == "Test Kick", "Stacker preset name");
         check (value (channelId (1, ids::eqOn)) > 0.5f && value (channelId (0, ids::eqOn)) < 0.5f
@@ -1190,7 +1484,7 @@ int main (int argc, char* argv[])
                 std::cout << "    note: " << n << std::endl;
             const auto envs = q.getEnvelopes();
             for (int ch = 0; ch < numChannels; ++ch)
-                std::cout << "    amp envelope " << (ch + 1) << ": " << (envs.amp[(size_t) ch].on ? "on" : "off") << ", "
+                std::cout << "    amp envelope " << (ch + 1) << ": " << (envs.amp[(size_t) ch].usesShape() ? "shape" : envs.amp[(size_t) ch].mode == EnvelopeMode::off ? "off" : "simple") << ", "
                           << juce::String (envs.amp[(size_t) ch].lengthMs, 1) << " ms, "
                           << envs.amp[(size_t) ch].shape.numPoints << " points" << std::endl;
             const auto r = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
@@ -1201,6 +1495,10 @@ int main (int argc, char* argv[])
     // 9a. Import notes for settings that are not converted
     testImportNotes (outDir, outDir.getChildFile ("stacker"),
                      "C:\\ProgramData\\Sample Magic\\Stacker\\AudioFiles/HiHat/HH Test/HH Test 01.wav");
+
+    // 9a2. Envelope modes
+    testEnvelopeModes (outDir, outDir.getChildFile ("stacker"),
+                       "C:\\ProgramData\\Sample Magic\\Stacker\\AudioFiles/HiHat/HH Test/HH Test 01.wav");
 
     // 9b. Multi-point envelopes
     {
@@ -1253,7 +1551,7 @@ int main (int argc, char* argv[])
         check (energy (plain, 0.25, 0.4, sr) > 0.0f, "without envelope the layer still sounds after 250 ms");
 
         EnvelopeSet envs;
-        envs.amp[0].on = true;
+        envs.amp[0].mode = EnvelopeMode::shape;
         envs.amp[0].lengthMs = 200.0f;
         envs.amp[0].shape.numPoints = 3;
         envs.amp[0].shape.level = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
@@ -1265,11 +1563,11 @@ int main (int argc, char* argv[])
         check (analyse (shaped).finite, "amp envelope output is finite");
 
         // Sound: the pitch envelope changes the playback speed (+12 semitones = half the time).
-        envs.amp[0].on = false;
+        envs.amp[0].mode = EnvelopeMode::simple;
         setParam (q, layerId (0, ids::hold), 3000.0f);
         q.setEnvelopes (envs);
         const auto normalSpeed = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
-        envs.pitch[0].on = true;
+        envs.pitch[0].mode = EnvelopeMode::shape;
         envs.pitch[0].shape.numPoints = 1;
         envs.pitch[0].shape.level[0] = 12.0f;
         q.setEnvelopes (envs);
@@ -1279,7 +1577,7 @@ int main (int argc, char* argv[])
                "pitch envelope at +12 semitones plays the sample in half the time");
 
         // State round trip
-        envs.amp[3].on = true;
+        envs.amp[3].mode = EnvelopeMode::shape;
         envs.amp[3].lengthMs = 1234.5f;
         envs.amp[3].shape.numPoints = 5;
         envs.amp[3].shape.level = { 0.2f, 1.0f, 0.6f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f };
@@ -1291,8 +1589,8 @@ int main (int argc, char* argv[])
         DrumStaplerProcessor r;
         r.setStateInformation (state.getData(), (int) state.getSize());
         const auto back = r.getEnvelopes();
-        bool same = back.amp[3].on && std::abs (back.amp[3].lengthMs - 1234.5f) < 0.01f && back.amp[3].shape.numPoints == 5
-                    && back.pitch[0].on && back.pitch[0].shape.numPoints == 1 && ! back.amp[0].on;
+        bool same = back.amp[3].usesShape() && std::abs (back.amp[3].lengthMs - 1234.5f) < 0.01f && back.amp[3].shape.numPoints == 5
+                    && back.pitch[0].usesShape() && back.pitch[0].shape.numPoints == 1 && back.amp[0].mode == EnvelopeMode::simple;
         for (size_t i = 0; i < 5; ++i)
             same = same && std::abs (back.amp[3].shape.level[i] - envs.amp[3].shape.level[i]) < 1.0e-5f
                         && std::abs (back.amp[3].shape.pos[i] - envs.amp[3].shape.pos[i]) < 1.0e-5f
@@ -1305,7 +1603,7 @@ int main (int argc, char* argv[])
         juce::MemoryBlock oldState;
         old.getStateInformation (oldState);
         r.setStateInformation (oldState.getData(), (int) oldState.getSize());
-        check (! r.getEnvelopes().amp[3].on && ! r.getEnvelopes().pitch[0].on, "loading another state resets the envelopes");
+        check (! r.getEnvelopes().amp[3].usesShape() && ! r.getEnvelopes().pitch[0].usesShape(), "loading another state resets the envelopes");
     }
 
     testKeyTracking (outDir, sr, blockSize);
@@ -1507,7 +1805,7 @@ int main (int argc, char* argv[])
         else
         {
             EnvelopeSet envs;
-            envs.amp[3].on = true;
+            envs.amp[3].mode = EnvelopeMode::shape;
             envs.amp[3].shape.numPoints = 3;
             envs.amp[3].shape.level = { 1.0f, 0.7f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
             envs.amp[3].shape.pos   = { 0.0f, 0.3f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };

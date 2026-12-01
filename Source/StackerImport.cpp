@@ -34,10 +34,14 @@ namespace
     // Reads an envelope ("AmpEnv2", "PitchEnv4"). 'TimeN' is the position of point N + 1 and
     // 'CurveN' the curve of the segment after point N. Without 'EndPoint' the envelope has 3 points
     // (the Stacker default).
-    LayerEnvelope readEnvelope (const Sk& sk, const juce::String& name, bool pitch)
+    LayerEnvelope readEnvelope (const Sk& sk, bool pitch, int channel)
     {
         LayerEnvelope e;
-        e.on = sk.on (name + "Switch");
+        const auto name = (pitch ? "PitchEnv" : "AmpEnv") + juce::String (channel + 1);
+        if (sk.on (name + "Switch"))
+            e.mode = EnvelopeMode::shape;
+        else
+            e.mode = channel == synthChannel ? EnvelopeMode::simple : EnvelopeMode::off;
         e.lengthMs = stacker::envelopeMs (sk.f (name + "Time", 0.358801f));
         e.shape.numPoints = stacker::envelopePoints (sk.f (name + "EndPoint", 2.0f / 7.0f));
 
@@ -102,6 +106,10 @@ namespace
                 items.add ("Clip Filter option");
             addNote (ch == synthChannel ? juce::String ("Synth") : "Layer " + n, items);
         }
+
+        // The synth has no OFF: an oscillator has no end of its own.
+        if (sounds[(size_t) synthChannel] && ! sk.on ("AmpEnv4Switch"))
+            notes.add ("Synth: amp envelope is off; its length is approximated");
 
         //--- Noise
         if (sounds[(size_t) synthChannel] && noiseOn)
@@ -336,9 +344,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         setParamValue (channelId (ch, ids::clipPost), sk.on ("DistFilterPos" + n) ? 1.0f : 0.0f);
         setParamValue (channelId (ch, ids::clipMix), sk.f ("DistMix" + n, 1.0f));
 
-        envs.amp[(size_t) ch] = readEnvelope (sk, "AmpEnv" + n, false);
-        envs.pitch[(size_t) ch] = readEnvelope (sk, "PitchEnv" + n, true);
-        if (envs.pitch[(size_t) ch].on && sk.on ("PitchEnv" + n + "HzMode"))
+        envs.amp[(size_t) ch] = readEnvelope (sk, false, ch);
+        envs.pitch[(size_t) ch] = readEnvelope (sk, true, ch);
+        if (envs.pitch[(size_t) ch].usesShape() && sk.on ("PitchEnv" + n + "HzMode"))
             notes.add ("Channel " + n + ": pitch envelope in Hz mode is read as semitones");
     }
 
@@ -348,9 +356,10 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
                                const juce::String& decayId)
     {
         const auto& e = envs.amp[(size_t) ch];
-        if (! e.on)
+        if (! e.usesShape())
         {
-            // Envelope off: the sample plays to its end.
+            // Envelope off. The sample layers use the mode OFF and play to the end of the sample. These
+            // values are for older versions of DrumStapler, which read OFF as SIMPLE, and for the synth.
             if (holdId.isNotEmpty())
                 setParamValue (holdId, 3000.0f);
             setParamValue (decayId, 1000.0f);
@@ -438,9 +447,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         // of the simple sweep get matching values for the case that the envelope is turned off.
         const auto& pe = envs.pitch[(size_t) synthChannel];
         setParamValue (ids::synEndFreq, stacker::synthBaseHz);
-        setParamValue (ids::synStartFreq, pe.on ? stacker::synthBaseHz * std::exp2 (pe.shape.level[0] / 12.0f)
+        setParamValue (ids::synStartFreq, pe.usesShape() ? stacker::synthBaseHz * std::exp2 (pe.shape.level[0] / 12.0f)
                                                 : stacker::synthBaseHz);
-        if (pe.on)
+        if (pe.usesShape())
             setParamValue (ids::synPitchDecay, pe.lengthMs * 0.5f);
 
         applySimpleAmp (synthChannel, ids::synAttack, {}, ids::synDecay);

@@ -1,4 +1,5 @@
 #include "DrumVoice.h"
+#include <limits>
 
 namespace ds
 {
@@ -247,9 +248,12 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
     const float* srcR = data.buffer.getReadPointer (data.buffer.getNumChannels() > 1 ? 1 : 0);
     const int attack = s.setup.attackSamples;
     const int holdEnd = attack + s.setup.holdSamples;
-    const bool customAmp = s.setup.ampEnv.on;
-    const bool customPitch = s.setup.pitchEnv.on;
-    const int end = customAmp ? s.ampEnvSamples : holdEnd + s.setup.decaySamples;
+    const bool customAmp = s.setup.ampEnv.usesShape();
+    const bool ampOff = s.setup.ampEnv.mode == EnvelopeMode::off;
+    const bool customPitch = s.setup.pitchEnv.usesShape();
+    // Off: only the end of the sample stops the layer.
+    const int end = customAmp ? s.ampEnvSamples
+                              : ampOff ? std::numeric_limits<int>::max() : holdEnd + s.setup.decaySamples;
     const float ampStep = 1.0f / (float) s.ampEnvSamples;
     const bool startsInside = s.setup.startPos > 0.0;
     const double lastPos = (double) (frames - 1);
@@ -275,6 +279,8 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
             if (startsInside && s.t < envEdgeSamples)
                 s.env *= (float) (s.t + 1) / (float) envEdgeSamples;
         }
+        else if (ampOff)
+            s.env = startsInside && s.t < envEdgeSamples ? (float) (s.t + 1) / (float) envEdgeSamples : 1.0f;
         else if (s.t < attack)
             s.env = (float) (s.t + 1) / (float) attack;
         else if (s.t < holdEnd)
@@ -311,8 +317,8 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
 bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right, int numSamples, float& peak)
 {
     const auto& p = y.setup;
-    const bool customAmp = p.ampEnv.on;
-    const bool customPitch = p.pitchEnv.on;
+    const bool customAmp = p.ampEnv.usesShape();
+    const bool customPitch = p.pitchEnv.usesShape();
     const int bodyEnd = customAmp ? y.ampEnvSamples : p.attackSamples + p.decaySamples;
     const float ampStep = 1.0f / (float) y.ampEnvSamples;
     const int end = juce::jmax (bodyEnd,

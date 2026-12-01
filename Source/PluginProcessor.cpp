@@ -3,6 +3,8 @@
 
 using namespace ds;
 
+static_assert (envSynthChannel == synthChannel && EnvelopeSet::numEnvChannels == numChannels);
+
 namespace
 {
     const juce::Identifier filesTag ("Files");
@@ -11,6 +13,7 @@ namespace
     const juce::Identifier presetProp ("preset");
     const juce::Identifier envelopesTag ("Envelopes");
     const juce::Identifier envOnProp ("on");
+    const juce::Identifier envModeProp ("mode");
     const juce::Identifier envMsProp ("ms");
     const juce::Identifier envPointsProp ("points");
 
@@ -37,6 +40,23 @@ namespace
         return juce::Identifier ((pitch ? "Pitch" : "Amp") + juce::String (channel + 1));
     }
 
+    // The names are stored in states and presets; do not rename.
+    juce::String envelopeModeName (EnvelopeMode mode)
+    {
+        return mode == EnvelopeMode::shape ? "shape" : mode == EnvelopeMode::off ? "off" : "simple";
+    }
+
+    // Reads the mode. Older states have only 'on'. They and modes that are unknown or not allowed
+    // use the same rule: 'on' = multi-point envelope, else the default mode of this envelope.
+    EnvelopeMode readEnvelopeMode (const juce::ValueTree& t, bool pitch, int channel)
+    {
+        const auto name = t.getProperty (envModeProp).toString();
+        for (const auto mode : { EnvelopeMode::simple, EnvelopeMode::shape, EnvelopeMode::off })
+            if (name == envelopeModeName (mode) && isEnvelopeModeAllowed (pitch, channel, mode))
+                return mode;
+        return (bool) t.getProperty (envOnProp, false) ? EnvelopeMode::shape : defaultEnvelopeMode (pitch, channel);
+    }
+
     // Points as text: "level,position,curve;level,position,curve;..."
     juce::ValueTree envelopeToTree (const juce::Identifier& tag, const LayerEnvelope& e)
     {
@@ -45,19 +65,20 @@ namespace
             points.add (juce::String (e.shape.level[(size_t) i], 6) + "," + juce::String (e.shape.pos[(size_t) i], 6)
                         + "," + juce::String (e.shape.curve[(size_t) i], 6));
         juce::ValueTree t (tag);
-        t.setProperty (envOnProp, e.on, nullptr);
+        t.setProperty (envModeProp, envelopeModeName (e.mode), nullptr);
+        t.setProperty (envOnProp, e.usesShape(), nullptr);     // for older versions, which do not know 'mode'
         t.setProperty (envMsProp, e.lengthMs, nullptr);
         t.setProperty (envPointsProp, points.joinIntoString (";"), nullptr);
         return t;
     }
 
-    LayerEnvelope envelopeFromTree (const juce::ValueTree& t)
+    LayerEnvelope envelopeFromTree (const juce::ValueTree& t, bool pitch, int channel)
     {
         LayerEnvelope e;
+        e.mode = readEnvelopeMode (t, pitch, channel);
         if (! t.isValid())
             return e;
 
-        e.on = (bool) t.getProperty (envOnProp, false);
         e.lengthMs = juce::jlimit (1.0f, 60000.0f, (float) t.getProperty (envMsProp, 500.0f));
         const auto points = juce::StringArray::fromTokens (t.getProperty (envPointsProp).toString(), ";", "");
         const int n = juce::jmin (maxEnvPoints, points.size());
@@ -219,6 +240,7 @@ EnvelopeSet DrumStaplerProcessor::getEnvelopes() const
 void DrumStaplerProcessor::setEnvelopes (const EnvelopeSet& set)
 {
     auto clean = set;
+    clean.sanitiseModes();
     for (auto* group : { &clean.amp, &clean.pitch })
         for (auto& e : *group)
             e.shape.sanitise();
@@ -656,14 +678,14 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     const auto files = state.getChildWithName (filesTag);
     state.removeChild (files, nullptr);
 
-    // States from before the multi-point envelopes have no such child: all envelopes are off.
+    // States from before the multi-point envelopes have no such child: all envelopes get their default mode.
     const auto envTree = state.getChildWithName (envelopesTag);
     state.removeChild (envTree, nullptr);
     EnvelopeSet envs;
     for (int ch = 0; ch < numChannels; ++ch)
     {
-        envs.amp[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (false, ch)));
-        envs.pitch[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (true, ch)));
+        envs.amp[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (false, ch)), false, ch);
+        envs.pitch[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (true, ch)), true, ch);
     }
     setEnvelopes (envs);
 

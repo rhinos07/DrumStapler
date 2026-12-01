@@ -51,7 +51,8 @@ private:
     float dragStartCurve = 0.5f;
 };
 
-// Tab page: choice of layer and envelope type, on/off, length, and the graph.
+// Tab page: choice of layer, envelope type and mode (only the allowed modes are visible), length, and the graph.
+// The mode buttons have the component IDs "env-mode-simple", "env-mode-shape" and "env-mode-off".
 class EnvelopePage : public juce::Component
 {
 public:
@@ -72,7 +73,8 @@ private:
     bool pitch = false;
 
     juce::OwnedArray<juce::TextButton> channelButtons;
-    juce::TextButton ampButton { "AMP" }, pitchButton { "PITCH" }, onButton { "ON" }, resetButton { "RESET" };
+    juce::TextButton ampButton { "AMP" }, pitchButton { "PITCH" }, resetButton { "RESET" };
+    juce::OwnedArray<juce::TextButton> modeButtons;     // in the order of EnvelopeMode
     juce::Slider lengthSlider { juce::Slider::LinearBar, juce::Slider::TextBoxAbove };
     juce::Label hintLabel;
     EnvelopeGraph graph;

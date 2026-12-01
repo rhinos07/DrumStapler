@@ -63,13 +63,44 @@ struct EnvelopeShape
     }
 };
 
-// One envelope of one layer. When 'on' is false, the layer uses its simple controls
-// (attack / hold / decay, or the pitch sweep of the synth).
+// How a layer uses an envelope.
+enum class EnvelopeMode
+{
+    simple = 0,   // simple controls: attack / hold / decay, or the pitch sweep of the synth
+    shape,        // multi-point envelope
+    off           // amp: full level until the sample ends; pitch: no change
+};
+
+// Number of the synth in an EnvelopeSet. Channels 0..2 are the sample layers.
+constexpr int envSynthChannel = 3;
+
+// Allowed modes:            sample layers          synth
+//   amp envelope            simple, shape, off     simple, shape (an oscillator has no end of its own)
+//   pitch envelope          shape, off             simple, shape
+inline bool isEnvelopeModeAllowed (bool pitch, int channel, EnvelopeMode mode) noexcept
+{
+    switch (mode)
+    {
+        case EnvelopeMode::shape:  return true;
+        case EnvelopeMode::simple: return ! pitch || channel == envSynthChannel;
+        case EnvelopeMode::off:    return channel != envSynthChannel;
+        default:                   return false;
+    }
+}
+
+// The mode of an envelope that is not a multi-point envelope in a state without modes (older versions).
+inline EnvelopeMode defaultEnvelopeMode (bool pitch, int channel) noexcept
+{
+    return pitch && channel != envSynthChannel ? EnvelopeMode::off : EnvelopeMode::simple;
+}
+
 struct LayerEnvelope
 {
-    bool on = false;
+    EnvelopeMode mode = EnvelopeMode::simple;
     float lengthMs = 500.0f;
     EnvelopeShape shape;
+
+    bool usesShape() const noexcept { return mode == EnvelopeMode::shape; }
 };
 
 // All envelopes of a sound. Index: 0..2 = sample layers, 3 = synth.
@@ -79,5 +110,21 @@ struct EnvelopeSet
     static constexpr int numEnvChannels = 4;
     std::array<LayerEnvelope, numEnvChannels> amp;
     std::array<LayerEnvelope, numEnvChannels> pitch;
+
+    EnvelopeSet() noexcept { sanitiseModes(); }
+
+    // Replaces modes that are not allowed by the default mode.
+    void sanitiseModes() noexcept
+    {
+        for (int ch = 0; ch < numEnvChannels; ++ch)
+        {
+            auto& a = amp[(size_t) ch];
+            auto& p = pitch[(size_t) ch];
+            if (! isEnvelopeModeAllowed (false, ch, a.mode))
+                a.mode = defaultEnvelopeMode (false, ch);
+            if (! isEnvelopeModeAllowed (true, ch, p.mode))
+                p.mode = defaultEnvelopeMode (true, ch);
+        }
+    }
 };
 } // namespace ds
