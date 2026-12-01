@@ -93,4 +93,10 @@ if(DRUMSTAPLER_BUILD_TESTS)
     target_link_libraries(DrumStaplerTest
         PRIVATE ${DRUMSTAPLER_MODULES}
                 juce::juce_recommended_config_flags)
+
+    # main() of the test keeps many processors on the stack: more than the 1 MB that Windows
+    # gives by default. Use 8 MB, the usual size on macOS and Linux.
+    if(MSVC)
+        target_link_options(DrumStaplerTest PRIVATE "/STACK:8388608")
+    endif()
 endif()
