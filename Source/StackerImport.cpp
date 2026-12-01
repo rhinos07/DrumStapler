@@ -1,13 +1,13 @@
 // Import of Sample Magic Stacker presets (.sk).
 //
 // A .sk file is XML with one <Stacker> element. All values are normalised (0..1).
-// Stacker has 3 sample layers, 1 synth layer, and mixer channels 5/6 for the effect returns.
-// Index 1-3 = sample layers, index 4 = synth.
+// Index 1-3 = sample layers, 4 = synth, 5 = delay return, 6 = impulse return.
 //
-// The value ranges of Stacker are not documented. The mappings below are estimates
-// (see the comments); the result is a starting point, not an exact copy of the sound.
+// The conversions to physical units are in StackerCalibration.h. Most of them are estimates;
+// the envelope shapes and lengths are exact.
 
 #include "PluginProcessor.h"
+#include "StackerCalibration.h"
 
 using namespace ds;
 
@@ -26,30 +26,80 @@ namespace
         juce::String s (const juce::String& name) const { return xml.getStringAttribute (name); }
     };
 
-    // Logarithmic frequency: 0 -> 20 Hz, 1 -> 20 kHz (estimate).
-    float normToHz (float x) { return 20.0f * std::pow (1000.0f, juce::jlimit (0.0f, 1.0f, x)); }
-
-    // Envelope length: 0 -> 10 ms, 1 -> 10 s (estimate).
-    float normToMs (float x) { return 10.0f * std::pow (1000.0f, juce::jlimit (0.0f, 1.0f, x)); }
-
-    // Mixer fader: 0.76 is the Stacker default and taken as 0 dB; 1.0 = +6 dB (estimate).
-    float faderToDb (float x)
-    {
-        constexpr float unity = 0.76f;
-        if (x <= 0.001f)
-            return -60.0f;
-        if (x >= unity)
-            return (x - unity) / (1.0f - unity) * 6.0f;
-        return juce::jmax (-60.0f, 40.0f * std::log10 (x / unity));
-    }
-
-    // Resonance: 0 -> Q 0.707 (no peak), 1 -> Q 8 (estimate).
-    float normToRes (float x) { return 0.707f + juce::jlimit (0.0f, 1.0f, x) * 7.3f; }
-
     juce::String fileNameOf (const juce::String& path)
     {
         return path.fromLastOccurrenceOf ("/", false, false).fromLastOccurrenceOf ("\\", false, false);
     }
+
+    // Reads an envelope ("AmpEnv2", "PitchEnv4"). 'TimeN' is the position of point N + 1 and
+    // 'CurveN' the curve of the segment after point N. Without 'EndPoint' the envelope has 3 points
+    // (the Stacker default).
+    LayerEnvelope readEnvelope (const Sk& sk, const juce::String& name, bool pitch)
+    {
+        LayerEnvelope e;
+        e.on = sk.on (name + "Switch");
+        e.lengthMs = stacker::envelopeMs (sk.f (name + "Time", 0.358801f));
+        e.shape.numPoints = stacker::envelopePoints (sk.f (name + "EndPoint", 2.0f / 7.0f));
+
+        const float defaultLevel = pitch ? 0.5f : 1.0f;
+        for (int i = 0; i < e.shape.numPoints; ++i)
+        {
+            const auto n = juce::String (i + 1);
+            const float level = sk.f (name + "Level" + n, i == e.shape.numPoints - 1 && ! pitch ? 0.0f : defaultLevel);
+            e.shape.level[(size_t) i] = pitch ? stacker::pitchEnvSemitones (level) : juce::jlimit (0.0f, 1.0f, level);
+            e.shape.curve[(size_t) i] = sk.f (name + "Curve" + n, 0.5f);
+            if (i > 0)
+                e.shape.pos[(size_t) i] = sk.f (name + "Time" + juce::String (i), 1.0f);
+        }
+        e.shape.sanitise();
+        return e;
+    }
+
+    // Number of equal path parts at the end of two paths ('/' as separator, case ignored).
+    int commonTailParts (const juce::String& a, const juce::String& b)
+    {
+        const auto pa = juce::StringArray::fromTokens (a, "/", "");
+        const auto pb = juce::StringArray::fromTokens (b, "/", "");
+        int n = 0;
+        while (n < pa.size() && n < pb.size()
+               && pa[pa.size() - 1 - n].equalsIgnoreCase (pb[pb.size() - 1 - n]))
+            ++n;
+        return n;
+    }
+}
+
+juce::File DrumStaplerProcessor::findAudioByName (const juce::String& normalisedPath) const
+{
+    if (! audioIndexValid)
+    {
+        audioIndex.clear();
+        for (const auto& base : { libraryFolder, stackerFolder })
+            if (base.isDirectory())
+                for (const auto& entry : juce::RangedDirectoryIterator (base, true, "*", juce::File::findFiles))
+                {
+                    auto& list = audioIndex[entry.getFile().getFileName().toLowerCase()];
+                    list.addIfNotAlreadyThere (entry.getFile());
+                }
+        audioIndexValid = true;
+    }
+
+    const auto found = audioIndex.find (fileNameOf (normalisedPath).toLowerCase());
+    if (found == audioIndex.end())
+        return {};
+
+    // Several files can have the same name: take the one whose folders match best.
+    juce::File best;
+    int bestParts = -1;
+    for (const auto& candidate : found->second)
+    {
+        const int parts = commonTailParts (normalisedPath, candidate.getFullPathName().replaceCharacter ('\\', '/'));
+        if (parts > bestParts)
+        {
+            bestParts = parts;
+            best = candidate;
+        }
+    }
+    return best;
 }
 
 juce::File DrumStaplerProcessor::resolveStackerPath (const juce::String& rawPath) const
@@ -76,14 +126,8 @@ juce::File DrumStaplerProcessor::resolveStackerPath (const juce::String& rawPath
             }
     }
 
-    // 3. Search by file name.
-    const auto name = fileNameOf (normalised);
-    for (const auto& base : { libraryFolder, stackerFolder })
-        if (base.isDirectory() && name.isNotEmpty())
-            for (const auto& entry : juce::RangedDirectoryIterator (base, true, name, juce::File::findFiles))
-                return entry.getFile();
-
-    return {};
+    // 3. Search by file name. Nearly half of the references in the factory presets need this.
+    return findAudioByName (normalised);
 }
 
 void DrumStaplerProcessor::resetAllParameters()
@@ -112,33 +156,38 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         clearLayer (i);
     loadImpulse ({});
 
+    EnvelopeSet envs;
+
     // Stacker mixer channel index (1-based) for each DrumStapler channel.
     auto idx = [] (int channel) { return juce::String (channel + 1); };
 
     //--- Mixer and filters (all four channels)
-    bool anyFilterOn = false;
     for (int ch = 0; ch < numChannels; ++ch)
     {
         const auto n = idx (ch);
-        setParamValue (channelId (ch, ids::gain), faderToDb (sk.f ("MixerFader" + n, 0.76f)));
+        setParamValue (channelId (ch, ids::gain), stacker::faderDb (sk.f ("MixerFader" + n, 0.76f)));
         setParamValue (channelId (ch, ids::mute), sk.f ("MixerMute" + n));
         setParamValue (channelId (ch, ids::solo), sk.f ("MixerSolo" + n));
 
-        const bool filterOn = sk.on ("FilterBandSwitch" + n);
-        anyFilterOn |= filterOn;
-        setParamValue (channelId (ch, ids::filterOn), filterOn ? 1.0f : 0.0f);
-        setParamValue (channelId (ch, ids::lowCut),  normToHz (sk.f ("FilterBandLo" + n, 0.0f)));
-        setParamValue (channelId (ch, ids::highCut), normToHz (sk.f ("FilterBandHi" + n, 1.0f)));
-        setParamValue (channelId (ch, ids::lowRes),  normToRes (sk.f ("FilterBandLoQ" + n)));
-        setParamValue (channelId (ch, ids::highRes), normToRes (sk.f ("FilterBandHiQ" + n)));
+        setParamValue (channelId (ch, ids::filterOn), sk.on ("FilterBandSwitch" + n) ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::lowCut),  stacker::frequencyHz (sk.f ("FilterBandLo" + n, 0.0f)));
+        setParamValue (channelId (ch, ids::highCut), stacker::frequencyHz (sk.f ("FilterBandHi" + n, 1.0f)));
+        setParamValue (channelId (ch, ids::lowRes),  stacker::resonanceQ (sk.f ("FilterBandLoQ" + n)));
+        setParamValue (channelId (ch, ids::highRes), stacker::resonanceQ (sk.f ("FilterBandHiQ" + n)));
+
+        envs.amp[(size_t) ch] = readEnvelope (sk, "AmpEnv" + n, false);
+        envs.pitch[(size_t) ch] = readEnvelope (sk, "PitchEnv" + n, true);
+        if (envs.pitch[(size_t) ch].on && sk.on ("PitchEnv" + n + "HzMode"))
+            notes.add ("Channel " + n + ": pitch envelope in Hz mode is read as semitones");
     }
 
-    //--- Amp envelopes -> attack / hold / decay
-    auto applyAmpEnv = [&] (int stackerIndex, const juce::String& attackId, const juce::String& holdId,
-                            const juce::String& decayId)
+    // The simple controls get values near the envelope. They sound when the user turns the
+    // multi-point envelope off.
+    auto applySimpleAmp = [&] (int ch, const juce::String& attackId, const juce::String& holdId,
+                               const juce::String& decayId)
     {
-        const auto e = "AmpEnv" + juce::String (stackerIndex);
-        if (! sk.on (e + "Switch"))
+        const auto& e = envs.amp[(size_t) ch];
+        if (! e.on)
         {
             // Envelope off: the sample plays to its end.
             if (holdId.isNotEmpty())
@@ -146,14 +195,10 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
             setParamValue (decayId, 1000.0f);
             return;
         }
-        // The envelope has up to 8 points; EndPoint selects the last one. Only the total
-        // length and the start level are converted.
-        const float total = normToMs (sk.f (e + "Time", 0.36f));
-        const float startLevel = sk.f (e + "Level1", 1.0f);
-        setParamValue (attackId, startLevel < 0.5f ? juce::jmin (20.0f, total * 0.05f) : 0.0f);
+        setParamValue (attackId, e.shape.level[0] < 0.5f ? juce::jmin (20.0f, e.lengthMs * 0.05f) : 0.0f);
         if (holdId.isNotEmpty())
             setParamValue (holdId, 0.0f);
-        setParamValue (decayId, total);
+        setParamValue (decayId, e.lengthMs);
     };
 
     //--- Sample layers
@@ -168,8 +213,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
                 notes.add ("Layer " + n + ": sample not found: " + fileNameOf (path));
         }
 
-        // Transpose: 0.5 = 0, estimated range +/-24 semitones. The remainder goes to fine tune.
-        const float semis = (sk.f ("SampleTranspose" + n, 0.5f) - 0.5f) * 48.0f;
+        // The remainder of the transpose value goes to fine tune.
+        const float semis = stacker::transposeSemitones (sk.f ("SampleTranspose" + n, 0.5f));
         const float whole = (float) juce::roundToInt (semis);
         const float cents = (semis - whole) * 100.0f + (sk.f ("SampleFineTune" + n, 0.5f) - 0.5f) * 200.0f;
         setParamValue (layerId (i, ids::tune), whole);
@@ -189,13 +234,14 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         if (sk.on ("SampleLoopMode" + n))
             notes.add ("Layer " + n + ": loop mode is not supported");
 
-        applyAmpEnv (i + 1, layerId (i, ids::attack), layerId (i, ids::hold), layerId (i, ids::decay));
+        applySimpleAmp (i, layerId (i, ids::attack), layerId (i, ids::hold), layerId (i, ids::decay));
 
-        if (sk.on ("PitchEnv" + n + "Switch"))
-            notes.add ("Layer " + n + ": pitch envelope is not supported for sample layers");
-        if (sk.on ("DistSwitch" + n) || sk.on ("LoFiSwitch" + n) || sk.on ("FlangerSwitch" + n)
-            || sk.on ("RingModSwitch" + n) || sk.on ("EQSwitch" + n))
+        if (path.isNotEmpty()
+            && (sk.on ("DistSwitch" + n) || sk.on ("LoFiSwitch" + n) || sk.on ("FlangerSwitch" + n)
+                || sk.on ("RingModSwitch" + n) || sk.on ("EQSwitch" + n)))
             notes.add ("Layer " + n + ": layer effects (EQ, distortion, lo-fi, flanger, ring mod) are not converted");
+        if (path.isNotEmpty() && (sk.on ("StereoSwitch" + n) || sk.on ("WidthSwitch" + n)))
+            notes.add ("Layer " + n + ": stereo tools are not converted");
     }
 
     //--- Synth layer (index 4)
@@ -203,7 +249,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
     setParamValue (ids::synOn, synthOn ? 1.0f : 0.0f);
     if (synthOn)
     {
-        setParamValue (ids::synTune, (float) juce::roundToInt ((sk.f ("SynthTranspose", 0.5f) - 0.5f) * 48.0f));
+        setParamValue (ids::synTune, (float) juce::roundToInt (stacker::transposeSemitones (sk.f ("SynthTranspose", 0.5f))));
         setParamValue (ids::synWave, (float) juce::roundToInt (sk.f ("SynthWaveform") * 2.0f));
         setParamValue (ids::synClick, sk.f ("SynthClick"));
         setParamValue (ids::synVelSens, sk.f ("Velocity4", 1.0f));
@@ -216,49 +262,45 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         if (sk.on ("SynthNoiseActive"))
         {
             setParamValue (ids::synNoise, sk.f ("SynthNoiseAmp"));
-            setParamValue (ids::synNoiseTone, normToHz (sk.f ("SynthNoiseFilterFreq", 0.6f)));
+            setParamValue (ids::synNoiseTone, stacker::frequencyHz (sk.f ("SynthNoiseFilterFreq", 0.6f)));
+            setParamValue (ids::synNoiseDecay, envs.amp[(size_t) synthChannel].lengthMs * 0.5f);
         }
 
-        // Pitch envelope 4: levels are taken as absolute frequencies on the log scale (estimate).
-        if (sk.on ("PitchEnv4Switch"))
-        {
-            const int lastPoint = juce::jlimit (1, 8, juce::roundToInt (sk.f ("PitchEnv4EndPoint", 0.29f) * 7.0f) + 1);
-            setParamValue (ids::synStartFreq, normToHz (sk.f ("PitchEnv4Level1", 0.3f)));
-            setParamValue (ids::synEndFreq, normToHz (sk.f ("PitchEnv4Level" + juce::String (lastPoint), 0.1f)));
-            setParamValue (ids::synPitchDecay, normToMs (sk.f ("PitchEnv4Time", 0.36f)) * 0.5f);
-        }
-        else
-        {
-            setParamValue (ids::synStartFreq, 55.0f);
-            setParamValue (ids::synEndFreq, 55.0f);
-        }
+        // The pitch envelope is relative to the end frequency. The start frequency and the decay
+        // of the simple sweep get matching values for the case that the envelope is turned off.
+        const auto& pe = envs.pitch[(size_t) synthChannel];
+        setParamValue (ids::synEndFreq, stacker::synthBaseHz);
+        setParamValue (ids::synStartFreq, pe.on ? stacker::synthBaseHz * std::exp2 (pe.shape.level[0] / 12.0f)
+                                                : stacker::synthBaseHz);
+        if (pe.on)
+            setParamValue (ids::synPitchDecay, pe.lengthMs * 0.5f);
 
-        applyAmpEnv (4, ids::synAttack, {}, ids::synDecay);
-        if (sk.on ("SynthNoiseActive"))
-            setParamValue (ids::synNoiseDecay, normToMs (sk.f ("AmpEnv4Time", 0.36f)) * 0.5f);
+        applySimpleAmp (synthChannel, ids::synAttack, {}, ids::synDecay);
     }
 
-    //--- Scatter: fixed time position per layer inside the time range -> layer offsets
-    if (sk.on ("ScatterSwitch"))
+    //--- Scatter: fixed time position per layer inside the time range -> layer offsets.
+    // 'ScatterSwitch' is 0 in all factory presets, also in those with positions; it is not a gate.
     {
-        const float rangeMs = sk.f ("ScatterTimeRange") * 100.0f;   // estimate
+        const float rangeMs = stacker::scatterRangeMs (sk.f ("ScatterTimeRange", 0.378664f));
         for (int ch = 0; ch < numChannels; ++ch)
             setParamValue (channelId (ch, ids::offset), sk.f ("ScatterPos" + idx (ch)) * rangeMs);
+        if (sk.on ("ScatterTimeBPMSwitch"))
+            notes.add ("Scatter: tempo sync is not converted; positions are read as time");
     }
 
-    //--- Sends: delay (A, return channel 5) and reverb (B, return channel 6)
+    //--- Sends: delay (A, return channel 5) and impulse (B, return channel 6)
     float sendA = 0.0f, sendB = 0.0f;
     for (int ch = 0; ch < numChannels; ++ch)
     {
         sendA = juce::jmax (sendA, sk.f ("MixerSendA" + idx (ch)));
         sendB = juce::jmax (sendB, sk.f ("MixerSendB" + idx (ch)));
     }
-    const float returnA = juce::Decibels::decibelsToGain (faderToDb (sk.f ("MixerFader5", 0.76f)));
-    const float returnB = juce::Decibels::decibelsToGain (faderToDb (sk.f ("MixerFader6", 0.76f)));
+    const float returnA = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader5", 0.76f)));
+    const float returnB = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader6", 0.76f)));
     setParamValue (ids::pDuck, 0.0f);
     setParamValue (ids::pDelayMix, juce::jlimit (0.0f, 1.0f, sendA * returnA));
     setParamValue (ids::pDelaySync, (float) juce::roundToInt (sk.f ("DelayTime", 0.5f) * 8.0f));
-    setParamValue (ids::pDelayTone, normToHz (sk.f ("DelayLowPass", 1.0f)));
+    setParamValue (ids::pDelayTone, stacker::frequencyHz (sk.f ("DelayLowPass", 1.0f)));
     setParamValue (ids::pRoomMix, juce::jlimit (0.0f, 1.0f, sendB * returnB));
     setParamValue (ids::pRoomSize, sk.f ("ReverbSize", 0.5f));
     setParamValue (ids::pRoomDamp, sk.f ("ReverbDamping", 0.5f));
@@ -271,22 +313,32 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
             notes.add ("Impulse response not found: " + fileNameOf (irPath));
     }
 
-    //--- Master EQ (Stacker EQ 6) -> mid band and high shelf (estimate)
-    if (sk.on ("EQSwitch6"))
-    {
-        setParamValue (ids::fxMidFreq, normToHz (sk.f ("EQFrequency16", 0.45f)));
-        setParamValue (ids::fxMid, (sk.f ("EQGain16", 0.5f) - 0.5f) * 24.0f);
-        setParamValue (ids::fxHigh, (sk.f ("EQGain26", 0.5f) - 0.5f) * 24.0f);
-    }
+    // EQ and filter of the channels 5 and 6 act only on the delay and impulse return.
+    // DrumStapler has no return channels yet.
+    if (sendA > 0.0f && (sk.on ("EQSwitch5") || sk.on ("FilterBandSwitch5") || sk.on ("FXBPMEnv1Switch")))
+        notes.add ("Delay return: EQ, filter and pump are not converted");
+    if (sendB > 0.0f && (sk.on ("EQSwitch6") || sk.on ("FilterBandSwitch6") || sk.on ("FXBPMEnv2Switch")))
+        notes.add ("Impulse return: EQ, filter and pump are not converted");
 
     //--- Global
-    setParamValue (ids::outGain, juce::jmin (0.0f, faderToDb (sk.f ("MixerMasterFader", 0.76f))));
+    setParamValue (ids::outGain, juce::jmin (0.0f, stacker::faderDb (sk.f ("MixerMasterFader", 0.76f))));
     setParamValue (ids::choke, sk.on ("Polyphonic") ? 0.0f : 1.0f);
     setParamValue (ids::keyTrack, 0.0f);
+    if (sk.on ("GlobalGate"))
+        notes.add ("Gate mode is not supported; the sound plays its full length");
 
-    if (sk.has ("Mod1Switch"))
-        notes.add ("Modulation matrix, macros and BPM envelopes are not converted");
+    // A slot acts when it is on and its depth is not the centre value 0.5.
+    int activeSlots = 0;
+    for (int slot = 1; slot <= 9; ++slot)
+    {
+        const auto m = "Mod" + juce::String (slot);
+        if (sk.on (m + "Switch") && std::abs (sk.f (m + "Depth", 0.5f) - 0.5f) > 0.001f)
+            ++activeSlots;
+    }
+    if (activeSlots > 0)
+        notes.add ("Modulation: " + juce::String (activeSlots) + " active slots (macros, mod envelopes) are not converted");
 
+    setEnvelopes (envs);
     presetName = file.getFileNameWithoutExtension();
     sendChangeMessage();
     return true;

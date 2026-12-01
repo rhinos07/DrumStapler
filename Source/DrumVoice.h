@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Envelope.h"
 #include "Parameters.h"
 #include "SampleData.h"
 #include <juce_dsp/juce_dsp.h>
@@ -40,6 +41,8 @@ struct SampleLayerSetup
     int decaySamples = 1;
     bool reverse = false;
     ChannelFilterSetup filter;
+    LayerEnvelope ampEnv;               // when on: replaces attack / hold / decay
+    LayerEnvelope pitchEnv;             // when on: semitones added to the pitch
 };
 
 // Settings for the synth layer, latched at note-on.
@@ -59,6 +62,8 @@ struct SynthLayerSetup
     float drive = 0.0f;
     int delaySamples = 0;
     ChannelFilterSetup filter;
+    LayerEnvelope ampEnv;               // when on: replaces attack / decay of the body
+    LayerEnvelope pitchEnv;             // when on: semitones relative to endFreq; replaces the sweep
 };
 
 struct VoiceSetup
@@ -92,6 +97,8 @@ private:
         int delay = 0;
         float env = 0.0f;
         float decayCoef = 0.0f;
+        int ampEnvSamples = 1;         // length of the amp envelope in host samples
+        float pitchEnvStep = 0.0f;     // phase step of the pitch envelope per host sample
         bool running = false;
         ChannelFilter filter;
     };
@@ -108,6 +115,8 @@ private:
         float pitchCoef = 0.0f, pitchEnv = 1.0f;
         float clickEnv = 1.0f, clickCoef = 0.0f;
         double clickPhase = 0.0;
+        int ampEnvSamples = 1;
+        float pitchEnvStep = 0.0f;
         juce::dsp::StateVariableTPTFilter<float> noiseFilter;
         ChannelFilter filter;
         juce::Random random;

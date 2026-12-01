@@ -1,0 +1,57 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+
+// Conversion of the normalised values (0..1) in Stacker presets to physical units.
+// This is the only place for these conversions. Each function states if it is VERIFIED
+// (matches values that the original displays) or an ESTIMATE (to replace when measured).
+namespace ds::stacker
+{
+inline float clamp01 (float x) { return std::clamp (x, 0.0f, 1.0f); }
+
+// VERIFIED. Total length of an amp or pitch envelope: 50 ms .. 10 s.
+// Matches the display for four values within 1.5 %; the default 0.358801 gives 500.0 ms.
+inline float envelopeMs (float x)
+{
+    constexpr float k = 4.5f;
+    return 50.0f + 9950.0f * std::expm1 (k * clamp01 (x)) / std::expm1 (k);
+}
+
+// VERIFIED. Number of envelope points from 'EndPoint' (EndPoint * 7 = number of segments).
+inline int envelopePoints (float endPoint)
+{
+    return std::clamp ((int) std::lround (clamp01 (endPoint) * 7.0f) + 1, 1, 8);
+}
+
+// ESTIMATE. Level of a pitch envelope point: 0.5 = no shift, 0 and 1 = -/+ 24 semitones.
+constexpr float pitchEnvRangeSemitones = 24.0f;
+inline float pitchEnvSemitones (float level) { return (clamp01 (level) - 0.5f) * 2.0f * pitchEnvRangeSemitones; }
+
+// ESTIMATE. Pitch of the synth oscillator at the root key without transpose.
+constexpr float synthBaseHz = 55.0f;
+
+// ESTIMATE. Transpose: 0.5 = 0, 0 and 1 = -/+ 24 semitones. The display shows that the full range
+// is below 63 semitones.
+inline float transposeSemitones (float x) { return (clamp01 (x) - 0.5f) * 48.0f; }
+
+// ESTIMATE. Logarithmic frequency: 0 -> 20 Hz, 1 -> 20 kHz.
+inline float frequencyHz (float x) { return 20.0f * std::pow (1000.0f, clamp01 (x)); }
+
+// ESTIMATE. Resonance: 0 -> Q 0.707 (no peak), 1 -> Q 8.
+inline float resonanceQ (float x) { return 0.707f + clamp01 (x) * 7.3f; }
+
+// ESTIMATE. Mixer fader: 0.76 is the Stacker default and taken as 0 dB; 1.0 = +6 dB.
+inline float faderDb (float x)
+{
+    constexpr float unity = 0.76f;
+    if (x <= 0.001f)
+        return -60.0f;
+    if (x >= unity)
+        return (x - unity) / (1.0f - unity) * 6.0f;
+    return std::max (-60.0f, 40.0f * std::log10 (x / unity));
+}
+
+// ESTIMATE. Scatter: 'ScatterTimeRange' * 100 ms is the time of position 1.
+inline float scatterRangeMs (float timeRange) { return clamp01 (timeRange) * 100.0f; }
+} // namespace ds::stacker

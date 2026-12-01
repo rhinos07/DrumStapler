@@ -917,6 +917,8 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
         Row { "Start Freq",  withSynth ({}, ids::synStartFreq) },
         Row { "End Freq",    withSynth ({}, ids::synEndFreq) },
         Row { "Pitch Decay", withSynth ({}, ids::synPitchDecay) } }), true);
+    envelopePage = new EnvelopePage (p);
+    tabs.addTab ("ENV", tabColour, envelopePage, true);
     tabs.addTab ("SYNTH", tabColour, new KnobPage (p, {
         { ids::synNoise, "Noise" }, { ids::synNoiseDecay, "Noise Decay" }, { ids::synNoiseTone, "Noise Tone" },
         { ids::synClick, "Click" }, { ids::synDrive, "Drive" } }, 5), true);
@@ -1102,6 +1104,7 @@ void DrumStaplerEditor::refreshAll()
 {
     for (auto* s : strips)
         s->refresh();
+    envelopePage->refresh();
     pumpPage->refresh();
     globalPage->refresh();
     presetLabel.setText (processor.getPresetName().toUpperCase(), juce::dontSendNotification);

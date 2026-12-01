@@ -3,6 +3,7 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "StackerCalibration.h"
 #include <iostream>
 
 using namespace ds;
@@ -104,7 +105,7 @@ int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
 
-    const juce::File outDir = argc > 1 ? juce::File (argv[1]) : juce::File::getCurrentWorkingDirectory().getChildFile ("test-output");
+    const juce::File outDir = argc > 1 ? juce::File (juce::String::fromUTF8 (argv[1])) : juce::File::getCurrentWorkingDirectory().getChildFile ("test-output");
     outDir.createDirectory();
     const auto lib = outDir.getChildFile ("library");
     lib.createDirectory();
@@ -317,24 +318,224 @@ int main (int argc, char* argv[])
                "Stacker filter of layer 2 (" + juce::String (value (channelId (1, ids::lowCut)), 0) + " Hz)");
         check (std::abs (value (layerId (2, ids::tune)) - 3.0f) < 0.01f, "Stacker transpose of layer 3 = +3 st");
         check (std::abs (value (layerId (2, ids::pan)) + 0.5f) < 0.01f, "Stacker pan of layer 3");
-        check (value (ids::synOn) > 0.5f && value (ids::synStartFreq) > value (ids::synEndFreq),
-               "Stacker synth with falling pitch (" + juce::String (value (ids::synStartFreq), 0) + " -> "
-                   + juce::String (value (ids::synEndFreq), 0) + " Hz)");
+        check (value (ids::synOn) > 0.5f, "Stacker synth is on");
+        {
+            const auto envs = q.getEnvelopes();
+            const auto& amp2 = envs.amp[1];
+            const auto& pitch4 = envs.pitch[3];
+            check (amp2.on && std::abs (amp2.lengthMs - stacker::envelopeMs (0.36f)) < 0.01f && amp2.shape.numPoints == 3,
+                   "Stacker amp envelope of layer 2 (" + juce::String (amp2.lengthMs, 1) + " ms, "
+                       + juce::String (amp2.shape.numPoints) + " points)");
+            check (! envs.amp[0].on && ! envs.amp[2].on && envs.amp[3].on, "Stacker amp envelope switches");
+            check (pitch4.on && pitch4.shape.numPoints == 3
+                       && std::abs (pitch4.shape.level[0] - stacker::pitchEnvSemitones (0.376f)) < 0.001f
+                       && pitch4.shape.level[2] < pitch4.shape.level[1] && pitch4.shape.level[1] < pitch4.shape.level[0],
+                   "Stacker pitch envelope of the synth falls over 3 points");
+            check (! envs.pitch[0].on && ! envs.pitch[1].on, "Stacker pitch envelopes of the sample layers are off");
+        }
         check (q.getPresetName() == "Test Kick", "Stacker preset name");
 
         const auto s = analyse (renderNotes (q, sr, blockSize, 1.0, { 0.0 }));
         check (s.finite && s.peak > 0.05f, "imported Stacker preset is audible");
 
-        // Optional: a real Stacker preset given as second argument
+        // Optional: a real Stacker preset given as second argument (paths as UTF-8)
         if (argc > 2)
         {
             juce::StringArray notes;
-            const bool ok = q.importStackerPreset (juce::File (argv[2]), notes);
-            check (ok, "import real Stacker preset " + juce::File (argv[2]).getFileName());
+            // Third argument: the Stacker folder with "AudioFiles" (to find the samples)
+            const juce::File realPreset (juce::String::fromUTF8 (argv[2]));
+            if (argc > 3)
+                q.setStackerFolder (juce::File (juce::String::fromUTF8 (argv[3])));
+            const bool ok = q.importStackerPreset (realPreset, notes);
+            check (ok, "import real Stacker preset " + realPreset.getFileName());
+            for (int i = 0; i < numSampleLayers; ++i)
+                if (auto d = q.getLayerSample (i))
+                    std::cout << "    layer " << (i + 1) << ": " << d->file.getFileName() << std::endl;
             for (const auto& n : notes)
                 std::cout << "    note: " << n << std::endl;
+            const auto envs = q.getEnvelopes();
+            for (int ch = 0; ch < numChannels; ++ch)
+                std::cout << "    amp envelope " << (ch + 1) << ": " << (envs.amp[(size_t) ch].on ? "on" : "off") << ", "
+                          << juce::String (envs.amp[(size_t) ch].lengthMs, 1) << " ms, "
+                          << envs.amp[(size_t) ch].shape.numPoints << " points" << std::endl;
             const auto r = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
             DrumStaplerProcessor::writeWavFile (r, sr, outDir.getChildFile ("real_stacker_preset.wav"));
+        }
+    }
+
+    // 9b. Multi-point envelopes
+    {
+        // Stacker calibration: values that the original displays
+        check (std::abs (stacker::envelopeMs (0.35880103707313537598f) - 500.0f) < 0.5f, "envelope length: default = 500 ms");
+        check (std::abs (stacker::envelopeMs (0.6427275538444519043f) - 1957.0f) < 1957.0f * 0.015f,
+               "envelope length: 0.6427 = 1957 ms within 1.5 %");
+        check (std::abs (stacker::envelopeMs (0.0f) - 50.0f) < 0.01f && std::abs (stacker::envelopeMs (1.0f) - 10000.0f) < 0.5f,
+               "envelope length: range 50 ms to 10 s");
+
+        // Shape
+        EnvelopeShape shape;
+        shape.numPoints = 4;
+        shape.level = { 0.0f, 1.0f, 0.5f, 0.0f, 9.0f, 9.0f, 9.0f, 9.0f };
+        shape.pos   = { 0.0f, 0.1f, 0.5f, 0.8f, 1.0f, 1.0f, 1.0f, 1.0f };
+        shape.sanitise();
+        check (std::abs (shape.valueAt (0.0f)) < 1.0e-6f && std::abs (shape.valueAt (0.05f) - 0.5f) < 1.0e-5f
+                   && std::abs (shape.valueAt (0.1f) - 1.0f) < 1.0e-5f && std::abs (shape.valueAt (0.3f) - 0.75f) < 1.0e-5f,
+               "envelope shape: linear segments");
+        check (shape.valueAt (0.8f) == 0.0f && shape.valueAt (0.9f) == 0.0f && shape.valueAt (2.0f) == 0.0f,
+               "envelope shape: last level holds; unused points are ignored");
+        shape.curve[1] = 0.2f;
+        const float fast = shape.valueAt (0.3f);
+        shape.curve[1] = 0.8f;
+        const float slow = shape.valueAt (0.3f);
+        check (fast < 0.75f && slow > 0.75f && fast >= 0.5f && slow <= 1.0f, "envelope shape: curve bends a falling segment");
+        shape.pos = { 0.0f, 0.5f, 0.5f, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f };
+        shape.curve[1] = 0.5f;
+        check (std::isfinite (shape.valueAt (0.5f)) && shape.valueAt (0.5f) == 0.0f, "envelope shape: segments of length 0 are a jump");
+
+        // Sound: the amp envelope sets the length of a layer.
+        DrumStaplerProcessor q;
+        q.setPlayConfigDetails (0, 2, sr, blockSize);
+        q.prepareToPlay (sr, blockSize);
+        q.loadSampleIntoLayer (0, kick);           // 1 s long, slow decay
+        auto energy = [] (const juce::AudioBuffer<float>& b, double from, double to, double rate)
+        {
+            float sum = 0.0f;
+            for (int i = (int) (from * rate); i < (int) (to * rate) && i < b.getNumSamples(); ++i)
+                sum += std::abs (b.getSample (0, i));
+            return sum;
+        };
+        const auto plain = renderNotes (q, sr, blockSize, 1.0, { 0.0 });
+        check (energy (plain, 0.25, 0.4, sr) > 0.0f, "without envelope the layer still sounds after 250 ms");
+
+        EnvelopeSet envs;
+        envs.amp[0].on = true;
+        envs.amp[0].lengthMs = 200.0f;
+        envs.amp[0].shape.numPoints = 3;
+        envs.amp[0].shape.level = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        envs.amp[0].shape.pos   = { 0.0f, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        q.setEnvelopes (envs);
+        const auto shaped = renderNotes (q, sr, blockSize, 1.0, { 0.0 });
+        check (energy (shaped, 0.0, 0.19, sr) > 0.0f && energy (shaped, 0.21, 1.0, sr) == 0.0f,
+               "amp envelope of 200 ms ends the layer at 200 ms");
+        check (analyse (shaped).finite, "amp envelope output is finite");
+
+        // Sound: the pitch envelope changes the playback speed (+12 semitones = half the time).
+        envs.amp[0].on = false;
+        setParam (q, layerId (0, ids::hold), 3000.0f);
+        q.setEnvelopes (envs);
+        const auto normalSpeed = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
+        envs.pitch[0].on = true;
+        envs.pitch[0].shape.numPoints = 1;
+        envs.pitch[0].shape.level[0] = 12.0f;
+        q.setEnvelopes (envs);
+        const auto doubleSpeed = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
+        check (energy (normalSpeed, 0.6, 0.9, sr) > 0.0f && energy (doubleSpeed, 0.6, 0.9, sr) == 0.0f
+                   && energy (doubleSpeed, 0.3, 0.45, sr) > 0.0f,
+               "pitch envelope at +12 semitones plays the sample in half the time");
+
+        // State round trip
+        envs.amp[3].on = true;
+        envs.amp[3].lengthMs = 1234.5f;
+        envs.amp[3].shape.numPoints = 5;
+        envs.amp[3].shape.level = { 0.2f, 1.0f, 0.6f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f };
+        envs.amp[3].shape.pos   = { 0.0f, 0.05f, 0.3f, 0.7f, 1.0f, 1.0f, 1.0f, 1.0f };
+        envs.amp[3].shape.curve[2] = 0.25f;
+        q.setEnvelopes (envs);
+        juce::MemoryBlock state;
+        q.getStateInformation (state);
+        DrumStaplerProcessor r;
+        r.setStateInformation (state.getData(), (int) state.getSize());
+        const auto back = r.getEnvelopes();
+        bool same = back.amp[3].on && std::abs (back.amp[3].lengthMs - 1234.5f) < 0.01f && back.amp[3].shape.numPoints == 5
+                    && back.pitch[0].on && back.pitch[0].shape.numPoints == 1 && ! back.amp[0].on;
+        for (size_t i = 0; i < 5; ++i)
+            same = same && std::abs (back.amp[3].shape.level[i] - envs.amp[3].shape.level[i]) < 1.0e-5f
+                        && std::abs (back.amp[3].shape.pos[i] - envs.amp[3].shape.pos[i]) < 1.0e-5f
+                        && std::abs (back.amp[3].shape.curve[i] - envs.amp[3].shape.curve[i]) < 1.0e-5f;
+        check (same, "state round trip keeps the envelopes");
+
+        // A state without envelopes (older version) turns all envelopes off.
+        r.setStateInformation (state.getData(), (int) state.getSize());
+        DrumStaplerProcessor old;
+        juce::MemoryBlock oldState;
+        old.getStateInformation (oldState);
+        r.setStateInformation (oldState.getData(), (int) oldState.getSize());
+        check (! r.getEnvelopes().amp[3].on && ! r.getEnvelopes().pitch[0].on, "loading another state resets the envelopes");
+    }
+
+    // 9c. Envelope editor: edits reach the processor; screenshot of the page
+    {
+        const auto st = juce::String::fromUTF8 (argc > 3 ? argv[3] : "");
+        DrumStaplerProcessor q;
+        q.setPlayConfigDetails (0, 2, sr, blockSize);
+        q.prepareToPlay (sr, blockSize);
+        if (argc > 3)
+        {
+            q.setStackerFolder (juce::File (st));
+            q.loadPresetFile (juce::File (juce::String::fromUTF8 (argv[2])));
+        }
+        else
+        {
+            EnvelopeSet envs;
+            envs.amp[3].on = true;
+            envs.amp[3].shape.numPoints = 3;
+            envs.amp[3].shape.level = { 1.0f, 0.7f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+            envs.amp[3].shape.pos   = { 0.0f, 0.3f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+            q.setEnvelopes (envs);
+        }
+
+        std::unique_ptr<juce::AudioProcessorEditor> editor (q.createEditor());
+        editor->setBounds (0, 0, editor->getWidth(), editor->getHeight());
+        ds::ui::EnvelopePage* page = nullptr;
+        for (auto* child : editor->getChildren())
+            if (auto* tabbed = dynamic_cast<juce::TabbedComponent*> (child))
+                for (int i = 0; i < tabbed->getNumTabs(); ++i)
+                    if (auto* candidate = dynamic_cast<ds::ui::EnvelopePage*> (tabbed->getTabContentComponent (i)))
+                    {
+                        page = candidate;
+                        tabbed->setCurrentTabIndex (i);
+                    }
+        check (page != nullptr, "editor has the envelope page");
+        if (page != nullptr)
+        {
+            page->select (3, false);
+            const int before = q.getEnvelopes().amp[3].shape.numPoints;
+            check (page->getGraph().insertPoint (0.6f, 0.4f), "envelope editor: insert a point");
+            auto after = q.getEnvelopes().amp[3];
+            bool rising = true;
+            for (int i = 1; i < after.shape.numPoints; ++i)
+                rising = rising && after.shape.pos[(size_t) i] >= after.shape.pos[(size_t) i - 1];
+            check (after.shape.numPoints == before + 1 && rising, "envelope editor: the new point is in the processor, positions rise");
+            check (! page->getGraph().removePoint (0), "envelope editor: the first point cannot be deleted");
+            int inserted = -1;
+            for (int i = 0; i < after.shape.numPoints; ++i)
+                if (std::abs (after.shape.pos[(size_t) i] - 0.6f) < 1.0e-4f)
+                    inserted = i;
+            check (inserted > 0 && page->getGraph().removePoint (inserted)
+                       && q.getEnvelopes().amp[3].shape.numPoints == before, "envelope editor: delete the point again");
+            for (int i = 0; i < 12; ++i)
+                page->getGraph().insertPoint (0.05f * (float) (i + 1), 0.5f);
+            check (q.getEnvelopes().amp[3].shape.numPoints == maxEnvPoints, "envelope editor: at most 8 points");
+
+            if (argc > 3)
+                q.loadPresetFile (juce::File (juce::String::fromUTF8 (argv[2])));   // undo the test edits
+            page->select (3, false);
+            auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+            juce::PNGImageFormat png;
+            {
+                const auto f = outDir.getChildFile ("editor_envelope_amp.png");
+                f.deleteFile();
+                juce::FileOutputStream stream (f);
+                check (stream.openedOk() && png.writeImageToStream (image, stream), "envelope page screenshot (amp)");
+            }
+            page->select (3, true);
+            image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+            {
+                const auto f = outDir.getChildFile ("editor_envelope_pitch.png");
+                f.deleteFile();
+                juce::FileOutputStream stream (f);
+                check (stream.openedOk() && png.writeImageToStream (image, stream), "envelope page screenshot (pitch)");
+            }
         }
     }
 

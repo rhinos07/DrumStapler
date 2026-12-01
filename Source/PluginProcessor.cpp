@@ -9,6 +9,54 @@ namespace
     const juce::Identifier impulseProp ("impulse");
     const juce::Identifier libraryProp ("library");
     const juce::Identifier presetProp ("preset");
+    const juce::Identifier envelopesTag ("Envelopes");
+    const juce::Identifier envOnProp ("on");
+    const juce::Identifier envMsProp ("ms");
+    const juce::Identifier envPointsProp ("points");
+
+    juce::Identifier envelopeTag (bool pitch, int channel)
+    {
+        return juce::Identifier ((pitch ? "Pitch" : "Amp") + juce::String (channel + 1));
+    }
+
+    // Points as text: "level,position,curve;level,position,curve;..."
+    juce::ValueTree envelopeToTree (const juce::Identifier& tag, const LayerEnvelope& e)
+    {
+        juce::StringArray points;
+        for (int i = 0; i < e.shape.numPoints; ++i)
+            points.add (juce::String (e.shape.level[(size_t) i], 6) + "," + juce::String (e.shape.pos[(size_t) i], 6)
+                        + "," + juce::String (e.shape.curve[(size_t) i], 6));
+        juce::ValueTree t (tag);
+        t.setProperty (envOnProp, e.on, nullptr);
+        t.setProperty (envMsProp, e.lengthMs, nullptr);
+        t.setProperty (envPointsProp, points.joinIntoString (";"), nullptr);
+        return t;
+    }
+
+    LayerEnvelope envelopeFromTree (const juce::ValueTree& t)
+    {
+        LayerEnvelope e;
+        if (! t.isValid())
+            return e;
+
+        e.on = (bool) t.getProperty (envOnProp, false);
+        e.lengthMs = juce::jlimit (1.0f, 60000.0f, (float) t.getProperty (envMsProp, 500.0f));
+        const auto points = juce::StringArray::fromTokens (t.getProperty (envPointsProp).toString(), ";", "");
+        const int n = juce::jmin (maxEnvPoints, points.size());
+        if (n > 0)
+        {
+            e.shape.numPoints = n;
+            for (int i = 0; i < n; ++i)
+            {
+                const auto v = juce::StringArray::fromTokens (points[i], ",", "");
+                e.shape.level[(size_t) i] = v[0].getFloatValue();
+                e.shape.pos[(size_t) i]   = v[1].getFloatValue();
+                e.shape.curve[(size_t) i] = v.size() > 2 ? v[2].getFloatValue() : 0.5f;
+            }
+        }
+        e.shape.sanitise();
+        return e;
+    }
 
     juce::Identifier layerProp (int layer) { return juce::Identifier ("layer" + juce::String (layer + 1)); }
 
@@ -144,9 +192,29 @@ bool DrumStaplerProcessor::loadImpulse (const juce::File& file)
     return ok;
 }
 
+EnvelopeSet DrumStaplerProcessor::getEnvelopes() const
+{
+    const juce::SpinLock::ScopedLockType sl (envelopeLock);
+    return envelopes;
+}
+
+void DrumStaplerProcessor::setEnvelopes (const EnvelopeSet& set)
+{
+    auto clean = set;
+    for (auto* group : { &clean.amp, &clean.pitch })
+        for (auto& e : *group)
+            e.shape.sanitise();
+    {
+        const juce::SpinLock::ScopedLockType sl (envelopeLock);
+        envelopes = clean;
+    }
+    sendChangeMessage();
+}
+
 void DrumStaplerProcessor::setLibraryFolder (const juce::File& folder)
 {
     libraryFolder = folder;
+    audioIndexValid = false;
     settings->setValue ("libraryFolder", folder.getFullPathName());
     settings->saveIfNeeded();
     sendChangeMessage();
@@ -155,6 +223,7 @@ void DrumStaplerProcessor::setLibraryFolder (const juce::File& folder)
 void DrumStaplerProcessor::setStackerFolder (const juce::File& folder)
 {
     stackerFolder = folder;
+    audioIndexValid = false;
     settings->setValue ("stackerFolder", folder.getFullPathName());
     settings->saveIfNeeded();
     if (! libraryFolder.isDirectory() && folder.getChildFile ("AudioFiles").isDirectory())
@@ -184,6 +253,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     const float scPitch = param (ids::scPitch);
     const float scSpread = param (ids::scSpread);
     constexpr int numAllLayers = numSampleLayers + 1;
+    const auto envs = getEnvelopes();
 
     // Scatter: each layer gets a time offset. 'Spread' blends from random (0) to an ordered roll (1).
     auto scatterDelayMs = [&] (int layerIndex)
@@ -251,6 +321,8 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         L.decaySamples = juce::jmax (1, msToSamples (param (layerId (i, ids::decay)), sr));
         L.reverse = param (layerId (i, ids::reverse)) > 0.5f;
         L.filter = filterSetup (i);
+        L.ampEnv = envs.amp[(size_t) i];
+        L.pitchEnv = envs.pitch[(size_t) i];
     }
 
     auto& S = setup.synth;
@@ -277,6 +349,8 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.drive = param (ids::synDrive);
         S.delaySamples = msToSamples (param (ids::synOffset) + scatterDelayMs (numSampleLayers), sr);
         S.filter = filterSetup (synthChannel);
+        S.ampEnv = envs.amp[(size_t) synthChannel];
+        S.pitchEnv = envs.pitch[(size_t) synthChannel];
     }
 }
 
@@ -460,6 +534,16 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     files.setProperty (presetProp, presetName, nullptr);
     state.appendChild (files, nullptr);
 
+    state.removeChild (state.getChildWithName (envelopesTag), nullptr);
+    juce::ValueTree envTree (envelopesTag);
+    const auto envs = getEnvelopes();
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        envTree.appendChild (envelopeToTree (envelopeTag (false, ch), envs.amp[(size_t) ch]), nullptr);
+        envTree.appendChild (envelopeToTree (envelopeTag (true, ch), envs.pitch[(size_t) ch]), nullptr);
+    }
+    state.appendChild (envTree, nullptr);
+
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -473,6 +557,18 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     auto state = juce::ValueTree::fromXml (*xml);
     const auto files = state.getChildWithName (filesTag);
     state.removeChild (files, nullptr);
+
+    // States from before the multi-point envelopes have no such child: all envelopes are off.
+    const auto envTree = state.getChildWithName (envelopesTag);
+    state.removeChild (envTree, nullptr);
+    EnvelopeSet envs;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        envs.amp[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (false, ch)));
+        envs.pitch[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (true, ch)));
+    }
+    setEnvelopes (envs);
+
     apvts.replaceState (state);
 
     if (! files.isValid())
@@ -530,6 +626,10 @@ bool DrumStaplerProcessor::loadPresetFile (const juce::File& file)
     auto xml = juce::XmlDocument::parse (file);
     if (xml == nullptr)
         return false;
+
+    // Some Stacker presets have no file extension.
+    if (xml->hasTagName ("Stacker"))
+        return importStackerPreset (file, lastImportNotes);
 
     juce::MemoryBlock block;
     copyXmlToBinary (*xml, block);
