@@ -55,6 +55,142 @@ namespace
         return e;
     }
 
+    // Differences up to this value count as neutral (many presets store 0.001 instead of 0).
+    bool differs (float value, float neutral) { return std::abs (value - neutral) > 0.002f; }
+
+    // Adds notes for settings that the import does not read. This function only reads the preset and
+    // adds text; it must not change the sound. A note appears only when the function is on and its
+    // channel sounds. Missing attributes count as neutral. Neutral values: see Default.sk.
+    void addNotesForUnreadSettings (const Sk& sk, juce::StringArray& notes)
+    {
+        auto addNote = [&notes] (const juce::String& where, const juce::StringArray& items)
+        {
+            if (! items.isEmpty())
+                notes.add (where + ": not converted: " + items.joinIntoString (", "));
+        };
+
+        const bool oscOn = sk.on ("SynthActive");
+        const bool noiseOn = sk.on ("SynthNoiseActive") && sk.f ("SynthNoiseAmp") > 0.0f;
+
+        std::array<bool, numChannels> sounds {};
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            const auto n = juce::String (ch + 1);
+            const bool hasSource = ch == synthChannel ? (oscOn || noiseOn) : sk.s ("SampleLayerPath" + n).isNotEmpty();
+            sounds[(size_t) ch] = hasSource && ! sk.on ("MixerMute" + n) && sk.f ("MixerFader" + n, 0.76f) > 0.001f;
+        }
+
+        //--- Channels: envelope warp, filter slope, normalise, Clip Filter option, oscillator level
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            if (! sounds[(size_t) ch])
+                continue;
+
+            const auto n = juce::String (ch + 1);
+            juce::StringArray items;
+            if (ch == synthChannel && oscOn && sk.f ("SynthAmp", 1.0f) < 0.97f)
+                items.add ("oscillator level");
+            if (sk.on ("AmpEnv" + n + "Switch") && differs (sk.f ("AmpEnv" + n + "Skew", 0.5f), 0.5f))
+                items.add ("amp envelope warp");
+            if (sk.on ("PitchEnv" + n + "Switch") && differs (sk.f ("PitchEnv" + n + "Skew", 0.5f), 0.5f))
+                items.add ("pitch envelope warp");
+            if (sk.on ("FilterBandSwitch" + n) && differs (sk.f ("FilterBandSlope" + n, 1.0f), 1.0f))
+                items.add ("filter slope");
+            if (ch != synthChannel && sk.on ("SampleNormalize" + n))
+                items.add ("normalise");
+            if (sk.on ("DistSwitch" + n) && sk.on ("DistOption" + n))
+                items.add ("Clip Filter option");
+            addNote (ch == synthChannel ? juce::String ("Synth") : "Layer " + n, items);
+        }
+
+        //--- Noise
+        if (sounds[(size_t) synthChannel] && noiseOn)
+        {
+            juce::StringArray items;
+            if (differs (sk.f ("SynthNoiseColour"), 0.0f))
+                items.add ("colour");
+            if (differs (sk.f ("SynthNoiseWidth"), 0.0f))
+                items.add ("width");
+            if (differs (sk.f ("SynthNoiseFilterQ"), 0.0f))
+                items.add ("filter resonance");
+            // 'FXBPMEnv1' is the noise envelope (2 = pump of the delay, 3 = pump of the impulse):
+            // 73 different .sksyn presets have the same shape as index 1 of the .sk presets that use them.
+            if (sk.on ("FXBPMEnv1Switch"))
+                items.add ("own envelope");
+            addNote ("Synth noise", items);
+        }
+
+        //--- Global controls: they act on the channels whose switch is on and whose amount is above 0
+        {
+            juce::StringArray items;
+            for (const auto* name : { "Length", "Tune", "Width" })
+            {
+                const auto id = "Global" + juce::String (name);
+                bool acts = false;
+                for (int ch = 0; ch < numChannels; ++ch)
+                {
+                    const auto n = juce::String (ch + 1);
+                    acts = acts || (sounds[(size_t) ch] && sk.f (id + n, 1.0f) > 0.5f && sk.f (id + "Amount" + n, 1.0f) > 0.0f);
+                }
+                if (acts && differs (sk.f (id, 0.5f), 0.5f))
+                    items.add (juce::String (name).toLowerCase());
+            }
+            addNote ("Global", items);
+        }
+
+        //--- Delay (send A, return 5) and impulse (send B, return 6)
+        juce::StringArray sendItems;
+        auto returnSounds = [&] (const juce::String& send, const juce::String& channel, const juce::String& name)
+        {
+            float lowest = 1.0f, highest = 0.0f;
+            for (int ch = 0; ch < numChannels; ++ch)
+                if (sounds[(size_t) ch])
+                {
+                    const float level = sk.f ("MixerSend" + send + juce::String (ch + 1));
+                    lowest = juce::jmin (lowest, level);
+                    highest = juce::jmax (highest, level);
+                }
+            const bool heard = highest > 0.0f && ! sk.on ("MixerMute" + channel) && sk.f ("MixerFader" + channel, 0.76f) > 0.001f;
+            // The import uses the highest send for all channels.
+            if (heard && differs (highest, lowest))
+                sendItems.add (name + " level per channel");
+            return heard;
+        };
+
+        if (returnSounds ("A", "5", "delay"))
+        {
+            juce::StringArray items { "length" };       // has no neutral value
+            if (sk.on ("DelayMode"))
+            {
+                items.add ("model");
+                items.add ("shape");                    // only the second model uses it
+            }
+            if (differs (sk.f ("DelayWidth"), 0.0f))
+                items.add ("width");
+            if (differs (sk.f ("DelayModDepth"), 0.0f))
+                items.add ("modulation");
+            if (differs (sk.f ("DelaySync", 1.0f), 1.0f) || differs (sk.f ("DelayTriplet", 1.0f), 1.0f)
+                || differs (sk.f ("DelayDotted", 1.0f), 1.0f))
+                items.add ("time mode");
+            addNote ("Delay", items);
+        }
+
+        if (returnSounds ("B", "6", "impulse"))
+        {
+            juce::StringArray items { "high pass" };    // SUB, LOW or MID; has no off position
+            if (differs (sk.f ("ReverbTune", 0.5f), 0.5f))
+                items.add ("tune");
+            if (differs (sk.f ("ReverbStartPhase"), 0.0f) || differs (sk.f ("ReverbEndPhase", 1.0f), 1.0f))
+                items.add ("start and end");
+            if (sk.on ("ReverbReverse"))
+                items.add ("reverse");
+            if (differs (sk.f ("ReverbWidth", 0.5f), 0.5f))
+                items.add ("width");
+            addNote ("Impulse", items);
+        }
+        addNote ("Sends", sendItems);
+    }
+
     // Number of equal path parts at the end of two paths ('/' as separator, case ignored).
     int commonTailParts (const juce::String& a, const juce::String& b)
     {
@@ -419,6 +555,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         notes.add ("Modulation: " + juce::String (otherSource) + " slot(s) with a source other than a macro are not converted");
     if (otherTarget > 0)
         notes.add ("Modulation: " + juce::String (otherTarget) + " macro slot(s) with a target that is not supported yet");
+
+    addNotesForUnreadSettings (sk, notes);
 
     setEnvelopes (envs);
     presetName = file.getFileNameWithoutExtension();
