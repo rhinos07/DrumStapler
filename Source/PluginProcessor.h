@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DrumVoice.h"
+#include "EditorViewState.h"
 #include "FxChain.h"
 #include "Modulation.h"
 #include "Parameters.h"
@@ -56,6 +57,13 @@ public:
     void setModSlots (const ds::ModSlots& slots);
     juce::String getMacroName (int macro) const;
     void setMacroName (int macro, const juce::String& name);
+
+    // What the editor shows. Only in memory, not part of the state (message thread only).
+    ds::EditorViewState& getEditorViewState() noexcept
+    {
+        JUCE_ASSERT_MESSAGE_THREAD
+        return editorViewState;
+    }
 
     // Impulse response for the room (call from the message thread)
     bool loadImpulse (const juce::File& file);
@@ -170,6 +178,7 @@ private:
     int scopePos = -1;          // samples since the last hit; -1 = not recording
     bool scopeRestart = false;
 
+    ds::EditorViewState editorViewState;
     juce::String presetName { "Default" };
     juce::StringArray lastImportNotes;
 

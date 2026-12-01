@@ -338,7 +338,7 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
         auto* b = channelButtons.add (new juce::TextButton (names[ch]));
         b->setColour (juce::TextButton::buttonOnColourId, channelColour (ch));
         b->setColour (juce::TextButton::textColourOnId, wellColour);
-        b->onClick = [this, ch] { select (ch, pitch); };
+        b->onClick = [this, ch] { userSelect (ch, pitch); };
         addAndMakeVisible (b);
     }
 
@@ -348,8 +348,8 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
         b->setColour (juce::TextButton::textColourOnId, wellColour);
         addAndMakeVisible (b);
     }
-    ampButton.onClick = [this] { select (channel, false); };
-    pitchButton.onClick = [this] { select (channel, true); };
+    ampButton.onClick = [this] { userSelect (channel, false); };
+    pitchButton.onClick = [this] { userSelect (channel, true); };
 
     const juce::StringArray modeNames { "SIMPLE", "SHAPE", "OFF" };
     const juce::StringArray modeTips { "The simple controls set the envelope", "The points and lines in the graph set the envelope",
@@ -421,6 +421,14 @@ void EnvelopePage::store (const std::function<void (LayerEnvelope&)>& edit)
     processor.setEnvelopes (set);
     processor.updateHostDisplay (juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged (true));
     refresh();
+}
+
+void EnvelopePage::userSelect (int newChannel, bool pitchEnvelope)
+{
+    if (onSelect != nullptr)
+        onSelect (newChannel, pitchEnvelope);
+    else
+        select (newChannel, pitchEnvelope);
 }
 
 void EnvelopePage::select (int newChannel, bool pitchEnvelope)

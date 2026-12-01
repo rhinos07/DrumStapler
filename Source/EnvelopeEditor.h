@@ -62,9 +62,15 @@ public:
     void refresh();
 
     void select (int channel, bool pitchEnvelope);
+
+    // Called when the user selects a channel or an envelope on this page. Without it, the page
+    // selects it directly.
+    std::function<void (int channel, bool pitchEnvelope)> onSelect;
+
     EnvelopeGraph& getGraph() noexcept { return graph; }
 
 private:
+    void userSelect (int channel, bool pitchEnvelope);
     LayerEnvelope& current (EnvelopeSet& set) const;
     void store (const std::function<void (LayerEnvelope&)>& edit);
 
