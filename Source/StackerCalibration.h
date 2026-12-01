@@ -61,9 +61,15 @@ inline float eqQ (float x) { return 0.25f * std::pow (16.0f, clamp01 (x)); }
 // ESTIMATE. EQ type: 3 steps in the order low shelf, high shelf, peak (2 is the Stacker default).
 inline int eqMode (float x) { return std::clamp ((int) std::lround (clamp01 (x) * 2.0f), 0, 2); }
 
-// ESTIMATE. Filter of the Clip Filter: 4 steps; 0 is taken as "off", then low, band, high pass.
-// The manual names only three filter types. 0 is the value of 90 % of the factory presets.
-inline int clipFilterMode (float x) { return std::clamp ((int) std::lround (clamp01 (x) * 3.0f), 0, 3); }
+// Filter of the Clip Filter: 4 steps. The result is a ClipFilterMode (off, low, band, high pass).
+// VERIFIED. Step 2 is high pass: "Stacker Kick STK 14" stores 0.6667 and Stacker shows "HP".
+// ESTIMATE. Step 0 is "off" (the value of 90 % of the factory presets), step 1 is low pass and
+// step 3 is band pass, the type that is left. The manual names only three filter types.
+inline int clipFilterMode (float x)
+{
+    const int step = (int) std::lround (clamp01 (x) * 3.0f);
+    return step == 2 ? 3 : step == 3 ? 2 : step;
+}
 
 // ESTIMATE. Distortion model: the presets use 11 values; the names of the Stacker models are not
 // known. The range is split into three parts: tube, soft clip, fold.

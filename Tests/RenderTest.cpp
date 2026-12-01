@@ -367,6 +367,7 @@ int main (int argc, char* argv[])
   PitchEnv4Switch="1" PitchEnv4Time="0.43" PitchEnv4EndPoint="0.2857" PitchEnv4Level1="0.376"
   PitchEnv4Level2="0.277" PitchEnv4Level3="0.0757"
   EQSwitch2="1" EQMode12="0" EQFrequency12="0.5" EQGain12="0.75" EQQ12="0.5" EQGain22="0.25"
+  DistSwitch2="0" DistFilterMode2="0.6667"
   DistSwitch3="1" DistDrive3="0.4" DistMode3="1" DistFilterMode3="0.3333" DistFilter3="0.5"
   DistFilterPos3="1" DistMix3="0.8"
   MacroName1="EQ TOP" MacroName2="HP" Macro1="0.75" Macro2="0.5" Macro3="0.2"
@@ -443,6 +444,15 @@ int main (int argc, char* argv[])
                    && value (channelId (2, ids::clipPost)) > 0.5f
                    && std::abs (value (channelId (2, ids::clipMix)) - 0.8f) < 0.01f,
                "Stacker Clip Filter of layer 3");
+        check ((int) value (channelId (1, ids::clipFilterMode)) == (int) ClipFilterMode::highPass,
+               "Stacker Clip Filter type 0.6667 of layer 2 = high pass");
+        check (stacker::clipFilterMode (0.0f) == (int) ClipFilterMode::off
+                   && stacker::clipFilterMode (0.3333f) == (int) ClipFilterMode::lowPass
+                   && stacker::clipFilterMode (0.6667f) == (int) ClipFilterMode::highPass
+                   && stacker::clipFilterMode (1.0f) == (int) ClipFilterMode::bandPass,
+               "Stacker Clip Filter types: off, low pass, high pass, band pass");
+        check (clipFilterModeNames() == juce::StringArray { "Off", "Low Pass", "Band Pass", "High Pass" },
+               "Clip Filter choices keep their order (stored in presets and projects)");
 
         const auto s = analyse (renderNotes (q, sr, blockSize, 1.0, { 0.0 }));
         check (s.finite && s.peak > 0.05f, "imported Stacker preset is audible");
