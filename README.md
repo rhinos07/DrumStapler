@@ -49,13 +49,19 @@ The import is an **approximation**. Stacker does not document its value ranges, 
 
 | Converted | Not converted |
 |---|---|
-| Samples and impulse response (also found by file name in the library folder) | Layer effects: EQ, distortion (except on the synth), lo-fi, flanger, ring modulator |
-| Mixer fader, mute, solo, master fader (limited to 0 dB) | Modulation matrix, macros, BPM envelopes |
-| Filter on/off, low cut, high cut, resonance | Pitch envelopes of the sample layers |
-| Transpose, fine tune, pan, reverse, start point, velocity | Sample end point and loop mode |
-| Amp envelopes (total length only) | 8-point envelope shapes |
-| Synth: on, transpose, waveform, drive, click, noise, pitch sweep | |
-| Scatter positions (as time offsets), delay and reverb send levels, master EQ (partly) | |
+| Samples and impulse response (also found by file name in the library and Stacker folders) | Digitize, Zero Flanger, Mod Shift and the Clip Filter option |
+| Mixer fader, mute, solo, master fader (limited to 0 dB) | Stereo tools |
+| Filter on/off, low cut, high cut, resonance | Filter slope |
+| 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
+| Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer | Sample end point, loop mode, normalise, gate mode |
+| Amp and pitch envelopes with up to 8 points, curves and length | Envelope warp; Hz mode of the pitch envelope (read as semitones) |
+| Synth: oscillator and noise on/off, transpose, nearest waveform, drive, click, noise level, filter type and frequency | Mixed waveforms, oscillator level, noise colour, width, filter resonance and own envelope |
+| Macros: names, values and assignments to supported targets | Other modulation sources and targets |
+| Scatter positions (as time offsets) | Scatter tempo sync; global length, tune and width |
+| Delay and impulse: the highest send level (used for all layers), delay time and low pass, impulse size and damping (approximate) | Send levels per layer, other delay settings, impulse high pass, tune, start, end, reverse and width |
+
+Most conversions of values (for example frequencies, resonance, levels and tuning) are still estimates.
+A preset without notes can also sound different from Stacker.
 
 After an import, a yellow line below the preset browser shows the number of notes. Hover over it to see the details.
 Compare the result with Stacker by ear and adjust it.

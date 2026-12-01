@@ -195,6 +195,161 @@ void testKeyTracking (const juce::File& folder, double sr, int blockSize)
     }
 }
 
+// Import notes for settings that the import does not read. Each setting is tested with and without
+// its note. A separate function keeps the stack of main() small.
+void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder, const juce::String& samplePath)
+{
+    DrumStaplerProcessor p;
+    p.setPlayConfigDetails (0, 2, 44100.0, 512);
+    p.prepareToPlay (44100.0, 512);
+    p.setStackerFolder (stackerFolder);
+    const auto file = outDir.getChildFile ("Test Notes.sk");
+
+    using Attributes = std::vector<std::pair<juce::String, juce::String>>;
+    auto load = [&] (const Attributes& changes)
+    {
+        // Layer 2 has a sample; the oscillator of the synth is on and the noise is off.
+        juce::XmlElement xml ("Stacker");
+        xml.setAttribute ("SampleLayerPath2", samplePath);
+        xml.setAttribute ("SynthActive", "1");
+        for (const auto& [name, value] : changes)
+            xml.setAttribute (name, value);
+        return xml.writeTo (file) && p.loadPresetFile (file);
+    };
+    // The items of the note that starts with "<where>: not converted: ", or an empty list.
+    auto items = [&] (const juce::String& where)
+    {
+        const auto prefix = where + ": not converted: ";
+        for (const auto& note : p.getLastImportNotes())
+            if (note.startsWith (prefix))
+                return juce::StringArray::fromTokens (note.substring (prefix.length()).replace (", ", ","), ",", "");
+        return juce::StringArray();
+    };
+    auto expect = [&] (const Attributes& changes, const juce::String& where, const juce::String& item, bool wanted,
+                       const juce::String& what)
+    {
+        const bool ok = load (changes);
+        check (ok && items (where).contains (item) == wanted,
+               "import note " + where + " / " + item + (wanted ? ": yes, " : ": no, ") + what);
+    };
+    auto with = [] (Attributes base, const Attributes& more)
+    {
+        base.insert (base.end(), more.begin(), more.end());
+        return base;
+    };
+
+    check (load ({}) && ! p.getLastImportNotes().joinIntoString ("|").contains ("not converted:"),
+           "import notes: neutral preset has none of the new notes");
+
+    // Noise
+    const Attributes noise { { "SynthNoiseActive", "1" }, { "SynthNoiseAmp", "0.5" } };
+    for (const auto& [attribute, item] : Attributes { { "SynthNoiseColour", "colour" }, { "SynthNoiseWidth", "width" },
+                                                      { "SynthNoiseFilterQ", "filter resonance" } })
+    {
+        expect (with (noise, { { attribute, "0.2" } }), "Synth noise", item, true, "noise sounds");
+        expect (with (noise, { { attribute, "0.001" } }), "Synth noise", item, false, "value 0.001 is neutral");
+        expect ({ { "SynthNoiseActive", "0" }, { "SynthNoiseAmp", "0.5" }, { attribute, "0.2" } }, "Synth noise", item, false, "noise off");
+        expect ({ { "SynthNoiseActive", "1" }, { "SynthNoiseAmp", "0" }, { attribute, "0.2" } }, "Synth noise", item, false, "noise level 0");
+        expect (with (noise, { { attribute, "0.2" }, { "MixerMute4", "1" } }), "Synth noise", item, false, "synth muted");
+    }
+    expect (with (noise, { { "FXBPMEnv1Switch", "1" } }), "Synth noise", "own envelope", true, "envelope 1 on");
+    expect (with (noise, { { "FXBPMEnv1Switch", "0" }, { "FXBPMEnv2Switch", "1" }, { "FXBPMEnv3Switch", "1" } }),
+            "Synth noise", "own envelope", false, "only the pump envelopes 2 and 3 on");
+    expect ({ { "FXBPMEnv1Switch", "1" } }, "Synth noise", "own envelope", false, "noise off");
+    expect (with (noise, { { "SynthActive", "0" }, { "SynthNoiseColour", "0.2" } }), "Synth noise", "colour", true, "noise without oscillator");
+
+    // Oscillator level
+    expect ({ { "SynthAmp", "0.919" } }, "Synth", "oscillator level", true, "0.919");
+    expect ({ { "SynthAmp", "0.974168" } }, "Synth", "oscillator level", false, "default 0.974168");
+    expect ({ { "SynthAmp", "1" } }, "Synth", "oscillator level", false, "1.0");
+    expect (with (noise, { { "SynthActive", "0" }, { "SynthAmp", "0.5" } }), "Synth", "oscillator level", false, "noise only");
+
+    // Envelope warp: amp and pitch, sample layer and synth
+    for (const auto& [env, item] : Attributes { { "AmpEnv", "amp envelope warp" }, { "PitchEnv", "pitch envelope warp" } })
+        for (const auto& [n, where] : Attributes { { "2", "Layer 2" }, { "4", "Synth" } })
+        {
+            const auto e = env + n;
+            expect ({ { e + "Switch", "1" }, { e + "Skew", "0.3" } }, where, item, true, "warp 0.3");
+            expect ({ { e + "Switch", "1" }, { e + "Skew", "0.501" } }, where, item, false, "neutral warp");
+            expect ({ { e + "Switch", "0" }, { e + "Skew", "0.3" } }, where, item, false, "envelope off");
+            expect ({ { e + "Switch", "1" }, { e + "Skew", "0.3" }, { "MixerFader" + n, "0" } }, where, item, false, "fader down");
+        }
+    expect ({ { "AmpEnv1Switch", "1" }, { "AmpEnv1Skew", "0.3" } }, "Layer 1", "amp envelope warp", false, "layer without a sample");
+
+    // Filter slope, normalise, Clip Filter option
+    expect ({ { "FilterBandSwitch2", "1" }, { "FilterBandSlope2", "0.6667" } }, "Layer 2", "filter slope", true, "slope 0.6667");
+    expect ({ { "FilterBandSwitch2", "1" }, { "FilterBandSlope2", "1" } }, "Layer 2", "filter slope", false, "Rez");
+    expect ({ { "FilterBandSwitch2", "0" }, { "FilterBandSlope2", "0.6667" } }, "Layer 2", "filter slope", false, "filter off");
+    expect ({ { "SampleNormalize2", "1" } }, "Layer 2", "normalise", true, "on");
+    expect ({ { "SampleNormalize2", "0" } }, "Layer 2", "normalise", false, "off");
+    expect ({ { "SampleNormalize2", "1" }, { "MixerMute2", "1" } }, "Layer 2", "normalise", false, "layer muted");
+    expect ({ { "DistSwitch2", "1" }, { "DistOption2", "1" } }, "Layer 2", "Clip Filter option", true, "on");
+    expect ({ { "DistSwitch2", "0" }, { "DistOption2", "1" } }, "Layer 2", "Clip Filter option", false, "Clip Filter off");
+
+    // Global controls
+    for (const auto& [name, item] : Attributes { { "GlobalLength", "length" }, { "GlobalTune", "tune" }, { "GlobalWidth", "width" } })
+    {
+        expect ({ { name, "0.45" } }, "Global", item, true, "0.45");
+        expect ({ { name, "0.501" } }, "Global", item, false, "neutral");
+        expect ({ { name, "0.45" }, { name + "2", "0" }, { name + "4", "0" } }, "Global", item, false, "off for all sounding channels");
+        expect ({ { name, "0.45" }, { name + "Amount2", "0" }, { name + "Amount4", "0" } }, "Global", item, false, "amount 0 for all sounding channels");
+        expect ({ { name, "0.45" }, { name + "2", "0" } }, "Global", item, true, "still on for the synth");
+    }
+
+    // Delay, impulse and sends
+    const Attributes delay { { "MixerSendA2", "0.3" }, { "MixerSendA4", "0.3" } };
+    const Attributes impulse { { "MixerSendB2", "0.3" }, { "MixerSendB4", "0.3" } };
+    expect (delay, "Delay", "length", true, "delay sounds");
+    expect ({}, "Delay", "length", false, "no send");
+    expect (with (delay, { { "MixerMute5", "1" } }), "Delay", "length", false, "return muted");
+    expect (with (delay, { { "MixerFader5", "0" } }), "Delay", "length", false, "return fader down");
+    expect ({ { "MixerSendA1", "0.3" } }, "Delay", "length", false, "send only from an empty layer");
+    for (const auto& [attribute, value, item] : std::vector<std::array<juce::String, 3>> {
+             { "DelayMode", "1", "model" }, { "DelayMode", "1", "shape" }, { "DelayWidth", "0.5", "width" },
+             { "DelayModDepth", "0.1", "modulation" }, { "DelaySync", "0", "time mode" },
+             { "DelayTriplet", "0", "time mode" }, { "DelayDotted", "0", "time mode" } })
+    {
+        expect (with (delay, { { attribute, value } }), "Delay", item, true, attribute + " = " + value);
+        expect (delay, "Delay", item, false, attribute + " neutral");
+    }
+    expect (impulse, "Impulse", "high pass", true, "impulse sounds");
+    expect ({}, "Impulse", "high pass", false, "no send");
+    expect (with (impulse, { { "MixerMute6", "1" } }), "Impulse", "high pass", false, "return muted");
+    for (const auto& [attribute, value, item] : std::vector<std::array<juce::String, 3>> {
+             { "ReverbTune", "1", "tune" }, { "ReverbStartPhase", "0.07", "start and end" }, { "ReverbEndPhase", "0.8", "start and end" },
+             { "ReverbReverse", "1", "reverse" }, { "ReverbWidth", "0.2", "width" } })
+    {
+        expect (with (impulse, { { attribute, value } }), "Impulse", item, true, attribute + " = " + value);
+        expect (impulse, "Impulse", item, false, attribute + " neutral");
+    }
+    expect ({ { "MixerSendA2", "0.3" } }, "Sends", "delay level per channel", true, "only layer 2 sends");
+    expect (delay, "Sends", "delay level per channel", false, "equal sends");
+    expect ({ { "MixerSendB2", "0.3" } }, "Sends", "impulse level per channel", true, "only layer 2 sends");
+    expect (impulse, "Sends", "impulse level per channel", false, "equal sends");
+
+    // The notes must not change the sound: the imported state is the same with and without all these settings.
+    const auto base = with (with (with (noise, delay), impulse),
+                            { { "AmpEnv2Switch", "1" }, { "AmpEnv4Switch", "1" }, { "PitchEnv2Switch", "1" }, { "PitchEnv4Switch", "1" },
+                              { "FilterBandSwitch2", "1" }, { "DistSwitch2", "1" } });
+    const Attributes unread { { "SynthNoiseColour", "0.2" }, { "SynthNoiseWidth", "0.2" }, { "SynthNoiseFilterQ", "0.2" },
+                              { "FXBPMEnv1Switch", "1" }, { "SynthAmp", "0.5" }, { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
+                              { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" }, { "FilterBandSlope2", "0.6667" },
+                              { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
+                              { "GlobalWidth", "0.4" }, { "DelayLength", "0.9" }, { "DelayMode", "1" }, { "DelayShape", "0.9" },
+                              { "DelayWidth", "0.5" }, { "DelayModDepth", "0.2" }, { "DelaySync", "0" }, { "DelayTriplet", "0" },
+                              { "DelayDotted", "0" }, { "ReverbTune", "1" }, { "ReverbHiPass", "1" }, { "ReverbStartPhase", "0.1" },
+                              { "ReverbEndPhase", "0.8" }, { "ReverbReverse", "1" }, { "ReverbWidth", "0.2" } };
+    juce::MemoryBlock stateWithout, stateWith;
+    const bool loadedWithout = load (base);
+    const int notesWithout = p.getLastImportNotes().joinIntoString (", ").length();
+    p.getStateInformation (stateWithout);
+    const bool loadedWith = load (with (base, unread));
+    const int notesWith = p.getLastImportNotes().joinIntoString (", ").length();
+    p.getStateInformation (stateWith);
+    check (loadedWithout && loadedWith && notesWith > notesWithout && stateWith == stateWithout,
+           "import notes do not change the imported state");
+}
+
 // Imports and renders every Stacker preset below 'stackerFolder/Presets' and writes one CSV row per preset.
 // Usage: DrumStaplerTest --scan <stacker folder> <output.csv>
 int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
@@ -212,7 +367,7 @@ int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
             files.add (entry.getFile());
     files.sort();
 
-    juce::String csv = "preset;imported;finite;peak_db;rms_db;last_sound_ms;layers;synth;missing;notes\n";
+    juce::String csv = "preset;imported;finite;peak_db;rms_db;last_sound_ms;layers;synth;missing;notes;state_hash\n";
     int failed = 0, notFinite = 0, silent = 0, loud = 0, missing = 0;
     for (const auto& file : files)
     {
@@ -220,6 +375,15 @@ int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
             continue;
         const bool ok = p.loadPresetFile (file);
         const auto notes = p.getLastImportNotes();
+
+        // Hash of the complete state after the import (parameters, envelopes, macros, files). The rendered
+        // levels differ between two runs because of the random noise; this value does not.
+        // Compare it only between scans with the same saved settings: the state contains folder paths,
+        // and a normal test run changes the saved library folder.
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        const auto stateHash = juce::String::toHexString (state.toBase64Encoding().hashCode64());
+
         int missingHere = 0, layers = 0;
         for (const auto& n : notes)
             if (n.contains ("not found"))
@@ -251,7 +415,7 @@ int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
         csv << file.getRelativePathFrom (stackerFolder).replaceCharacter (';', ',') << ";" << (ok ? 1 : 0) << ";" << (s.finite ? 1 : 0) << ";"
             << juce::String (peakDb, 1) << ";" << juce::String (rmsDb, 1) << ";" << juce::String (last * 1000.0 / sr, 0) << ";"
             << layers << ";" << (p.apvts.getRawParameterValue (ids::synOn)->load() > 0.5f ? 1 : 0) << ";" << missingHere << ";"
-            << notes.joinIntoString (" | ").replaceCharacter (';', ',') << "\n";
+            << notes.joinIntoString (" | ").replaceCharacter (';', ',') << ";" << stateHash << "\n";
         if (! s.finite)
         {
             // A broken filter state must not spoil the next presets.
@@ -636,12 +800,22 @@ int main (int argc, char* argv[])
         }
     }
 
+    // 9a. Import notes for settings that are not converted
+    testImportNotes (outDir, outDir.getChildFile ("stacker"),
+                     "C:\\ProgramData\\Sample Magic\\Stacker\\AudioFiles/HiHat/HH Test/HH Test 01.wav");
+
     // 9b. Multi-point envelopes
     {
         // Stacker calibration: values that the original displays
         check (std::abs (stacker::envelopeMs (0.35880103707313537598f) - 500.0f) < 0.5f, "envelope length: default = 500 ms");
         check (std::abs (stacker::envelopeMs (0.6427275538444519043f) - 1957.0f) < 1957.0f * 0.015f,
                "envelope length: 0.6427 = 1957 ms within 1.5 %");
+        for (const auto& [stored, shown] : std::vector<std::pair<float, float>> {
+                 { 0.35880103707313537598f, 501.0f }, { 0.24938866496086120605f, 282.0f }, { 0.20792059600353240967f, 223.0f },
+                 { 0.21017616987228393555f, 226.0f }, { 0.28454360365867614746f, 341.0f } })
+            check (std::abs (stacker::envelopeMs (stored) - shown) < shown * 0.003f,
+                   "envelope length: " + juce::String (stored, 4) + " = " + juce::String (shown, 0) + " ms within 0.3 % ("
+                       + juce::String (stacker::envelopeMs (stored), 1) + ")");
         check (std::abs (stacker::envelopeMs (0.0f) - 50.0f) < 0.01f && std::abs (stacker::envelopeMs (1.0f) - 10000.0f) < 0.5f,
                "envelope length: range 50 ms to 10 s");
 
