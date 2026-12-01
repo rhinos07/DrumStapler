@@ -376,6 +376,8 @@ int main (int argc, char* argv[])
   Mod3Switch="1" Mod3Source="0.6" Mod3Layer="0.6" Mod3Target="0.5" Mod3Depth="0.5" Mod3Polarity="0"
   Mod4Switch="1" Mod4Source="0" Mod4Layer="0" Mod4Target="0.925926" Mod4Depth="0.9" Mod4Polarity="0"
   Mod5Switch="1" Mod5Source="0.7" Mod5Layer="0.6" Mod5Target="0.296296" Mod5Depth="0.9" Mod5Polarity="0"
+  Mod6Switch="1" Mod6Source="0.4" Mod6Layer="0.2" Mod6Target="0.444444" Mod6Depth="0.80198" Mod6Polarity="0"
+  Mod7Switch="1" Mod7Source="0.4" Mod7Layer="0.4" Mod7Target="0.370370" Mod7Depth="1" Mod7Polarity="0"
   SampleLayerPath2="C:\ProgramData\Sample Magic\Stacker\AudioFiles/HiHat/HH Test/HH Test 01.wav"
   SampleLayerPath3="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Kicks/Tops/Kick Click 01.wav"
   ReverbImpulsePath="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Impulse Core/IR Test/IR Test 01.wav"/>
@@ -424,15 +426,18 @@ int main (int argc, char* argv[])
         {
             const auto slots = q.getModSlots();
             const auto notes = q.getLastImportNotes().joinIntoString (" | ");
-            check (slots.num == 2 && slots.slots[0].macro == 0 && slots.slots[0].channel == 1
+            check (slots.num == 3 && slots.slots[0].macro == 0 && slots.slots[0].channel == 1
                        && slots.slots[0].target == ModTarget::eq2Gain && slots.slots[0].bipolar
                        && std::abs (slots.slots[0].amount - 1.0f) < 0.001f
                        && slots.slots[1].macro == 1 && slots.slots[1].channel == 2
                        && slots.slots[1].target == ModTarget::lowCut && ! slots.slots[1].bipolar
                        && std::abs (slots.slots[1].amount - 0.5f) < 0.001f,
-                   "Stacker macro slots: 2 of 5 converted (depth 0.5 is skipped)");
-            check (notes.contains ("1 slot(s) with a source other than a macro") && notes.contains ("1 macro slot(s) with a target"),
-                   "Stacker import notes name the slots that are not converted");
+                   "Stacker macro slots: 3 of 7 converted (depth 0.5 is skipped)");
+            check (slots.slots[2].macro == 0 && slots.slots[2].channel == 1 && slots.slots[2].target == ModTarget::clipDrive
+                       && std::abs (slots.slots[2].amount - 0.604f) < 0.001f && ! slots.slots[2].bipolar,
+                   "Stacker macro target 12 = Clip Filter drive");
+            check (notes.contains ("1 slot(s) with a source other than a macro") && notes.contains ("2 macro slot(s) with a target"),
+                   "Stacker import notes name the slots that are not converted (target 10 counts too)");
             check (q.getMacroName (0) == "EQ TOP" && q.getMacroName (1) == "HP" && q.getMacroName (2) == "Macro 3"
                        && std::abs (value (macroId (0)) - 0.75f) < 0.001f && std::abs (value (macroId (2)) - 0.2f) < 0.001f,
                    "Stacker macro names and values");
@@ -453,6 +458,43 @@ int main (int argc, char* argv[])
                "Stacker Clip Filter types: off, low pass, high pass, band pass");
         check (clipFilterModeNames() == juce::StringArray { "Off", "Low Pass", "Band Pass", "High Pass" },
                "Clip Filter choices keep their order (stored in presets and projects)");
+
+        check ((int) value (ids::synWave) == 1
+                   && ! q.getLastImportNotes().joinIntoString (" | ").contains ("waveform morph"),
+               "Stacker synth waveform 0 = triangle, without a note");
+        check (stacker::synthWave (0.0f) == 1 && stacker::synthWave (0.481f) == 0 && stacker::synthWave (0.5f) == 0
+                   && stacker::synthWave (1.0f) == 2,
+               "Stacker synth waveforms: triangle, sine, square");
+        check (! stacker::isSynthWaveMorph (0.0f) && ! stacker::isSynthWaveMorph (0.48f) && ! stacker::isSynthWaveMorph (0.5f)
+                   && ! stacker::isSynthWaveMorph (0.52f) && ! stacker::isSynthWaveMorph (1.0f)
+                   && stacker::isSynthWaveMorph (0.47f) && stacker::isSynthWaveMorph (0.525f) && stacker::isSynthWaveMorph (0.25f),
+               "Stacker synth waveform: only clear mixes count as a morph");
+        check (waveNames() == juce::StringArray { "Sine", "Triangle", "Soft Square" },
+               "synth waveform choices keep their order (stored in presets and projects)");
+        {
+            DrumStaplerProcessor w;
+            w.setPlayConfigDetails (0, 2, sr, blockSize);
+            w.prepareToPlay (sr, blockSize);
+            w.setStackerFolder (stacker);
+            const auto variantFile = outDir.getChildFile ("Test Waveform.sk");
+            auto importSynth = [&] (const juce::String& synth)
+            {
+                variantFile.replaceWithText (sk.replace ("SynthActive=\"1\"", synth).replace ("SynthWaveform=\"0\" ", ""));
+                return w.loadPresetFile (variantFile);
+            };
+            auto wave = [&w] { return (int) w.apvts.getRawParameterValue (ids::synWave)->load(); };
+            auto hasNote = [&w] { return w.getLastImportNotes().joinIntoString (" | ").contains ("waveform morph is approximated"); };
+
+            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"0.5\"") && wave() == 0 && ! hasNote(),
+                   "import Stacker synth waveform 0.5 = sine");
+            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"1\"") && wave() == 2 && ! hasNote(),
+                   "import Stacker synth waveform 1 = soft square");
+            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"0.4\"") && wave() == 0 && hasNote(),
+                   "a mixed Stacker waveform gives the nearest shape and a note");
+            check (importSynth ("SynthActive=\"0\" SynthNoiseActive=\"1\" SynthNoiseAmp=\"0.5\" SynthWaveform=\"0.4\"")
+                       && w.apvts.getRawParameterValue (ids::synOn)->load() > 0.5f && ! hasNote(),
+                   "no waveform note when only the noise of the Stacker synth is on");
+        }
 
         const auto s = analyse (renderNotes (q, sr, blockSize, 1.0, { 0.0 }));
         check (s.finite && s.peak > 0.05f, "imported Stacker preset is audible");

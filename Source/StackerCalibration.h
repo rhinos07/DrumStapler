@@ -75,6 +75,25 @@ inline int clipFilterMode (float x)
 // known. The range is split into three parts: tube, soft clip, fold.
 inline int clipModel (float x) { return std::clamp ((int) (clamp01 (x) * 2.999f), 0, 2); }
 
+// Waveform of the synth. The result is an index of waveNames() (sine, triangle, soft square).
+// VERIFIED. Order on the Stacker control: triangle (left), sine (centre), square (right).
+// ESTIMATE. The stored value is the position of the control. Stacker morphs between the shapes;
+// the nearest one is used here, and the soft square only comes close to the square of Stacker.
+inline int synthWave (float x)
+{
+    const int position = (int) std::lround (clamp01 (x) * 2.0f);
+    return position == 0 ? 1 : position == 1 ? 0 : 2;
+}
+
+// ESTIMATE. True if the waveform is a mix of two shapes. Up to 0.02 next to a shape counts as the
+// shape (plus 0.0005 for rounding): this includes the two most common values next to the sine
+// (0.489 and 0.481). There is no clear gap in the values of the factory presets.
+inline bool isSynthWaveMorph (float x)
+{
+    const float position = clamp01 (x) * 2.0f;
+    return std::abs (position - std::round (position)) * 0.5f > 0.0205f;
+}
+
 // ESTIMATE. Noise filter of the synth: 4 steps, taken as low pass, band pass, high pass; the 4th
 // step is read as band pass.
 inline int noiseFilterMode (float x)
