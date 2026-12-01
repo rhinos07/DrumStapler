@@ -6,6 +6,7 @@
 #include "SampleData.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_events/juce_events.h>
+#include <map>
 
 class DrumStaplerProcessor : public juce::AudioProcessor,
                             public juce::ChangeBroadcaster,
@@ -44,6 +45,10 @@ public:
     bool loadSampleIntoLayer (int layer, const juce::File& file);
     void clearLayer (int layer);
     ds::SampleDataPtr getLayerSample (int layer) const;
+
+    // Multi-point amp and pitch envelopes. They are part of the state, not host parameters.
+    ds::EnvelopeSet getEnvelopes() const;
+    void setEnvelopes (const ds::EnvelopeSet& set);
 
     // Impulse response for the room (call from the message thread)
     bool loadImpulse (const juce::File& file);
@@ -97,6 +102,7 @@ private:
     void storeSample (int layer, ds::SampleDataPtr data);
     juce::File resolveFile (const juce::String& path) const;
     juce::File resolveStackerPath (const juce::String& path) const;
+    juce::File findAudioByName (const juce::String& normalisedPath) const;
     void resetAllParameters();
     void setParamValue (const juce::String& id, float value);
     float param (const juce::String& id) const;
@@ -115,6 +121,13 @@ private:
     juce::File impulseFile;
     juce::File libraryFolder;
     juce::File stackerFolder;
+
+    // Audio files below the library and Stacker folders by lower-case file name (built on demand).
+    mutable std::map<juce::String, juce::Array<juce::File>> audioIndex;
+    mutable bool audioIndexValid = false;
+
+    mutable juce::SpinLock envelopeLock;
+    ds::EnvelopeSet envelopes;
 
     std::array<ds::DrumVoice, ds::maxVoices> voices;
     juce::uint64 voiceCounter = 0;
