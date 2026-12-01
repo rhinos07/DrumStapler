@@ -162,6 +162,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addBool  (layout, ids::keyTrack, "Key Track", false);
     layout.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { ids::rootNote, 1 }, "Root Note", 0, 127, 60));
 
+    // At the end, so that the order of the older parameters does not change.
+    for (int ch = 0; ch < numChannels; ++ch)
+        addBool (layout, channelId (ch, ids::channelKeyTrack),
+                 (ch == synthChannel ? juce::String ("Synth ") : "Layer " + juce::String (ch + 1) + " ") + "Key Track", false);
+
     return layout;
 }
 } // namespace ds

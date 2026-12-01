@@ -77,7 +77,7 @@ Stats analyse (const juce::AudioBuffer<float>& b)
 
 // Renders 'seconds' of audio with notes at the given times (seconds).
 juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int blockSize, double seconds,
-                                      std::vector<double> noteTimes, int velocity = 110)
+                                      std::vector<double> noteTimes, int velocity = 110, int note = 60)
 {
     const int total = (int) (seconds * sr);
     juce::AudioBuffer<float> out (2, total);
@@ -91,7 +91,7 @@ juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int bl
         {
             const int s = (int) (t * sr);
             if (s >= pos && s < pos + n)
-                midi.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) velocity), s - pos);
+                midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) velocity), s - pos);
         }
         p.processBlock (block, midi);
         for (int ch = 0; ch < 2; ++ch)
@@ -99,6 +99,102 @@ juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int bl
     }
     return out;
 }
+
+// Key tracking per channel: pitch, switch for all channels, saved and older states.
+void testKeyTracking (const juce::File& folder, double sr, int blockSize)
+{
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, sr, blockSize);
+    p->prepareToPlay (sr, blockSize);
+    const auto tone = writeTestSample (folder, "key_tracking.wav", 220.0f, 1.0f, false);
+    for (int i = 0; i < numSampleLayers; ++i)
+        p->loadSampleIntoLayer (i, tone);
+    for (const auto& [id, v] : std::vector<std::pair<juce::String, float>> {
+             { ids::synOn, 1.0f }, { ids::synClick, 0.0f }, { ids::synDrive, 0.0f }, { ids::synNoise, 0.0f },
+             { ids::synStartFreq, 110.0f }, { ids::synEndFreq, 110.0f } })
+        setParam (*p, id, v);
+
+    auto setSwitches = [&p] (std::array<bool, numChannels> on)
+    {
+        for (int ch = 0; ch < numChannels; ++ch)
+            setParam (*p, channelId (ch, ids::channelKeyTrack), on[(size_t) ch] ? 1.0f : 0.0f);
+    };
+    auto switchesAre = [] (DrumStaplerProcessor& proc, std::array<bool, numChannels> on)
+    {
+        bool same = true;
+        for (int ch = 0; ch < numChannels; ++ch)
+            same = same && (proc.apvts.getRawParameterValue (channelId (ch, ids::channelKeyTrack))->load() > 0.5f) == on[(size_t) ch];
+        return same;
+    };
+    // Plays each channel alone, at the root note and one octave higher. True if exactly the
+    // channels in 'follows' have twice the frequency and the others have the same frequency.
+    auto octaveFollows = [&] (std::array<bool, numChannels> follows)
+    {
+        bool ok = true;
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            for (int other = 0; other < numChannels; ++other)
+                setParam (*p, channelId (other, ids::solo), other == ch ? 1.0f : 0.0f);
+            auto crossings = [&] (int note)
+            {
+                renderNotes (*p, sr, blockSize, 1.5, {});       // let the last hit die away
+                const auto b = renderNotes (*p, sr, blockSize, 0.5, { 0.0 }, 110, note);
+                int n = 0;
+                for (int i = 1; i < (int) (0.2 * sr); ++i)
+                    if ((b.getSample (0, i - 1) < 0.0f) != (b.getSample (0, i) < 0.0f))
+                        ++n;
+                return n;
+            };
+            const int low = crossings (60), high = crossings (72);
+            ok = ok && low > 20 && std::abs (high - (follows[(size_t) ch] ? 2 : 1) * low) <= 2;
+        }
+        return ok;
+    };
+
+    check (octaveFollows ({ false, false, false, false }), "key tracking is off by default for all channels");
+    setSwitches ({ true, true, false, true });
+    check (octaveFollows ({ true, true, false, true }), "key tracking 1/1/0/1: only these channels follow the note");
+    setSwitches ({ false, false, true, false });
+    check (octaveFollows ({ false, false, true, false }), "key tracking 0/0/1/0: only layer 3 follows the note");
+    setParam (*p, ids::keyTrack, 1.0f);
+    check (octaveFollows ({ true, true, true, true }), "the switch for all layers makes every channel follow the note");
+    check (switchesAre (*p, { false, false, true, false }), "the switch for all layers keeps the four switches");
+
+    // State round trip
+    setParam (*p, ids::keyTrack, 0.0f);
+    setSwitches ({ true, true, false, true });
+    juce::MemoryBlock state;
+    p->getStateInformation (state);
+    auto back = std::make_unique<DrumStaplerProcessor>();
+    back->setStateInformation (state.getData(), (int) state.getSize());
+    check (switchesAre (*back, { true, true, false, true }), "state round trip keeps the key tracking switches");
+
+    // Older states do not have the four switches. They must be off, also after another preset.
+    for (const bool all : { false, true })
+    {
+        setParam (*p, ids::keyTrack, all ? 1.0f : 0.0f);
+        p->getStateInformation (state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        int removed = 0;
+        for (int ch = 0; xml != nullptr && ch < numChannels; ++ch)
+            if (auto* e = xml->getChildByAttribute ("id", channelId (ch, ids::channelKeyTrack)))
+            {
+                xml->removeChildElement (e, true);
+                ++removed;
+            }
+        juce::MemoryBlock oldState;
+        if (xml != nullptr)
+            juce::AudioProcessor::copyXmlToBinary (*xml, oldState);
+
+        setParam (*p, ids::keyTrack, 0.0f);
+        setSwitches ({ true, true, true, true });
+        p->setStateInformation (oldState.getData(), (int) oldState.getSize());
+        check (removed == numChannels && switchesAre (*p, { false, false, false, false })
+                   && octaveFollows ({ all, all, all, all }),
+               juce::String ("older state with key tracking ") + (all ? "on" : "off") + " sounds as before");
+    }
+}
+
 // Imports and renders every Stacker preset below 'stackerFolder/Presets' and writes one CSV row per preset.
 // Usage: DrumStaplerTest --scan <stacker folder> <output.csv>
 int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
@@ -496,6 +592,22 @@ int main (int argc, char* argv[])
                    "no waveform note when only the noise of the Stacker synth is on");
         }
 
+        {
+            auto k = std::make_unique<DrumStaplerProcessor>();
+            k->setPlayConfigDetails (0, 2, sr, blockSize);
+            k->prepareToPlay (sr, blockSize);
+            k->setStackerFolder (stacker);
+            setParam (*k, ids::keyTrack, 1.0f);
+            const auto keyFile = outDir.getChildFile ("Test Key Tracking.sk");
+            keyFile.replaceWithText (sk.replace ("<Stacker ", "<Stacker KeyTracking1=\"1\" KeyTracking2=\"1\" "
+                                                              "KeyTracking3=\"0\" KeyTracking4=\"1\" "));
+            auto isOn = [&k] (const juce::String& id) { return k->apvts.getRawParameterValue (id)->load() > 0.5f; };
+            check (k->loadPresetFile (keyFile) && ! isOn (ids::keyTrack)
+                       && isOn (channelId (0, ids::channelKeyTrack)) && isOn (channelId (1, ids::channelKeyTrack))
+                       && ! isOn (channelId (2, ids::channelKeyTrack)) && isOn (channelId (3, ids::channelKeyTrack)),
+                   "import Stacker key tracking 1/1/0/1, switch for all layers off");
+        }
+
         const auto s = analyse (renderNotes (q, sr, blockSize, 1.0, { 0.0 }));
         check (s.finite && s.peak > 0.05f, "imported Stacker preset is audible");
 
@@ -623,6 +735,8 @@ int main (int argc, char* argv[])
         r.setStateInformation (oldState.getData(), (int) oldState.getSize());
         check (! r.getEnvelopes().amp[3].on && ! r.getEnvelopes().pitch[0].on, "loading another state resets the envelopes");
     }
+
+    testKeyTracking (outDir, sr, blockSize);
 
     // 9d. Insert effects: EQ and Clip Filter
     {
@@ -872,10 +986,10 @@ int main (int argc, char* argv[])
                 juce::FileOutputStream stream (f);
                 check (stream.openedOk() && png.writeImageToStream (image, stream), "envelope page screenshot (amp)");
             }
-            // Screenshots of the EQ and CLIP pages
+            // Screenshots of the EQ, CLIP, MACRO and GLOBAL pages
             for (auto* child : editor->getChildren())
                 if (auto* tabbed = dynamic_cast<juce::TabbedComponent*> (child))
-                    for (const auto& name : { juce::String ("EQ"), juce::String ("CLIP"), juce::String ("MACRO") })
+                    for (const auto& name : { juce::String ("EQ"), juce::String ("CLIP"), juce::String ("MACRO"), juce::String ("GLOBAL") })
                     {
                         const int index = tabbed->getTabNames().indexOf (name);
                         check (index >= 0, "editor has the " + name + " page");

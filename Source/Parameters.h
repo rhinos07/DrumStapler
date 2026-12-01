@@ -41,6 +41,10 @@ namespace ids
     inline const juce::String clipPost  { "clpost" };
     inline const juce::String clipMix   { "clmix" };
 
+    // Key tracking per channel. A channel follows the note if this or the switch for all
+    // channels (keyTrack) is on.
+    inline const juce::String channelKeyTrack { "keytrack" };
+
     // Per sample layer (prefix with layerPrefix(i))
     inline const juce::String gain      { "gain" };
     inline const juce::String pan       { "pan" };

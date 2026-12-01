@@ -20,10 +20,10 @@ a filter section, tabs for the details, and a right panel with output, hit displ
 | **SCATTER tab** | Displaces the channels in time for each hit. *Time* sets the maximum offset; *Spread* blends from random (0) to an ordered roll from layer 1 to the synth (1). *Level* and *Pitch* add random variation per hit. |
 | **FX tab** | Drive with dry/wet, 3-band EQ (low shelf 100 Hz, mid peak, high shelf 8 kHz), compressor with makeup gain and parallel mix. |
 | **PUMP tab** | Tempo-synced delay (feedback, tone) and a room. The dry signal ducks both (*Duck*, *Duck Rel*). **Load IR** loads an impulse response for convolution; *Size* and *Damp* only apply to the built-in algorithmic room (when no IR is loaded). |
-| **GLOBAL tab** | Choke (a new hit fades out the previous hits), Keytrack (pitch follows the MIDI note relative to the root note), root note, sample library folder. |
+| **GLOBAL tab** | Choke (a new hit fades out the previous hits), Keytrack (pitch follows the MIDI note relative to the root note) for all layers or for single layers and the synth, root note, sample library folder. |
 | **Right panel** | Output fader with meter, display of the last hit, PLAY, DRAG HIT, preset name with `<` / `>`, preset browser (double-click to load), Save, Export WAV. |
 
-Every MIDI note triggers the full stack. With *Keytrack* off, all notes give the same sound.
+Every MIDI note triggers the full stack. With all *Keytrack* switches off, all notes give the same sound.
 
 Other functions:
 

@@ -195,9 +195,11 @@ public:
     void refresh();
 private:
     DrumStaplerProcessor& processor;
+    void updateKeyTrackButtons();
     ParamButton chokeButton, keyTrackButton;
+    juce::OwnedArray<ParamButton> channelKeyTrackButtons;
     juce::Slider rootSlider;
-    juce::Label rootLabel, libraryLabel, stackerLabel;
+    juce::Label rootLabel, keyTrackLabel, libraryLabel, stackerLabel;
     juce::TextButton libraryButton { "Sample Library..." }, stackerButton { "Stacker Folder..." };
     std::unique_ptr<SliderAttachment> rootAttachment;
     std::unique_ptr<juce::FileChooser> chooser;

@@ -355,7 +355,12 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
     //--- Global
     setParamValue (ids::outGain, juce::jmin (0.0f, stacker::faderDb (sk.f ("MixerMasterFader", 0.76f))));
     setParamValue (ids::choke, sk.on ("Polyphonic") ? 0.0f : 1.0f);
+    // VERIFIED. 'KeyTracking1..4' are the switches of the four channels ("Classic DM Reverb Kick 03"
+    // stores 1/1/0/1 and Stacker shows it); all are on in Default.sk.
+    // ESTIMATE. The root note is C3 in the manual, read as MIDI note 60 (the default). It can also be 48.
     setParamValue (ids::keyTrack, 0.0f);
+    for (int ch = 0; ch < numChannels; ++ch)
+        setParamValue (channelId (ch, ids::channelKeyTrack), sk.f ("KeyTracking" + idx (ch), 1.0f) > 0.5f ? 1.0f : 0.0f);
     if (sk.on ("GlobalGate"))
         notes.add ("Gate mode is not supported; the sound plays its full length");
 

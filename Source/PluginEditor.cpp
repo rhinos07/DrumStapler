@@ -737,10 +737,23 @@ void PumpPage::refresh()
 GlobalPage::GlobalPage (DrumStaplerProcessor& p)
     : processor (p),
       chokeButton (p.apvts, ids::choke, "CHOKE", juce::Colour (0xffd9d9d9)),
-      keyTrackButton (p.apvts, ids::keyTrack, "KEYTRACK", juce::Colour (0xffd9d9d9))
+      keyTrackButton (p.apvts, ids::keyTrack, "ALL LAYERS", juce::Colour (0xffd9d9d9))
 {
     addAndMakeVisible (chokeButton);
     addAndMakeVisible (keyTrackButton);
+    keyTrackButton.setTooltip ("All layers and the synth follow the MIDI note");
+    keyTrackButton.onStateChange = [this] { updateKeyTrackButtons(); };
+
+    const juce::StringArray names { "1", "2", "3", "SYN" };
+    for (int ch = 0; ch < numChannels; ++ch)
+        addAndMakeVisible (channelKeyTrackButtons.add (new ParamButton (p.apvts, channelId (ch, ids::channelKeyTrack),
+                                                                        names[ch], channelColour (ch))));
+    updateKeyTrackButtons();
+
+    keyTrackLabel.setText ("KEYTRACK", juce::dontSendNotification);
+    keyTrackLabel.setFont (uiFont (10.5f, true));
+    keyTrackLabel.setColour (juce::Label::textColourId, dimText);
+    addAndMakeVisible (keyTrackLabel);
 
     rootSlider.setSliderStyle (juce::Slider::IncDecButtons);
     rootSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 44, 22);
@@ -799,8 +812,16 @@ void GlobalPage::resized()
     auto r = getLocalBounds().reduced (30, 24);
     auto left = r.removeFromLeft (180);
     chokeButton.setBounds (left.removeFromTop (28).withWidth (110));
-    left.removeFromTop (12);
+    left.removeFromTop (8);
+    keyTrackLabel.setBounds (left.removeFromTop (16));
     keyTrackButton.setBounds (left.removeFromTop (28).withWidth (110));
+    left.removeFromTop (6);
+    auto row = left.removeFromTop (28);
+    for (auto* b : channelKeyTrackButtons)
+    {
+        b->setBounds (row.removeFromLeft (38));
+        row.removeFromLeft (4);
+    }
 
     auto mid = r.removeFromLeft (230);
     rootLabel.setBounds (mid.removeFromTop (16));
@@ -811,6 +832,13 @@ void GlobalPage::resized()
     r.removeFromTop (8);
     stackerButton.setBounds (r.removeFromTop (26).withWidth (150));
     stackerLabel.setBounds (r.removeFromTop (34));
+}
+
+// The switch for all layers overrides the four switches: they are dimmed but keep their values.
+void GlobalPage::updateKeyTrackButtons()
+{
+    for (auto* b : channelKeyTrackButtons)
+        b->setAlpha (keyTrackButton.getToggleState() ? 0.4f : 1.0f);
 }
 
 void GlobalPage::refresh()
