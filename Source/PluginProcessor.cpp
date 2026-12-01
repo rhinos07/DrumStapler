@@ -291,8 +291,12 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
 {
     const double sr = currentSampleRate;
     const float vel = (float) velocity / 127.0f;
-    const bool keyTrack = param (ids::keyTrack) > 0.5f;
-    const float keySemis = keyTrack ? (float) (note - (int) param (ids::rootNote)) : 0.0f;
+    const bool keyTrackAll = param (ids::keyTrack) > 0.5f;
+    const float noteSemis = (float) (note - (int) param (ids::rootNote));
+    auto keySemis = [&] (int ch)
+    {
+        return keyTrackAll || param (channelId (ch, ids::channelKeyTrack)) > 0.5f ? noteSemis : 0.0f;
+    };
 
     const float scTime = param (ids::scTime);
     const float scGain = param (ids::scGain);
@@ -379,7 +383,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
                            * velGain * scatterGain();
         panGains (param (layerId (i, ids::pan)), gain, L.gainL, L.gainR);
 
-        const float semis = mod.semitones (i, param (layerId (i, ids::tune))) + (param (layerId (i, ids::fine)) + scatterCents()) / 100.0f + keySemis;
+        const float semis = mod.semitones (i, param (layerId (i, ids::tune))) + (param (layerId (i, ids::fine)) + scatterCents()) / 100.0f + keySemis (i);
         L.rate = (L.data->sampleRate / sr) * std::pow (2.0, (double) semis / 12.0);
         L.startPos = param (layerId (i, ids::start)) * 0.001 * L.data->sampleRate;
         L.delaySamples = msToSamples (param (layerId (i, ids::offset)) + scatterDelayMs (i), sr);
@@ -403,7 +407,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         const float gain = juce::Decibels::decibelsToGain (param (ids::synGain), -60.0f) * velGain * scatterGain();
         panGains (param (ids::synPan), gain, S.gainL, S.gainR);
 
-        const float pitchFactor = std::pow (2.0f, (mod.semitones (synthChannel, param (ids::synTune)) + keySemis + scatterCents() / 100.0f) / 12.0f);
+        const float pitchFactor = std::pow (2.0f, (mod.semitones (synthChannel, param (ids::synTune)) + keySemis (synthChannel) + scatterCents() / 100.0f) / 12.0f);
         S.wave = (int) param (ids::synWave);
         S.startFreq = param (ids::synStartFreq) * pitchFactor;
         S.endFreq = param (ids::synEndFreq) * pitchFactor;
@@ -677,6 +681,15 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
         slots.add (s);
     }
     setModSlots (slots);
+
+    // States without key tracking per channel (older version): off. Without this, replaceState()
+    // keeps the values of the preset that was loaded before.
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        const auto id = channelId (ch, ids::channelKeyTrack);
+        if (! state.getChildWithProperty ("id", id).isValid())
+            state.appendChild (juce::ValueTree ("PARAM", { { "id", id }, { "value", 0.0f } }), nullptr);
+    }
 
     apvts.replaceState (state);
 
