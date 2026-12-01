@@ -100,6 +100,138 @@ juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int bl
     return out;
 }
 
+// Parameters that are missing in a state (older version) must get their defaults, also when another
+// preset was loaded before. JUCE does this in replaceState(); this test shows when that changes.
+// A separate function keeps the stack of main() small.
+void testMissingParameters (const juce::File& outDir)
+{
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    const auto& params = p->getParameters();
+    const int numParams = params.size();
+
+    auto idOf = [&] (int i) { return dynamic_cast<juce::RangedAudioParameter*> (params[i])->paramID; };
+    auto value = [&] (int i) { return p->apvts.getRawParameterValue (idOf (i))->load(); };
+    // Default values can differ in the last digits after a conversion to 0..1 and back.
+    auto same = [] (float x, float y) { return std::abs (x - y) <= 1.0e-5f * juce::jmax (1.0f, std::abs (x), std::abs (y)); };
+    // Sets a parameter to its default or to the end of its range that is far away from it.
+    auto setFar = [&] (int i, bool far)
+    {
+        const float def = params[i]->getDefaultValue();
+        params[i]->setValueNotifyingHost (far ? (def < 0.5f ? 1.0f : 0.0f) : def);
+    };
+    // Copy of a state without the parameters for which 'remove' returns true.
+    auto without = [] (const juce::MemoryBlock& state, const std::function<bool (const juce::String&)>& remove, int& removed)
+    {
+        juce::MemoryBlock result;
+        removed = 0;
+        if (auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize()))
+        {
+            for (int i = xml->getNumChildElements(); --i >= 0;)
+                if (auto* e = xml->getChildElement (i); e->hasTagName ("PARAM") && remove (e->getStringAttribute ("id")))
+                {
+                    xml->removeChildElement (e, true);
+                    ++removed;
+                }
+            juce::AudioProcessor::copyXmlToBinary (*xml, result);
+        }
+        return result;
+    };
+
+    // The saved state has every parameter far away from its default.
+    std::vector<float> defaults, saved;
+    for (int i = 0; i < numParams; ++i)
+        defaults.push_back (value (i));
+    int moved = 0;
+    for (int i = 0; i < numParams; ++i)
+    {
+        setFar (i, true);
+        saved.push_back (value (i));
+        moved += same (saved[(size_t) i], defaults[(size_t) i]) ? 0 : 1;
+    }
+    juce::MemoryBlock full;
+    p->getStateInformation (full);
+    check (numParams > 100 && moved == numParams,
+           "missing parameters: the saved state moves all " + juce::String (numParams) + " parameters away from their defaults");
+
+    // Loads a state without some parameters. Before that, each value is the opposite of the expected
+    // one, so that a value that is not reset and a value that is not loaded both show up.
+    auto wrongValues = [&] (const std::function<bool (const juce::String&)>& isMissing,
+                            const std::function<bool (const juce::MemoryBlock&)>& load)
+    {
+        int removed = 0, expected = 0, wrong = 0;
+        const auto state = without (full, isMissing, removed);
+        for (int i = 0; i < numParams; ++i)
+        {
+            expected += isMissing (idOf (i)) ? 1 : 0;
+            setFar (i, isMissing (idOf (i)));
+        }
+        if (! load (state) || removed != expected)
+            return -1;
+        for (int i = 0; i < numParams; ++i)
+            wrong += same (value (i), (isMissing (idOf (i)) ? defaults : saved)[(size_t) i]) ? 0 : 1;
+        return wrong;
+    };
+    auto loadState = [&] (const juce::MemoryBlock& state)
+    {
+        p->setStateInformation (state.getData(), (int) state.getSize());
+        return true;
+    };
+
+    check (wrongValues ([] (const juce::String&) { return false; }, loadState) == 0,
+           "a state with all parameters restores all saved values");
+    check (wrongValues ([] (const juce::String&) { return true; }, loadState) == 0,
+           "a state without parameters gives all defaults");
+    for (int half = 0; half < 2; ++half)
+    {
+        juce::StringArray missing;
+        for (int i = half; i < numParams; i += 2)
+            missing.add (idOf (i));
+        const int wrong = wrongValues ([&] (const juce::String& id) { return missing.contains (id); }, loadState);
+        check (wrong == 0, "every second parameter missing (" + juce::String (half + 1) + "): " + juce::String (wrong) + " wrong values");
+    }
+
+    // The next save contains all parameters again, with the values that are in use.
+    int removed = 0, stored = 0, wrongAfterSave = 0;
+    for (int i = 0; i < numParams; ++i)
+        setFar (i, true);
+    loadState (without (full, [] (const juce::String&) { return true; }, removed));
+    juce::MemoryBlock savedAgain;
+    p->getStateInformation (savedAgain);
+    without (savedAgain, [] (const juce::String&) { return true; }, stored);
+    for (int i = 0; i < numParams; ++i)
+        setFar (i, true);
+    loadState (savedAgain);
+    for (int i = 0; i < numParams; ++i)
+        wrongAfterSave += same (value (i), defaults[(size_t) i]) ? 0 : 1;
+    check (stored == numParams && wrongAfterSave == 0, "saving after an older state stores the defaults");
+
+    // A preset file from before EQ, Clip Filter, macros, the new synth controls and key tracking
+    // per channel, loaded after a preset that uses them
+    auto isNew = [] (const juce::String& id)
+    {
+        for (int ch = 0; ch < numChannels; ++ch)
+            for (const auto* name : { &ids::eqOn, &ids::eq1Mode, &ids::eq1Freq, &ids::eq1Gain, &ids::eq1Q, &ids::eq2Mode,
+                                      &ids::eq2Freq, &ids::eq2Gain, &ids::eq2Q, &ids::clipOn, &ids::clipDrive, &ids::clipModel,
+                                      &ids::clipFilterMode, &ids::clipCutoff, &ids::clipRes, &ids::clipPost, &ids::clipMix,
+                                      &ids::channelKeyTrack })
+                if (id == channelId (ch, *name))
+                    return true;
+        return id == macroId (0) || id == macroId (1) || id == macroId (2) || id == macroId (3)
+               || id == ids::synNoiseMode || id == ids::synOsc;
+    };
+    int numNew = 0;
+    for (int i = 0; i < numParams; ++i)
+        numNew += isNew (idOf (i)) ? 1 : 0;
+    const int wrongInFile = wrongValues (isNew, [&] (const juce::MemoryBlock& state)
+    {
+        const auto file = outDir.getChildFile ("Older Preset.dspreset");
+        const auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        return xml != nullptr && xml->writeTo (file) && p->loadPresetFile (file);
+    });
+    check (numNew == 18 * numChannels + 6 && wrongInFile == 0,
+           "older preset file: " + juce::String (numNew) + " newer parameters get their defaults, the others are loaded");
+}
+
 // Key tracking per channel: pitch, switch for all channels, saved and older states.
 void testKeyTracking (const juce::File& folder, double sr, int blockSize)
 {
@@ -564,6 +696,9 @@ int main (int argc, char* argv[])
         check (std::abs (q.apvts.getRawParameterValue (channelId (1, ids::lowCut))->load() - 800.0f) < 1.0f,
                "state restores parameter value");
     }
+
+    // 5b. Parameters that are missing in older states
+    testMissingParameters (outDir);
 
     // 6. Preset file
     {
