@@ -71,15 +71,5 @@ struct EditorViewState
             selected = lastSound;           // back to the last sound channel and its page
         tab = t;
     }
-
-    // Opens the amp or pitch envelope of a sound channel (selection inside the envelope page).
-    void openEnvelope (int channel, bool pitch) noexcept
-    {
-        if (channel < 0 || channel >= numSoundChannels)
-            return;
-        if (! isSelected (channel))
-            clickChannel (channel);
-        tab = pitch ? Tab::pitch : Tab::amp;
-    }
 };
 } // namespace ds

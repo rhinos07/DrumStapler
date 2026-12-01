@@ -37,6 +37,7 @@ set(DRUMSTAPLER_SOURCES
     Source/PluginProcessor.cpp
     Source/StackerImport.cpp
     Source/EnvelopeEditor.cpp
+    Source/ChannelPages.cpp
     Source/MacroPage.cpp
     Source/PluginEditor.cpp)
 

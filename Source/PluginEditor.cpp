@@ -36,6 +36,8 @@ namespace
     // Compact value text with unit.
     juce::String formatValue (double v, const juce::String& unit)
     {
+        if (std::abs (v) < 0.005)
+            v = 0.0;        // not "-0.00"
         const double a = std::abs (v);
         if (unit == "Hz" && a >= 1000.0)
             return juce::String (v / 1000.0, a >= 10000.0 ? 1 : 2) + " kHz";
@@ -303,6 +305,14 @@ Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& param
 
     attachment = std::make_unique<SliderAttachment> (state, paramId, slider);
     installFormatter (slider, state, paramId);
+    tooltip = slider.getTooltip();
+}
+
+void Knob::setAvailable (bool available, const juce::String& reason)
+{
+    slider.setEnabled (available);
+    slider.setTooltip (available ? tooltip : reason);
+    setAlpha (available ? 1.0f : 0.4f);
 }
 
 void Knob::resized()
@@ -440,10 +450,6 @@ ChannelStrip::ChannelStrip (DrumStaplerProcessor& p, int ch)
 
     if (isSynth())
     {
-        synthPower = std::make_unique<PowerButton> (p.apvts, ids::synOn, colour);
-        waveChoice = std::make_unique<Choice> (p.apvts, ids::synWave, waveNames());
-        addAndMakeVisible (*synthPower);
-        addAndMakeVisible (*waveChoice);
         nameButton.setSampleName ("DRUM SYNTH");
         nameButton.setTooltip ("Click: open the synth. Click again: change between EDIT and FX.");
     }
@@ -516,13 +522,7 @@ void ChannelStrip::resized()
     tuneKnob.setBounds (cx + 4, 144, 58, 62);
 
     auto nav = juce::Rectangle<int> (8, 210, r.getWidth() - 16, 20);
-    if (isSynth())
-    {
-        synthPower->setBounds (nav.removeFromLeft (24));
-        nav.removeFromLeft (4);
-        waveChoice->setBounds (nav);
-    }
-    else
+    if (! isSynth())
     {
         menuButton.setBounds (nav.removeFromLeft (50));   nav.removeFromLeft (2);
         const int w = (nav.getWidth() - 6) / 4;
@@ -686,78 +686,6 @@ void FilterStrip::resized()
     highSlider.setBounds (3 * w / 4 - 15, 38, 30, sliderH);
     lowRes.setBounds (w / 4 - 30, resY, 60, 58);
     highRes.setBounds (3 * w / 4 - 30, resY, 60, 58);
-}
-
-//==============================================================================
-ChannelGridPage::ChannelGridPage (DrumStaplerProcessor& p, std::vector<Row> r) : rows (std::move (r))
-{
-    for (int row = 0; row < (int) rows.size(); ++row)
-    {
-        for (int ch = 0; ch < numChannels; ++ch)
-        {
-            const auto& id = rows[(size_t) row].paramIds[(size_t) ch];
-            if (id.isEmpty() || p.apvts.getParameter (id) == nullptr)
-                continue;
-
-            juce::Component* comp = nullptr;
-            if (rows[(size_t) row].isToggle)
-            {
-                auto* b = toggles.add (new juce::TextButton (rows[(size_t) row].label.toUpperCase()));
-                b->setClickingTogglesState (true);
-                b->setColour (juce::TextButton::buttonOnColourId, channelColour (ch));
-                b->setColour (juce::TextButton::textColourOnId, wellColour);
-                buttonAttachments.add (new ButtonAttachment (p.apvts, id, *b));
-                comp = b;
-            }
-            else
-            {
-                auto* s = pills.add (new juce::Slider (juce::Slider::LinearBar, juce::Slider::TextBoxAbove));
-                s->setColour (juce::Slider::thumbColourId, channelColour (ch));
-                s->setColour (juce::Slider::textBoxTextColourId, channelColour (ch));
-                s->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-                s->setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-                s->setVelocityBasedMode (false);
-                sliderAttachments.add (new SliderAttachment (p.apvts, id, *s));
-                installFormatter (*s, p.apvts, id);
-                comp = s;
-            }
-            addAndMakeVisible (comp);
-            cells.push_back ({ comp, { row, ch } });
-        }
-    }
-}
-
-void ChannelGridPage::paint (juce::Graphics& g)
-{
-    g.fillAll (darkBg);
-    auto area = getLocalBounds().reduced (14, 10);
-    g.setColour (wellColour);
-    g.fillRoundedRectangle (area.toFloat(), 6.0f);
-
-    const int labelW = 110;
-    const int rowH = juce::jmin (30, (area.getHeight() - 10) / juce::jmax (1, (int) rows.size()));
-    g.setFont (uiFont (11.0f, true));
-    for (int row = 0; row < (int) rows.size(); ++row)
-    {
-        g.setColour (juce::Colour (0xff6aa3ea).withAlpha (0.85f));
-        g.drawText (rows[(size_t) row].label.toUpperCase(),
-                    area.getRight() - labelW, area.getY() + 5 + row * rowH, labelW - 12, rowH,
-                    juce::Justification::centredLeft);
-    }
-}
-
-void ChannelGridPage::resized()
-{
-    auto area = getLocalBounds().reduced (14, 10);
-    const int labelW = 110;
-    const int colW = (area.getWidth() - labelW - 10) / numChannels;
-    const int rowH = juce::jmin (30, (area.getHeight() - 10) / juce::jmax (1, (int) rows.size()));
-    for (auto& [comp, cell] : cells)
-    {
-        // Pages with many rows have less space between the rows.
-        const int gap = rowH < 24 ? 1 : 3;
-        comp->setBounds (area.getX() + 10 + cell.y * colW + 6, area.getY() + 5 + cell.x * rowH + gap, colW - 12, rowH - 2 * gap);
-    }
 }
 
 //==============================================================================
@@ -1050,59 +978,32 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
         strips[ch]->onSelect = [this, ch] { changeView ([ch] (EditorViewState& v) { v.clickChannel (ch); }); };
     }
 
-    // Former control pages. Their names must not be the same as the names of the new navigation.
-    auto ids4 = [] (const juce::String& id) -> std::array<juce::String, numChannels>
+    for (int ch = 0; ch < numChannels; ++ch)
     {
-        return { layerId (0, id), layerId (1, id), layerId (2, id), juce::String() };
-    };
-    auto withSynth = [] (std::array<juce::String, numChannels> a, const juce::String& synthId)
-    {
-        a[(size_t) synthChannel] = synthId;
-        return a;
-    };
+        if (ch == synthChannel)
+        {
+            editPages.add (synthEditPage = new SynthEditPage (p));
+        }
+        else
+        {
+            auto* page = new SampleEditPage (p, ch);
+            auto* strip = strips[ch];
+            page->onLoad     = [strip] { strip->chooseFile(); };
+            page->onPrevious = [strip] { strip->step (-1); };
+            page->onNext     = [strip] { strip->step (+1); };
+            page->onRandom   = [strip] { strip->randomSample(); };
+            editPages.add (page);
+            sampleEditPages.add (page);
+        }
+        fxPages.add (new ChannelFxPage (p, ch));
+        editPages[ch]->setComponentID ("edit-" + channelShortName (ch));
+        fxPages[ch]->setComponentID ("fx-" + channelShortName (ch));
+        addChildComponent (editPages[ch]);
+        addChildComponent (fxPages[ch]);
+    }
 
-    using Row = ChannelGridPage::Row;
+    // Former control pages of MASTER
     const auto tabColour = juce::Colour (0xff303338);
-    pages.addTab ("CONTROLS", tabColour, new ChannelGridPage (p, {
-        Row { "Start",    ids4 (ids::start) },
-        Row { "Attack",   withSynth (ids4 (ids::attack), ids::synAttack) },
-        Row { "Hold",     ids4 (ids::hold) },
-        Row { "Decay",    withSynth (ids4 (ids::decay), ids::synDecay) },
-        Row { "Velocity", withSynth (ids4 (ids::velSens), ids::synVelSens) },
-        Row { "Offset",   withSynth (ids4 (ids::offset), ids::synOffset) },
-        Row { "Reverse",  ids4 (ids::reverse), true } }), true);
-    pages.addTab ("TUNING", tabColour, new ChannelGridPage (p, {
-        Row { "Fine",        ids4 (ids::fine) },
-        Row { "Start Freq",  withSynth ({}, ids::synStartFreq) },
-        Row { "End Freq",    withSynth ({}, ids::synEndFreq) },
-        Row { "Pitch Decay", withSynth ({}, ids::synPitchDecay) } }), true);
-    auto all4 = [] (const juce::String& id) -> std::array<juce::String, numChannels>
-    {
-        return { channelId (0, id), channelId (1, id), channelId (2, id), channelId (3, id) };
-    };
-    pages.addTab ("EQ", tabColour, new ChannelGridPage (p, {
-        Row { "EQ",       all4 (ids::eqOn), true },
-        Row { "1 Type",   all4 (ids::eq1Mode) },
-        Row { "1 Freq",   all4 (ids::eq1Freq) },
-        Row { "1 Gain",   all4 (ids::eq1Gain) },
-        Row { "1 Q",      all4 (ids::eq1Q) },
-        Row { "2 Type",   all4 (ids::eq2Mode) },
-        Row { "2 Freq",   all4 (ids::eq2Freq) },
-        Row { "2 Gain",   all4 (ids::eq2Gain) },
-        Row { "2 Q",      all4 (ids::eq2Q) } }), true);
-    pages.addTab ("CLIP", tabColour, new ChannelGridPage (p, {
-        Row { "Clip",      all4 (ids::clipOn), true },
-        Row { "Drive",     all4 (ids::clipDrive) },
-        Row { "Model",     all4 (ids::clipModel) },
-        Row { "Filter",    all4 (ids::clipFilterMode) },
-        Row { "Cutoff",    all4 (ids::clipCutoff) },
-        Row { "Resonance", all4 (ids::clipRes) },
-        Row { "Post",      all4 (ids::clipPost), true },
-        Row { "Mix",       all4 (ids::clipMix) } }), true);
-    pages.addTab ("SYNTH", tabColour, new KnobPage (p, {
-        { ids::synOsc, "Osc" }, { ids::synNoise, "Noise" }, { ids::synNoiseDecay, "Noise Decay" },
-        { ids::synNoiseMode, "Noise Filter" }, { ids::synNoiseTone, "Noise Tone" },
-        { ids::synClick, "Click" }, { ids::synDrive, "Drive" } }, 7), true);
     pages.addTab ("MASTER FX", tabColour, new KnobPage (p, {
         { ids::fxDrive, "Drive" }, { ids::fxDriveMix, "Drive Mix" }, { ids::fxLow, "EQ Low" }, { ids::fxMid, "EQ Mid" },
         { ids::fxMidFreq, "Mid Freq" }, { ids::fxHigh, "EQ High" }, { ids::fxCompThr, "Threshold" },
@@ -1346,10 +1247,6 @@ void DrumStaplerEditor::createNavigation()
     globalPage->setComponentID ("lower-global");
     envelopePage = std::make_unique<EnvelopePage> (processor);
     envelopePage->setComponentID ("lower-envelope");
-    envelopePage->onSelect = [this] (int channel, bool pitch)
-    {
-        changeView ([channel, pitch] (View& v) { v.openEnvelope (channel, pitch); });
-    };
     macroPage = std::make_unique<MacroPage> (processor);
     macroPage->setComponentID ("right-macros");
     presetTree.setComponentID ("right-preset-tree");
@@ -1414,8 +1311,7 @@ void DrumStaplerEditor::applyView()
     presetSource.setVisible (showPresets);
     savePresetButton.setVisible (showPresets);
 
-    // Middle: GLOBAL has the filters of all channels. A sound channel has its filter next to the pages.
-    auto area = middleArea;
+    // Middle: GLOBAL has the filters of all channels. A sound channel has its filter next to EDIT and FX.
     for (int ch = 0; ch < numChannels; ++ch)
     {
         const bool visible = view.isGlobal() || view.isSelected (ch);
@@ -1427,21 +1323,19 @@ void DrumStaplerEditor::applyView()
         }
         else if (visible)
         {
-            filters[ch]->setBounds (area.removeFromRight (filterWidth));
+            filters[ch]->setBounds (middleArea.withLeft (middleArea.getRight() - filterWidth));
         }
     }
-    pages.setVisible (! view.isGlobal());
-    pages.setBounds (area);
-
-    // A new selection opens the page that fits. After that, the user can open every page.
-    const int selection = view.isGlobal() ? -1 : 2 * view.selected + (view.isPageActive (View::Page::fx) ? 1 : 0);
-    if (selection >= 0 && selection != shownSelection)
+    for (int ch = 0; ch < numChannels; ++ch)
     {
-        const juce::String page = view.isMaster() ? "MASTER FX" : view.page == View::Page::fx ? "EQ"
-                                  : view.selected == synthChannel ? "SYNTH" : "CONTROLS";
-        pages.setCurrentTabIndex (pages.getTabNames().indexOf (page));
-        shownSelection = selection;
+        const bool shown = view.isSelected (ch);
+        editPages[ch]->setVisible (shown && view.page == View::Page::edit);
+        fxPages[ch]->setVisible (shown && view.page == View::Page::fx);
+        editPages[ch]->setBounds (middleArea.withTrimmedRight (filterWidth));
+        fxPages[ch]->setBounds (middleArea.withTrimmedRight (filterWidth));
     }
+    pages.setVisible (view.isMaster());
+    pages.setBounds (middleArea);
 
     updateHeading();
     repaint();
@@ -1478,6 +1372,9 @@ void DrumStaplerEditor::refreshAll()
 {
     for (auto* s : strips)
         s->refresh();
+    for (auto* page : sampleEditPages)
+        page->refresh();
+    synthEditPage->refresh();
     envelopePage->refresh();
     macroPage->refresh();
     pumpPage->refresh();

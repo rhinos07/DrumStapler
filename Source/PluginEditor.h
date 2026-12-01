@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ChannelPages.h"
 #include "EnvelopeEditor.h"
 #include "MacroPage.h"
 #include "PluginProcessor.h"
@@ -39,7 +40,11 @@ public:
           juce::Colour colour, bool showValue, juce::Colour labelColour);
     void resized() override;
 
+    // A knob without effect is disabled and dimmed, and its tooltip tells why. Its value stays the same.
+    void setAvailable (bool available, const juce::String& reason);
+
 private:
+    juce::String tooltip;
     juce::Slider slider;
     juce::Label label;
     bool showValue;
@@ -118,6 +123,11 @@ public:
     juce::PopupMenu createChannelMenu();
     std::function<void (juce::PopupMenu)> showMenu;
 
+    // Sample bar; the EDIT page uses it too.
+    void step (int direction);
+    void randomSample();
+    void chooseFile();
+
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
     void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
@@ -125,9 +135,6 @@ public:
 
 private:
     bool isSynth() const { return channel == synthChannel; }
-    void step (int direction);
-    void randomSample();
-    void chooseFile();
 
     DrumStaplerProcessor& processor;
     int channel;
@@ -140,8 +147,6 @@ private:
     ParamButton muteButton, soloButton;
     Knob panKnob, tuneKnob;
     juce::TextButton menuButton { "MENU" }, browseButton { "..." }, prevButton { "<" }, nextButton { ">" }, randomButton { "RND" };
-    std::unique_ptr<PowerButton> synthPower;
-    std::unique_ptr<Choice> waveChoice;
     ChannelNameButton nameButton;
     bool selected = false;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -165,30 +170,6 @@ private:
 };
 
 //==============================================================================
-// Tab page with one row per parameter and one value pill per channel.
-class ChannelGridPage : public juce::Component
-{
-public:
-    struct Row
-    {
-        juce::String label;
-        std::array<juce::String, numChannels> paramIds;   // empty = no control in this column
-        bool isToggle = false;
-    };
-
-    ChannelGridPage (DrumStaplerProcessor& p, std::vector<Row> rows);
-    void paint (juce::Graphics&) override;
-    void resized() override;
-
-private:
-    std::vector<Row> rows;
-    juce::OwnedArray<juce::Slider> pills;
-    juce::OwnedArray<juce::TextButton> toggles;
-    juce::OwnedArray<SliderAttachment> sliderAttachments;
-    juce::OwnedArray<ButtonAttachment> buttonAttachments;
-    std::vector<std::pair<juce::Component*, juce::Point<int>>> cells;   // component, (row, column)
-};
-
 // Tab page with a row of knobs and optional extra controls at the left.
 class KnobPage : public juce::Component
 {
@@ -303,12 +284,14 @@ private:
     juce::OwnedArray<ds::ui::ChannelStrip> strips;
     juce::OwnedArray<ds::ui::FilterStrip> filters;
 
-    // Middle area. Until steps 3 to 6 of stage A replace them, 'pages' has the former control pages.
+    // Middle area: EDIT and FX of the selected channel. MASTER uses 'pages' until step 6 of stage A.
     juce::Label heading;
+    juce::OwnedArray<juce::Component> editPages, fxPages;      // one for each sound channel
+    juce::Array<ds::ui::SampleEditPage*> sampleEditPages;
+    ds::ui::SynthEditPage* synthEditPage = nullptr;
     juce::TabbedComponent pages { juce::TabbedButtonBar::TabsAtTop };
     ds::ui::PumpPage* pumpPage = nullptr;
     juce::Rectangle<int> middleArea;
-    int shownSelection = -1;        // selection for which 'pages' was opened; -1 = none
 
     // Lower area: tabs, EDIT / FX and the content of the tab
     juce::OwnedArray<juce::TextButton> tabButtons;      // in the order of EditorViewState::Tab

@@ -186,7 +186,7 @@ void EnvelopeGraph::paint (juce::Graphics& g)
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
 
     const auto area = plotArea();
-    const auto line = env.usesShape() ? colour : colour.withSaturation (0.15f).withAlpha (0.55f);
+    const auto line = colour;
 
     // Grid: quarters of the time and of the level range
     g.setColour (gridColour);
@@ -239,7 +239,7 @@ void EnvelopeGraph::paint (juce::Graphics& g)
     fill.lineTo (area.getRight(), baseY);
     fill.lineTo (area.getX(), baseY);
     fill.closeSubPath();
-    g.setColour (line.withAlpha (env.usesShape() ? 0.18f : 0.08f));
+    g.setColour (line.withAlpha (0.18f));
     g.fillPath (fill);
     g.setColour (line);
     g.strokePath (path, juce::PathStrokeType (1.8f));
@@ -254,14 +254,6 @@ void EnvelopeGraph::paint (juce::Graphics& g)
         g.drawEllipse (juce::Rectangle<float> (pointRadius * 2.0f, pointRadius * 2.0f).withCentre (p), active ? 2.4f : 1.6f);
     }
 
-    if (! env.usesShape())
-    {
-        const juce::String text = env.mode == EnvelopeMode::simple ? "SIMPLE - THE SIMPLE CONTROLS ARE ACTIVE"
-                                  : pitch ? "OFF - NO PITCH ENVELOPE" : "OFF - THE SAMPLE PLAYS TO ITS END";
-        g.setColour (dimText);
-        g.setFont (uiFont (11.0f, true));
-        g.drawText (text, area.reduced (6.0f), juce::Justification::topRight);
-    }
 }
 
 void EnvelopeGraph::mouseMove (const juce::MouseEvent& e)
@@ -332,24 +324,18 @@ void EnvelopeGraph::mouseDoubleClick (const juce::MouseEvent& e)
 //==============================================================================
 EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
 {
-    const juce::StringArray names { "LAYER 1", "LAYER 2", "LAYER 3", "SYNTH" };
-    for (int ch = 0; ch < numChannels; ++ch)
+    for (int ch = 0; ch < numSampleLayers; ++ch)
     {
-        auto* b = channelButtons.add (new juce::TextButton (names[ch]));
-        b->setColour (juce::TextButton::buttonOnColourId, channelColour (ch));
-        b->setColour (juce::TextButton::textColourOnId, wellColour);
-        b->onClick = [this, ch] { userSelect (ch, pitch); };
-        addAndMakeVisible (b);
+        addSimple (ch, false, layerId (ch, ids::attack), "Attack");
+        addSimple (ch, false, layerId (ch, ids::hold), "Hold");
+        addSimple (ch, false, layerId (ch, ids::decay), "Decay");
     }
-
-    for (auto* b : { &ampButton, &pitchButton })
-    {
-        b->setColour (juce::TextButton::buttonOnColourId, textColour);
-        b->setColour (juce::TextButton::textColourOnId, wellColour);
-        addAndMakeVisible (b);
-    }
-    ampButton.onClick = [this] { userSelect (channel, false); };
-    pitchButton.onClick = [this] { userSelect (channel, true); };
+    addSimple (synthChannel, false, ids::synAttack, "Attack");
+    addSimple (synthChannel, false, ids::synDecay, "Decay");
+    addSimple (synthChannel, true, ids::synStartFreq, "Start Freq");
+    // The semitones of the pitch shape are relative to End Freq.
+    addSimple (synthChannel, true, ids::synEndFreq, "End Freq", true);
+    addSimple (synthChannel, true, ids::synPitchDecay, "Pitch Decay");
 
     const juce::StringArray modeNames { "SIMPLE", "SHAPE", "OFF" };
     const juce::StringArray modeTips { "The simple controls set the envelope", "The points and lines in the graph set the envelope",
@@ -377,7 +363,7 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
             e.lengthMs = length;
         });
     };
-    addAndMakeVisible (resetButton);
+    addChildComponent (resetButton);
 
     lengthSlider.setRange (minLengthMs, maxLengthMs, 1.0);
     lengthSlider.setSkewFactorFromMidPoint (500.0);
@@ -391,25 +377,44 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
         const float ms = (float) lengthSlider.getValue();
         store ([ms] (LayerEnvelope& e) { e.lengthMs = ms; });
     };
-    addAndMakeVisible (lengthSlider);
+    lengthSlider.setComponentID ("env-length");
+    resetButton.setComponentID ("env-reset");
+    addChildComponent (lengthSlider);
 
     hintLabel.setText ("Drag points and lines. Double-click adds or deletes a point.", juce::dontSendNotification);
     hintLabel.setFont (uiFont (10.0f));
     hintLabel.setColour (juce::Label::textColourId, dimText);
     hintLabel.setJustificationType (juce::Justification::centredRight);
-    addAndMakeVisible (hintLabel);
+    addChildComponent (hintLabel);
+
+    offLabel.setComponentID ("env-off-text");
+    offLabel.setFont (uiFont (14.0f, true));
+    offLabel.setColour (juce::Label::textColourId, textColour);
+    offLabel.setJustificationType (juce::Justification::centred);
+    addChildComponent (offLabel);
 
     graph.onChange = [this]
     {
         const auto shape = graph.getEnvelope().shape;
         store ([shape] (LayerEnvelope& e) { e.shape = shape; });
     };
-    addAndMakeVisible (graph);
+    graph.setComponentID ("env-graph");
+    addChildComponent (graph);
 
     refresh();
 }
 
-LayerEnvelope& EnvelopePage::current (EnvelopeSet& set) const
+EnvelopePage::~EnvelopePage() = default;
+
+void EnvelopePage::addSimple (int ch, bool isPitchEnvelope, const juce::String& paramId, const juce::String& name, bool alsoInShape)
+{
+    auto knob = std::make_unique<Knob> (processor.apvts, paramId, name, channelColour (ch), true, textColour);
+    knob->setComponentID ("ctl-" + paramId);
+    addChildComponent (*knob);
+    simpleControls.push_back ({ ch, isPitchEnvelope, alsoInShape, std::move (knob) });
+}
+
+const LayerEnvelope& EnvelopePage::current (const EnvelopeSet& set) const
 {
     return pitch ? set.pitch[(size_t) channel] : set.amp[(size_t) channel];
 }
@@ -417,18 +422,10 @@ LayerEnvelope& EnvelopePage::current (EnvelopeSet& set) const
 void EnvelopePage::store (const std::function<void (LayerEnvelope&)>& edit)
 {
     auto set = processor.getEnvelopes();
-    edit (current (set));
+    edit (pitch ? set.pitch[(size_t) channel] : set.amp[(size_t) channel]);
     processor.setEnvelopes (set);
     processor.updateHostDisplay (juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged (true));
     refresh();
-}
-
-void EnvelopePage::userSelect (int newChannel, bool pitchEnvelope)
-{
-    if (onSelect != nullptr)
-        onSelect (newChannel, pitchEnvelope);
-    else
-        select (newChannel, pitchEnvelope);
 }
 
 void EnvelopePage::select (int newChannel, bool pitchEnvelope)
@@ -440,25 +437,33 @@ void EnvelopePage::select (int newChannel, bool pitchEnvelope)
 
 void EnvelopePage::refresh()
 {
-    auto set = processor.getEnvelopes();
+    const auto set = processor.getEnvelopes();
     const auto& e = current (set);
     const auto colour = channelColour (channel);
+    shownMode = e.mode;
+    const bool shape = shownMode == EnvelopeMode::shape;
 
-    for (int ch = 0; ch < channelButtons.size(); ++ch)
-        channelButtons[ch]->setToggleState (ch == channel, juce::dontSendNotification);
-    ampButton.setToggleState (! pitch, juce::dontSendNotification);
-    pitchButton.setToggleState (pitch, juce::dontSendNotification);
     for (int i = 0; i < modeButtons.size(); ++i)
     {
         auto* b = modeButtons[i];
         b->setColour (juce::TextButton::buttonOnColourId, colour);
-        b->setToggleState (i == (int) e.mode, juce::dontSendNotification);
+        b->setToggleState (i == (int) shownMode, juce::dontSendNotification);
         b->setVisible (isEnvelopeModeAllowed (pitch, channel, (EnvelopeMode) i));
     }
-    resized();      // the number of visible mode buttons can change
+    for (auto& c : simpleControls)
+        c.knob->setVisible (c.channel == channel && c.pitch == pitch
+                            && (shownMode == EnvelopeMode::simple || (shape && c.alsoInShape)));
+    for (auto* c : std::initializer_list<juce::Component*> { &graph, &hintLabel, &lengthSlider, &resetButton })
+        c->setVisible (shape);
+
+    const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+    offLabel.setText ("OFF" + dot + (pitch ? "No pitch envelope" : "Sample plays to its end"), juce::dontSendNotification);
+    offLabel.setVisible (shownMode == EnvelopeMode::off);
+
     lengthSlider.setColour (juce::Slider::thumbColourId, colour);
     lengthSlider.setColour (juce::Slider::textBoxTextColourId, colour);
     lengthSlider.setValue (e.lengthMs, juce::dontSendNotification);
+    resized();      // the visible parts depend on the mode
 
     // While the user drags, the graph has the newest values.
     if (! graph.isDragging())
@@ -475,28 +480,33 @@ void EnvelopePage::paint (juce::Graphics& g)
 void EnvelopePage::resized()
 {
     auto area = getLocalBounds().reduced (14, 10);
-    auto left = area.removeFromLeft (150);
+    auto left = area.removeFromLeft (170);
     area.removeFromLeft (10);
 
-    const int rowH = 22;
-    for (auto* b : channelButtons)
-        b->setBounds (left.removeFromTop (rowH).reduced (0, 2));
-    left.removeFromTop (4);
-    auto typeRow = left.removeFromTop (rowH).reduced (0, 2);
-    ampButton.setBounds (typeRow.removeFromLeft (typeRow.getWidth() / 2).withTrimmedRight (2));
-    pitchButton.setBounds (typeRow.withTrimmedLeft (2));
-    left.removeFromTop (4);
-    auto modeRow = left.removeFromTop (rowH).reduced (0, 2);
+    auto modeRow = left.removeFromTop (28).reduced (0, 1);
     int visible = 0;
     for (auto* b : modeButtons)
         visible += b->isVisible() ? 1 : 0;
     for (auto* b : modeButtons)
         if (b->isVisible())
             b->setBounds (modeRow.removeFromLeft (modeRow.getWidth() / visible--).reduced (1, 0));
-    left.removeFromTop (6);
-    auto lengthRow = left.removeFromTop (26);
-    resetButton.setBounds (lengthRow.removeFromRight (48).reduced (0, 2));
-    lengthSlider.setBounds (lengthRow.withTrimmedRight (4));
+    left.removeFromTop (8);
+    auto lengthRow = left.removeFromTop (28);
+    resetButton.setBounds (lengthRow.removeFromRight (56).reduced (0, 1));
+    lengthSlider.setBounds (lengthRow.withTrimmedRight (4).reduced (0, 1));
+    left.removeFromTop (8);
+
+    // SIMPLE has its controls in the main area, SHAPE has End Freq below the length.
+    int numKnobs = 0;
+    for (auto& c : simpleControls)
+        numKnobs += c.knob->isVisible() ? 1 : 0;
+    const int knobHeight = juce::jmin (100, area.getHeight());
+    auto knobs = area.withSizeKeepingCentre (numKnobs * 120, knobHeight);
+    for (auto& c : simpleControls)
+        if (c.knob->isVisible())
+            c.knob->setBounds (shownMode == EnvelopeMode::shape ? left.withHeight (juce::jmin (100, left.getHeight()))
+                                                           : knobs.removeFromLeft (120));
+    offLabel.setBounds (area);
 
     hintLabel.setBounds (area.removeFromBottom (14));
     graph.setBounds (area);
