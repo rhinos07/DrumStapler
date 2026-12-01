@@ -451,7 +451,12 @@ void DrumStaplerProcessor::handleNoteOn (int note, int velocity)
 
     VoiceSetup setup;
     buildVoiceSetup (note, velocity, setup);
-    target->start (note, setup, (juce::uint32) random.nextInt());
+    auto voiceSeed = (juce::uint32) random.nextInt();
+#if DRUMSTAPLER_HEADLESS_TEST
+    if (useTestSeed)
+        voiceSeed = testVoiceSeed;
+#endif
+    target->start (note, setup, voiceSeed);
     target->setAge (++voiceCounter);
     scopeRestart = true;
 }

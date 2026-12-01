@@ -559,11 +559,274 @@ int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
               << ", silent (< -40 dB) " << silent << ", peak above +6 dB " << loud << ", missing files " << missing << std::endl;
     return failed + notFinite;
 }
+// Renders presets in a repeatable way, to compare two versions of the plugin.
+// Usage: DrumStaplerTest --render <stacker folder> <list.txt> <output folder> [--no-wav]
+// The list has one preset path per line (.dspreset or .sk). Each render uses a new processor, 48 kHz,
+// blocks of 512 samples and a fixed random seed. There are two renders for each preset:
+//   single: note 60, velocity 110, 8 s
+//   double: note 60 (velocity 110), then note 67 (velocity 70) after 0.25 s, 3 s
+// renders.csv has a hash of the samples (exact comparison), the peak and the RMS level. The WAV files
+// have 32-bit float samples without any change.
+int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, const juce::File& outDir, bool writeWav)
+{
+    const double sr = 48000.0;
+    const int blockSize = 512;
+    outDir.createDirectory();
+
+    auto renderOne = [&] (const juce::File& file, bool twoNotes, juce::AudioBuffer<float>& out)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        if (p->getStackerFolder() != stackerFolder)
+            p->setStackerFolder (stackerFolder);
+        if (! p->loadPresetFile (file))
+            return false;
+
+        // The convolution loads the impulse on a background thread and then fades to it. It takes the
+        // impulse over only while it processes audio, so process silence until this is done.
+        if (p->getImpulseFile().existsAsFile() && p->apvts.getRawParameterValue (ids::pRoomMix)->load() > 0.001f)
+            for (int i = 0; i < 60; ++i)
+            {
+                juce::Thread::sleep (10);
+                renderNotes (*p, sr, blockSize, (double) blockSize / sr, {});
+            }
+
+        p->setTestSeed (12345);
+        if (! twoNotes)
+        {
+            out = renderNotes (*p, sr, blockSize, 8.0, { 0.0 }, 110, 60);
+            return true;
+        }
+        const double first = 12000.0 / sr;      // 0.25 s
+        const auto a = renderNotes (*p, sr, blockSize, first, { 0.0 }, 110, 60);
+        const auto b = renderNotes (*p, sr, blockSize, 3.0 - first, { 0.0 }, 70, 67);
+        out.setSize (2, a.getNumSamples() + b.getNumSamples());
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            out.copyFrom (ch, 0, a, ch, 0, a.getNumSamples());
+            out.copyFrom (ch, a.getNumSamples(), b, ch, 0, b.getNumSamples());
+        }
+        return true;
+    };
+
+    juce::StringArray lines;
+    lines.addLines (listFile.loadFileAsString());
+    lines.trim();
+    lines.removeEmptyStrings();
+
+    juce::String csv = "preset;pattern;loaded;finite;hash;peak_db;rms_db\n";
+    int failed = 0, number = 0;
+    for (const auto& line : lines)
+    {
+        const juce::File file (line);
+        ++number;
+        for (const bool twoNotes : { false, true })
+        {
+            juce::AudioBuffer<float> out (2, 1);
+            out.clear();
+            const bool ok = renderOne (file, twoNotes, out);
+            const auto stats = analyse (out);
+
+            // FNV-1a hash of the exact sample values
+            juce::uint64 hash = 14695981039346656037ull;
+            double sum = 0.0;
+            for (int ch = 0; ch < out.getNumChannels(); ++ch)
+                for (int i = 0; i < out.getNumSamples(); ++i)
+                {
+                    const float v = out.getSample (ch, i);
+                    sum += (double) v * (double) v;
+                    const auto* bytes = reinterpret_cast<const unsigned char*> (&v);
+                    for (size_t b = 0; b < sizeof (v); ++b)
+                        hash = (hash ^ bytes[b]) * 1099511628211ull;
+                }
+            const auto rms = (float) std::sqrt (sum / (2.0 * out.getNumSamples()));
+            const juce::String pattern (twoNotes ? "double" : "single");
+            failed += ok && stats.finite ? 0 : 1;
+            csv << line.replaceCharacter (';', ',') << ";" << pattern << ";" << (ok ? 1 : 0) << ";" << (stats.finite ? 1 : 0) << ";"
+                << juce::String::toHexString ((juce::int64) hash) << ";" << juce::String (juce::Decibels::gainToDecibels (stats.peak, -120.0f), 3)
+                << ";" << juce::String (juce::Decibels::gainToDecibels (rms, -120.0f), 3) << "\n";
+
+            if (writeWav && ok)
+            {
+                const auto name = juce::String (number).paddedLeft ('0', 3) + " " + file.getFileNameWithoutExtension() + " " + pattern + ".wav";
+                const auto wavFile = outDir.getChildFile (juce::File::createLegalFileName (name));
+                wavFile.deleteFile();
+                std::unique_ptr<juce::OutputStream> stream (wavFile.createOutputStream());
+                juce::WavAudioFormat wav;
+                const auto options = juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                         .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+                std::unique_ptr<juce::AudioFormatWriter> writer;
+                if (stream != nullptr)
+                    writer = wav.createWriterFor (stream, options);
+                if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (out, 0, out.getNumSamples()))
+                    ++failed;
+            }
+        }
+    }
+    if (! outDir.getChildFile ("renders.csv").replaceWithText (csv))
+        ++failed;
+    std::cout << "presets " << lines.size() << ", renders " << 2 * lines.size() << ", failed " << failed << std::endl;
+    return failed == 0 && ! lines.isEmpty() ? 0 : 1;
+}
+
+// Saves DrumStapler presets that use the functions which the new user interface moves.
+// Usage: DrumStaplerTest --make-presets <folder>
+int makeComparisonPresets (const juce::File& folder)
+{
+    const auto samples = folder.getChildFile ("samples");
+    samples.createDirectory();
+    const auto kick = writeTestSample (samples, "kick.wav", 60.0f, 0.25f, false);
+    const auto snare = writeTestSample (samples, "snare.wav", 190.0f, 0.12f, true);
+    const auto tone = writeTestSample (samples, "tone.wav", 330.0f, 2.0f, false);
+    const auto impulse = writeTestImpulse (samples);
+
+    // A sample of 6 s that stays loud: it shows where the simple envelope ends.
+    const auto longTone = samples.getChildFile ("long.wav");
+    {
+        juce::AudioBuffer<float> b (1, 6 * 44100);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            b.setSample (0, i, 0.5f * std::sin (juce::MathConstants<float>::twoPi * 220.0f * (float) i / 44100.0f));
+        if (! DrumStaplerProcessor::writeWavFile (b, 44100.0, longTone))
+            return 1;
+    }
+
+    using Values = std::vector<std::pair<juce::String, float>>;
+    int failed = 0;
+    auto save = [&] (const juce::String& name, const std::array<juce::File, numSampleLayers>& files, const Values& values,
+                     const std::function<void (DrumStaplerProcessor&)>& edit)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        for (int i = 0; i < numSampleLayers; ++i)
+            if (files[(size_t) i] != juce::File() && ! p->loadSampleIntoLayer (i, files[(size_t) i]))
+                ++failed;
+        for (const auto& [id, v] : values)
+        {
+            if (p->apvts.getParameter (id) == nullptr)
+            {
+                std::cout << "unknown parameter " << id << std::endl;
+                ++failed;
+                continue;
+            }
+            setParam (*p, id, v);
+        }
+        if (edit != nullptr)
+            edit (*p);
+        if (! p->savePresetFile (folder.getChildFile (name + ".dspreset")))
+            ++failed;
+    };
+    auto c = [] (int ch, const juce::String& id) { return channelId (ch, id); };
+    const int sy = synthChannel;
+
+    // Multi-point envelopes: amp and pitch with curves
+    EnvelopeSet shapes;
+    for (size_t ch = 0; ch < (size_t) numChannels; ++ch)
+    {
+        auto& amp = shapes.amp[ch];
+        amp.on = true;
+        amp.lengthMs = 300.0f + 150.0f * (float) ch;
+        amp.shape.numPoints = 4;
+        amp.shape.level = { 0.2f, 1.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        amp.shape.pos   = { 0.0f, 0.05f, 0.4f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        amp.shape.curve[1] = 0.3f;
+        amp.shape.curve[2] = 0.7f;
+        auto& pitch = shapes.pitch[ch];
+        pitch.on = true;
+        pitch.lengthMs = 200.0f;
+        pitch.shape.numPoints = 3;
+        pitch.shape.level = { 12.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        pitch.shape.pos   = { 0.0f, 0.3f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        pitch.shape.curve[0] = 0.3f;
+    }
+    auto useShapes = [&shapes] (DrumStaplerProcessor& p) { p.setEnvelopes (shapes); };
+    auto onlyPart = [&shapes] (bool amp, bool pitch)
+    {
+        return [&shapes, amp, pitch] (DrumStaplerProcessor& p)
+        {
+            auto e = shapes;
+            for (size_t ch = 0; ch < (size_t) numChannels; ++ch)
+            {
+                e.amp[ch].on = amp;
+                e.pitch[ch].on = pitch;
+            }
+            p.setEnvelopes (e);
+        };
+    };
+    const Values synth { { ids::synOn, 1.0f }, { ids::synStartFreq, 400.0f }, { ids::synEndFreq, 52.0f }, { ids::synPitchDecay, 60.0f },
+                         { ids::synAttack, 3.0f }, { ids::synDecay, 700.0f }, { ids::synClick, 0.4f }, { ids::synDrive, 0.3f } };
+    auto plus = [] (Values base, const Values& more) { base.insert (base.end(), more.begin(), more.end()); return base; };
+    const std::array<juce::File, numSampleLayers> three { kick, snare, tone }, none {};
+
+    save ("01 defaults", three, {}, nullptr);
+    save ("02 simple amp", three, { { c (0, ids::attack), 20.0f }, { c (0, ids::hold), 50.0f }, { c (0, ids::decay), 300.0f },
+                                    { c (1, ids::attack), 5.0f }, { c (1, ids::hold), 0.0f }, { c (1, ids::decay), 80.0f },
+                                    { c (2, ids::hold), 400.0f }, { c (2, ids::decay), 900.0f } }, nullptr);
+    save ("03 simple amp long sample", { longTone, juce::File(), juce::File() },
+          { { c (0, ids::hold), 3000.0f }, { c (0, ids::decay), 1000.0f } }, nullptr);
+    save ("04 shape amp and pitch", three, synth, useShapes);
+    save ("05 shape amp only", three, synth, onlyPart (true, false));
+    save ("06 shape pitch only", three, synth, onlyPart (false, true));
+    save ("07 shapes stored but off", three, synth, onlyPart (false, false));
+    save ("08 synth sweep", none, synth, nullptr);
+    save ("09 synth triangle and shape", none, plus (synth, { { ids::synWave, 1.0f }, { ids::synTune, 5.0f } }), useShapes);
+    save ("10 synth noise", none, plus (synth, { { ids::synOsc, 0.3f }, { ids::synNoise, 0.8f }, { ids::synNoiseDecay, 250.0f },
+                                                  { ids::synNoiseMode, 2.0f }, { ids::synNoiseTone, 3000.0f } }), nullptr);
+    save ("11 synth noise and shape", none, plus (synth, { { ids::synNoise, 0.8f }, { ids::synNoiseMode, 0.0f } }), useShapes);
+    save ("12 sample controls", three,
+          { { c (0, ids::start), 30.0f }, { c (1, ids::reverse), 1.0f }, { c (2, ids::offset), 40.0f }, { c (0, ids::pan), -0.6f },
+            { c (1, ids::pan), 0.6f }, { c (0, ids::tune), 5.0f }, { c (1, ids::fine), 37.0f }, { c (2, ids::velSens), 0.0f },
+            { c (0, ids::velSens), 1.0f }, { c (1, ids::gain), -9.0f } }, nullptr);
+    save ("13 filters", three, plus (synth, { { c (0, ids::filterOn), 1.0f }, { c (0, ids::highCut), 900.0f }, { c (0, ids::highRes), 3.0f },
+                                              { c (1, ids::filterOn), 1.0f }, { c (1, ids::lowCut), 1500.0f }, { c (1, ids::lowRes), 2.0f },
+                                              { c (sy, ids::filterOn), 1.0f }, { c (sy, ids::highCut), 500.0f } }), nullptr);
+    save ("14 eq and clip", three,
+          plus (synth, { { c (0, ids::eqOn), 1.0f }, { c (0, ids::eq1Gain), 8.0f }, { c (0, ids::eq2Gain), -6.0f },
+                         { c (1, ids::eqOn), 1.0f }, { c (1, ids::eq1Mode), 2.0f }, { c (1, ids::eq1Freq), 800.0f }, { c (1, ids::eq1Gain), 10.0f },
+                         { c (1, ids::eq1Q), 4.0f }, { c (1, ids::clipOn), 1.0f }, { c (1, ids::clipDrive), 0.6f }, { c (1, ids::clipModel), 1.0f },
+                         { c (2, ids::clipOn), 1.0f }, { c (2, ids::clipDrive), 0.5f }, { c (2, ids::clipModel), 2.0f },
+                         { c (2, ids::clipFilterMode), 1.0f }, { c (2, ids::clipCutoff), 1500.0f }, { c (2, ids::clipPost), 1.0f }, { c (2, ids::clipMix), 0.7f },
+                         { c (sy, ids::clipOn), 1.0f }, { c (sy, ids::clipDrive), 0.4f }, { c (sy, ids::clipFilterMode), 3.0f },
+                         { c (sy, ids::clipCutoff), 80.0f } }), nullptr);
+    save ("15 macros", three, plus (synth, { { macroId (0), 0.7f }, { macroId (1), 0.3f }, { macroId (2), 0.9f }, { macroId (3), 0.5f },
+                                             { c (0, ids::eqOn), 1.0f }, { c (1, ids::clipOn), 1.0f }, { c (2, ids::filterOn), 1.0f } }),
+          [] (DrumStaplerProcessor& p)
+          {
+              ModSlots slots;
+              slots.add ({ 0, 0, ModTarget::eq2Gain, 0.8f, true });
+              slots.add ({ 1, 1, ModTarget::clipDrive, 0.9f, false });
+              slots.add ({ 2, 2, ModTarget::highCut, -0.5f, false });
+              slots.add ({ 3, synthChannel, ModTarget::tune, 0.25f, false });
+              p.setModSlots (slots);
+              p.setMacroName (0, "Tone");
+          });
+    save ("16 master effects", three,
+          plus (synth, { { ids::fxDrive, 0.5f }, { ids::fxDriveMix, 0.7f }, { ids::fxLow, 4.0f }, { ids::fxMid, -5.0f }, { ids::fxMidFreq, 700.0f },
+                         { ids::fxHigh, 3.0f }, { ids::fxCompThr, -24.0f }, { ids::fxCompRatio, 6.0f }, { ids::fxCompAtk, 5.0f },
+                         { ids::fxCompRel, 90.0f }, { ids::fxCompMakeup, 5.0f }, { ids::fxCompMix, 0.8f }, { ids::outGain, -4.0f } }), nullptr);
+    save ("17 delay, room and ducking", three,
+          { { ids::pDelaySync, 5.0f }, { ids::pDelayFb, 0.5f }, { ids::pDelayTone, 3000.0f }, { ids::pDelayMix, 0.4f }, { ids::pDuck, 0.7f },
+            { ids::pDuckRel, 200.0f }, { ids::pRoomSize, 0.6f }, { ids::pRoomDamp, 0.3f }, { ids::pRoomMix, 0.4f } }, nullptr);
+    save ("18 impulse response", three, { { ids::pRoomMix, 0.6f }, { ids::pDuck, 0.0f } },
+          [&impulse, &failed] (DrumStaplerProcessor& p) { if (! p.loadImpulse (impulse)) ++failed; });
+    save ("19 no choke, key tracking", three, plus (synth, { { ids::choke, 0.0f }, { c (0, ids::channelKeyTrack), 1.0f },
+                                                             { c (sy, ids::channelKeyTrack), 1.0f }, { ids::rootNote, 57.0f } }), nullptr);
+    save ("20 mute and solo", three, plus (synth, { { c (0, ids::mute), 1.0f }, { c (1, ids::solo), 1.0f }, { c (sy, ids::solo), 1.0f } }), nullptr);
+    save ("90 random scatter", three, plus (synth, { { ids::scTime, 30.0f }, { ids::scSpread, 0.5f }, { ids::scGain, 6.0f }, { ids::scPitch, 50.0f } }), nullptr);
+
+    std::cout << "presets saved, errors: " << failed << std::endl;
+    return failed == 0 ? 0 : 1;
+}
 } // namespace
 
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
+
+    auto fileArg = [&] (int i) { return juce::File (juce::String::fromUTF8 (argv[i])); };
+    if (argc > 4 && juce::String (argv[1]) == "--render")
+        return renderPresets (fileArg (2), fileArg (3), fileArg (4), ! (argc > 5 && juce::String (argv[5]) == "--no-wav"));
+    if (argc > 2 && juce::String (argv[1]) == "--make-presets")
+        return makeComparisonPresets (fileArg (2));
 
     if (argc > 3 && juce::String (argv[1]) == "--scan")
         return scanPresets (juce::File (juce::String::fromUTF8 (argv[2])), juce::File (juce::String::fromUTF8 (argv[3])));

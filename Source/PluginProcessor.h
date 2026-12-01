@@ -99,6 +99,18 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+#if DRUMSTAPLER_HEADLESS_TEST
+    // Only in the test program: fixed random values, so that two renders are equal sample by sample.
+    // Each note gets the same noise seed. It does not depend on how many random values the rest
+    // of the code uses.
+    void setTestSeed (juce::int64 seed)
+    {
+        random.setSeed (seed);
+        testVoiceSeed = (juce::uint32) seed;
+        useTestSeed = true;
+    }
+#endif
+
 private:
     void timerCallback() override;
     void handleNoteOn (int note, int velocity);
@@ -141,6 +153,10 @@ private:
     std::array<ds::DrumVoice, ds::maxVoices> voices;
     juce::uint64 voiceCounter = 0;
     juce::Random random;
+#if DRUMSTAPLER_HEADLESS_TEST
+    juce::uint32 testVoiceSeed = 0;
+    bool useTestSeed = false;
+#endif
     ds::FxChain fx;
     double currentSampleRate = 44100.0;
     int preparedBlockSize = 512;
