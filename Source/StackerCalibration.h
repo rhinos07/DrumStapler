@@ -69,6 +69,29 @@ inline int clipFilterMode (float x) { return std::clamp ((int) std::lround (clam
 // known. The range is split into three parts: tube, soft clip, fold.
 inline int clipModel (float x) { return std::clamp ((int) (clamp01 (x) * 2.999f), 0, 2); }
 
+// ESTIMATE. Noise filter of the synth: 4 steps, taken as low pass, band pass, high pass; the 4th
+// step is read as band pass.
+inline int noiseFilterMode (float x)
+{
+    const int step = (int) std::lround (clamp01 (x) * 3.0f);
+    return step == 3 ? 1 : step;
+}
+
+// Modulation matrix.
+// VERIFIED by the macro names of the factory presets: 'Source' 0.4 / 0.5 / 0.6 / 0.7 are the macros 1-4.
+inline int modMacroIndex (float source)
+{
+    const int s = (int) std::lround (clamp01 (source) * 30.0f);
+    return (s == 12 || s == 15 || s == 18 || s == 21) ? (s - 12) / 3 : -1;
+}
+
+// Target number ('Target' * 27) and channel ('Layer' * 5; 3 = synth).
+inline int modTargetIndex (float target) { return (int) std::lround (clamp01 (target) * 27.0f); }
+inline int modChannel (float layer) { return (int) std::lround (clamp01 (layer) * 5.0f); }
+
+// ESTIMATE. 'Depth' 0.5 = none; 0 and 1 = the full range of the parameter down and up.
+inline float modAmount (float depth) { return (clamp01 (depth) - 0.5f) * 2.0f; }
+
 // ESTIMATE. Scatter: 'ScatterTimeRange' * 100 ms is the time of position 1.
 inline float scatterRangeMs (float timeRange) { return clamp01 (timeRange) * 100.0f; }
 } // namespace ds::stacker

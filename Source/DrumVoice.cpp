@@ -149,9 +149,11 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
         y.pitchEnvStep = 1.0f / (float) envSamples (y.setup.pitchEnv, sampleRate);
         y.random.setSeed ((juce::int64) seed);
         y.noiseFilter.reset();
-        y.noiseFilter.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
+        y.noiseFilter.setType (y.setup.noiseMode == 0 ? juce::dsp::StateVariableTPTFilterType::lowpass
+                               : y.setup.noiseMode == 2 ? juce::dsp::StateVariableTPTFilterType::highpass
+                                                        : juce::dsp::StateVariableTPTFilterType::bandpass);
         y.noiseFilter.setCutoffFrequency (juce::jlimit (20.0f, nyquistLimit, y.setup.noiseTone));
-        y.noiseFilter.setResonance (0.9f);
+        y.noiseFilter.setResonance (y.setup.noiseMode == 1 ? 0.9f : 0.707f);
         y.filter.start (y.setup.filter, sampleRate);
         y.fx.start (y.setup.fx, sampleRate);
         active = true;
@@ -363,14 +365,15 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
             y.ampEnv *= y.ampDecayCoef;
         }
 
-        float body = osc * amp;
+        float body = osc * amp * p.oscLevel;
 
         // Noise (snare wires, hats)
         float noise = 0.0f;
         if (p.noise > 0.0f)
         {
             const float white = y.random.nextFloat() * 2.0f - 1.0f;
-            noise = y.noiseFilter.processSample (0, white) * y.noiseEnv * p.noise * 2.0f;
+            // With a multi-point amp envelope the noise follows it; else it has its own decay.
+            noise = y.noiseFilter.processSample (0, white) * (customAmp ? amp : y.noiseEnv) * p.noise * 2.0f;
             y.noiseEnv *= y.noiseCoef;
         }
 

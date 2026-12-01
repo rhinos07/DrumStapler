@@ -955,9 +955,12 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
         Row { "Mix",       all4 (ids::clipMix) } }), true);
     envelopePage = new EnvelopePage (p);
     tabs.addTab ("ENV", tabColour, envelopePage, true);
+    macroPage = new MacroPage (p);
+    tabs.addTab ("MACRO", tabColour, macroPage, true);
     tabs.addTab ("SYNTH", tabColour, new KnobPage (p, {
-        { ids::synNoise, "Noise" }, { ids::synNoiseDecay, "Noise Decay" }, { ids::synNoiseTone, "Noise Tone" },
-        { ids::synClick, "Click" }, { ids::synDrive, "Drive" } }, 5), true);
+        { ids::synOsc, "Osc" }, { ids::synNoise, "Noise" }, { ids::synNoiseDecay, "Noise Decay" },
+        { ids::synNoiseMode, "Noise Filter" }, { ids::synNoiseTone, "Noise Tone" },
+        { ids::synClick, "Click" }, { ids::synDrive, "Drive" } }, 7), true);
     tabs.addTab ("SCATTER", tabColour, new KnobPage (p, {
         { ids::scTime, "Time" }, { ids::scSpread, "Spread" }, { ids::scGain, "Level" }, { ids::scPitch, "Pitch" } }, 4), true);
     tabs.addTab ("FX", tabColour, new KnobPage (p, {
@@ -1141,6 +1144,7 @@ void DrumStaplerEditor::refreshAll()
     for (auto* s : strips)
         s->refresh();
     envelopePage->refresh();
+    macroPage->refresh();
     pumpPage->refresh();
     globalPage->refresh();
     presetLabel.setText (processor.getPresetName().toUpperCase(), juce::dontSendNotification);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "EnvelopeEditor.h"
+#include "MacroPage.h"
 #include "PluginProcessor.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -263,6 +264,7 @@ private:
     juce::OwnedArray<ds::ui::FilterStrip> filters;
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
     ds::ui::EnvelopePage* envelopePage = nullptr;
+    ds::ui::MacroPage* macroPage = nullptr;
     ds::ui::PumpPage* pumpPage = nullptr;
     ds::ui::GlobalPage* globalPage = nullptr;
 

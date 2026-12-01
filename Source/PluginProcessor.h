@@ -2,6 +2,7 @@
 
 #include "DrumVoice.h"
 #include "FxChain.h"
+#include "Modulation.h"
 #include "Parameters.h"
 #include "SampleData.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -49,6 +50,12 @@ public:
     // Multi-point amp and pitch envelopes. They are part of the state, not host parameters.
     ds::EnvelopeSet getEnvelopes() const;
     void setEnvelopes (const ds::EnvelopeSet& set);
+
+    // Macro assignments and macro names. They are part of the state, not host parameters.
+    ds::ModSlots getModSlots() const;
+    void setModSlots (const ds::ModSlots& slots);
+    juce::String getMacroName (int macro) const;
+    void setMacroName (int macro, const juce::String& name);
 
     // Impulse response for the room (call from the message thread)
     bool loadImpulse (const juce::File& file);
@@ -128,6 +135,8 @@ private:
 
     mutable juce::SpinLock envelopeLock;
     ds::EnvelopeSet envelopes;
+    ds::ModSlots modSlots;                      // guarded by envelopeLock
+    std::array<juce::String, ds::numMacros> macroNames { "Macro 1", "Macro 2", "Macro 3", "Macro 4" };
 
     std::array<ds::DrumVoice, ds::maxVoices> voices;
     juce::uint64 voiceCounter = 0;

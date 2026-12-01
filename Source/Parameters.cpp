@@ -7,7 +7,9 @@ juce::String layerId (int layerIndex, const juce::String& id) { return layerPref
 
 juce::String channelPrefix (int channel) { return channel == synthChannel ? juce::String ("S_") : layerPrefix (channel); }
 juce::String channelId (int channel, const juce::String& id) { return channelPrefix (channel) + id; }
+juce::String macroId (int macro) { return "MAC_" + juce::String (macro + 1); }
 juce::StringArray waveNames()       { return { "Sine", "Triangle", "Soft Square" }; }
+juce::StringArray noiseModeNames()  { return { "Low Pass", "Band Pass", "High Pass" }; }
 juce::StringArray eqModeNames()     { return { "Low Shelf", "High Shelf", "Peak" }; }
 juce::StringArray clipModelNames()  { return { "Tube", "Soft Clip", "Fold" }; }
 juce::StringArray clipFilterModeNames() { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
@@ -117,6 +119,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat  (layout, ids::synNoise,      "Synth Noise", Range (0.0f, 1.0f, 0.01f), 0.0f);
     addFloat  (layout, ids::synNoiseDecay, "Synth Noise Decay", skewed (1.0f, 1000.0f, 100.0f), 120.0f, "ms");
     addFloat  (layout, ids::synNoiseTone,  "Synth Noise Tone", skewed (200.0f, 16000.0f, 3000.0f), 4000.0f, "Hz");
+    addChoice (layout, ids::synNoiseMode,  "Synth Noise Filter", noiseModeNames(), 1);
+    addFloat  (layout, ids::synOsc,        "Synth Osc Level", Range (0.0f, 1.0f, 0.01f), 1.0f);
     addFloat  (layout, ids::synClick,      "Synth Click", Range (0.0f, 1.0f, 0.01f), 0.2f);
     addFloat  (layout, ids::synDrive,      "Synth Drive", Range (0.0f, 1.0f, 0.01f), 0.1f);
     addFloat  (layout, ids::synVelSens,    "Synth Velocity", Range (0.0f, 1.0f, 0.01f), 0.7f);
@@ -149,6 +153,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat  (layout, ids::pRoomSize,  "Room Size", Range (0.0f, 1.0f, 0.01f), 0.3f);
     addFloat  (layout, ids::pRoomDamp,  "Room Damping", Range (0.0f, 1.0f, 0.01f), 0.5f);
     addFloat  (layout, ids::pRoomMix,   "Room Mix", Range (0.0f, 1.0f, 0.01f), 0.0f);
+
+    for (int m = 0; m < 4; ++m)
+        addFloat (layout, macroId (m), "Macro " + juce::String (m + 1), Range (0.0f, 1.0f, 0.001f), 0.0f);
 
     addFloat (layout, ids::outGain,  "Output", Range (-36.0f, 12.0f, 0.1f), 0.0f, "dB");
     addBool  (layout, ids::choke,    "Choke", true);

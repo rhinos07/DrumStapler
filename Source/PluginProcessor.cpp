@@ -14,6 +14,24 @@ namespace
     const juce::Identifier envMsProp ("ms");
     const juce::Identifier envPointsProp ("points");
 
+    const juce::Identifier macrosTag ("Macros");
+    const juce::Identifier slotTag ("Slot");
+    const juce::Identifier slotMacroProp ("macro");
+    const juce::Identifier slotChannelProp ("channel");
+    const juce::Identifier slotTargetProp ("target");
+    const juce::Identifier slotAmountProp ("amount");
+    const juce::Identifier slotBipolarProp ("bipolar");
+
+    juce::Identifier macroNameProp (int macro) { return juce::Identifier ("name" + juce::String (macro + 1)); }
+
+    ModTarget modTargetFromId (const juce::String& id)
+    {
+        for (int t = 0; t < (int) ModTarget::count; ++t)
+            if (id == modTargetId ((ModTarget) t))
+                return (ModTarget) t;
+        return ModTarget::none;
+    }
+
     juce::Identifier envelopeTag (bool pitch, int channel)
     {
         return juce::Identifier ((pitch ? "Pitch" : "Amp") + juce::String (channel + 1));
@@ -211,6 +229,34 @@ void DrumStaplerProcessor::setEnvelopes (const EnvelopeSet& set)
     sendChangeMessage();
 }
 
+ModSlots DrumStaplerProcessor::getModSlots() const
+{
+    const juce::SpinLock::ScopedLockType sl (envelopeLock);
+    return modSlots;
+}
+
+void DrumStaplerProcessor::setModSlots (const ModSlots& slots)
+{
+    {
+        const juce::SpinLock::ScopedLockType sl (envelopeLock);
+        modSlots = slots;
+        modSlots.num = juce::jlimit (0, maxModSlots, modSlots.num);
+    }
+    sendChangeMessage();
+}
+
+juce::String DrumStaplerProcessor::getMacroName (int macro) const
+{
+    return macroNames[(size_t) juce::jlimit (0, numMacros - 1, macro)];
+}
+
+void DrumStaplerProcessor::setMacroName (int macro, const juce::String& name)
+{
+    macroNames[(size_t) juce::jlimit (0, numMacros - 1, macro)] = name.trim().isEmpty() ? "Macro " + juce::String (macro + 1)
+                                                                                         : name.trim();
+    sendChangeMessage();
+}
+
 void DrumStaplerProcessor::setLibraryFolder (const juce::File& folder)
 {
     libraryFolder = folder;
@@ -254,6 +300,8 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     const float scSpread = param (ids::scSpread);
     constexpr int numAllLayers = numSampleLayers + 1;
     const auto envs = getEnvelopes();
+    const auto mod = evaluateMacros (getModSlots(), { param (macroId (0)), param (macroId (1)),
+                                                      param (macroId (2)), param (macroId (3)) });
 
     // Scatter: each layer gets a time offset. 'Spread' blends from random (0) to an ordered roll (1).
     auto scatterDelayMs = [&] (int layerIndex)
@@ -284,9 +332,9 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     {
         ChannelFilterSetup f;
         f.on = param (channelId (ch, ids::filterOn)) > 0.5f;
-        f.lowCut = param (channelId (ch, ids::lowCut));
+        f.lowCut = mod.frequency (ch, ModTarget::lowCut, param (channelId (ch, ids::lowCut)));
         f.lowRes = param (channelId (ch, ids::lowRes));
-        f.highCut = param (channelId (ch, ids::highCut));
+        f.highCut = mod.frequency (ch, ModTarget::highCut, param (channelId (ch, ids::highCut)));
         f.highRes = param (channelId (ch, ids::highRes));
         return f;
     };
@@ -296,17 +344,17 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         LayerFxSetup f;
         f.eqOn = param (channelId (ch, ids::eqOn)) > 0.5f;
         f.bands[0] = { (EqMode) (int) param (channelId (ch, ids::eq1Mode)), param (channelId (ch, ids::eq1Freq)),
-                       param (channelId (ch, ids::eq1Gain)), param (channelId (ch, ids::eq1Q)) };
+                       mod.gainDb (ch, ModTarget::eq1Gain, param (channelId (ch, ids::eq1Gain))), param (channelId (ch, ids::eq1Q)) };
         f.bands[1] = { (EqMode) (int) param (channelId (ch, ids::eq2Mode)), param (channelId (ch, ids::eq2Freq)),
-                       param (channelId (ch, ids::eq2Gain)), param (channelId (ch, ids::eq2Q)) };
+                       mod.gainDb (ch, ModTarget::eq2Gain, param (channelId (ch, ids::eq2Gain))), param (channelId (ch, ids::eq2Q)) };
         f.clipOn = param (channelId (ch, ids::clipOn)) > 0.5f;
-        f.drive = param (channelId (ch, ids::clipDrive));
+        f.drive = mod.unit (ch, ModTarget::clipDrive, param (channelId (ch, ids::clipDrive)));
         f.model = (ClipModel) (int) param (channelId (ch, ids::clipModel));
         f.filterMode = (ClipFilterMode) (int) param (channelId (ch, ids::clipFilterMode));
-        f.cutoff = param (channelId (ch, ids::clipCutoff));
-        f.resonance = param (channelId (ch, ids::clipRes));
+        f.cutoff = mod.frequency (ch, ModTarget::clipCutoff, param (channelId (ch, ids::clipCutoff)));
+        f.resonance = mod.resonance (ch, ModTarget::clipResonance, param (channelId (ch, ids::clipRes)));
         f.filterPost = param (channelId (ch, ids::clipPost)) > 0.5f;
-        f.mix = param (channelId (ch, ids::clipMix));
+        f.mix = mod.unit (ch, ModTarget::clipMix, param (channelId (ch, ids::clipMix)));
         return f;
     };
 
@@ -331,7 +379,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
                            * velGain * scatterGain();
         panGains (param (layerId (i, ids::pan)), gain, L.gainL, L.gainR);
 
-        const float semis = param (layerId (i, ids::tune)) + (param (layerId (i, ids::fine)) + scatterCents()) / 100.0f + keySemis;
+        const float semis = mod.semitones (i, param (layerId (i, ids::tune))) + (param (layerId (i, ids::fine)) + scatterCents()) / 100.0f + keySemis;
         L.rate = (L.data->sampleRate / sr) * std::pow (2.0, (double) semis / 12.0);
         L.startPos = param (layerId (i, ids::start)) * 0.001 * L.data->sampleRate;
         L.delaySamples = msToSamples (param (layerId (i, ids::offset)) + scatterDelayMs (i), sr);
@@ -355,7 +403,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         const float gain = juce::Decibels::decibelsToGain (param (ids::synGain), -60.0f) * velGain * scatterGain();
         panGains (param (ids::synPan), gain, S.gainL, S.gainR);
 
-        const float pitchFactor = std::pow (2.0f, (param (ids::synTune) + keySemis + scatterCents() / 100.0f) / 12.0f);
+        const float pitchFactor = std::pow (2.0f, (mod.semitones (synthChannel, param (ids::synTune)) + keySemis + scatterCents() / 100.0f) / 12.0f);
         S.wave = (int) param (ids::synWave);
         S.startFreq = param (ids::synStartFreq) * pitchFactor;
         S.endFreq = param (ids::synEndFreq) * pitchFactor;
@@ -364,9 +412,11 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.decaySamples = juce::jmax (1, msToSamples (param (ids::synDecay), sr));
         S.noise = param (ids::synNoise);
         S.noiseDecaySamples = (float) juce::jmax (1, msToSamples (param (ids::synNoiseDecay), sr));
-        S.noiseTone = param (ids::synNoiseTone);
-        S.click = param (ids::synClick);
-        S.drive = param (ids::synDrive);
+        S.noiseMode = (int) param (ids::synNoiseMode);
+        S.oscLevel = param (ids::synOsc);
+        S.noiseTone = mod.frequency (synthChannel, ModTarget::noiseTone, param (ids::synNoiseTone));
+        S.click = mod.unit (synthChannel, ModTarget::synthClick, param (ids::synClick));
+        S.drive = mod.unit (synthChannel, ModTarget::synthDrive, param (ids::synDrive));
         S.delaySamples = msToSamples (param (ids::synOffset) + scatterDelayMs (numSampleLayers), sr);
         S.filter = filterSetup (synthChannel);
         S.ampEnv = envs.amp[(size_t) synthChannel];
@@ -565,6 +615,24 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     }
     state.appendChild (envTree, nullptr);
 
+    state.removeChild (state.getChildWithName (macrosTag), nullptr);
+    juce::ValueTree macroTree (macrosTag);
+    for (int m = 0; m < numMacros; ++m)
+        macroTree.setProperty (macroNameProp (m), macroNames[(size_t) m], nullptr);
+    const auto slots = getModSlots();
+    for (int i = 0; i < slots.num; ++i)
+    {
+        const auto& s = slots.slots[(size_t) i];
+        juce::ValueTree t (slotTag);
+        t.setProperty (slotMacroProp, s.macro, nullptr);
+        t.setProperty (slotChannelProp, s.channel, nullptr);
+        t.setProperty (slotTargetProp, juce::String (modTargetId (s.target)), nullptr);
+        t.setProperty (slotAmountProp, s.amount, nullptr);
+        t.setProperty (slotBipolarProp, s.bipolar, nullptr);
+        macroTree.appendChild (t, nullptr);
+    }
+    state.appendChild (macroTree, nullptr);
+
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -589,6 +657,26 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
         envs.pitch[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (true, ch)));
     }
     setEnvelopes (envs);
+
+    // States without macros (older version): default names, no assignments.
+    const auto macroTree = state.getChildWithName (macrosTag);
+    state.removeChild (macroTree, nullptr);
+    ModSlots slots;
+    for (int m = 0; m < numMacros; ++m)
+        macroNames[(size_t) m] = macroTree.getProperty (macroNameProp (m), "Macro " + juce::String (m + 1)).toString();
+    for (const auto& t : macroTree)
+    {
+        if (! t.hasType (slotTag))
+            continue;
+        ModSlot s;
+        s.macro = juce::jlimit (0, numMacros - 1, (int) t.getProperty (slotMacroProp, 0));
+        s.channel = juce::jlimit (0, numChannels - 1, (int) t.getProperty (slotChannelProp, 0));
+        s.target = modTargetFromId (t.getProperty (slotTargetProp).toString());
+        s.amount = juce::jlimit (-1.0f, 1.0f, (float) t.getProperty (slotAmountProp, 0.0f));
+        s.bipolar = (bool) t.getProperty (slotBipolarProp, false);
+        slots.add (s);
+    }
+    setModSlots (slots);
 
     apvts.replaceState (state);
 

@@ -268,22 +268,29 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
     }
 
     //--- Synth layer (index 4)
-    const bool synthOn = sk.on ("SynthActive");
+    // 'SynthActive' is the switch of the oscillator, 'SynthNoiseActive' the switch of the noise.
+    // The synth layer sounds when one of them is on (182 factory presets use the noise alone).
+    const bool oscOn = sk.on ("SynthActive");
+    const bool noiseOn = sk.on ("SynthNoiseActive") && sk.f ("SynthNoiseAmp") > 0.0f;
+    const bool synthOn = oscOn || noiseOn;
     setParamValue (ids::synOn, synthOn ? 1.0f : 0.0f);
     if (synthOn)
     {
         setParamValue (ids::synTune, (float) juce::roundToInt (stacker::transposeSemitones (sk.f ("SynthTranspose", 0.5f))));
         setParamValue (ids::synWave, (float) juce::roundToInt (sk.f ("SynthWaveform") * 2.0f));
-        setParamValue (ids::synClick, sk.f ("SynthClick"));
+        // ESTIMATE: the click belongs to the oscillator and is off with it.
+        setParamValue (ids::synClick, oscOn ? sk.f ("SynthClick") : 0.0f);
+        setParamValue (ids::synOsc, oscOn ? 1.0f : 0.0f);
         setParamValue (ids::synVelSens, sk.f ("Velocity4", 1.0f));
 
         setParamValue (ids::synDrive, sk.f ("SynthDrive"));
         if (sk.on ("LoFiSwitch4") || sk.on ("FlangerSwitch4") || sk.on ("RingModSwitch4"))
             notes.add ("Synth: Digitize, Zero Flanger and Mod Shift are not converted");
 
-        if (sk.on ("SynthNoiseActive"))
+        if (noiseOn)
         {
             setParamValue (ids::synNoise, sk.f ("SynthNoiseAmp"));
+            setParamValue (ids::synNoiseMode, (float) stacker::noiseFilterMode (sk.f ("SynthNoiseFilterMode")));
             setParamValue (ids::synNoiseTone, stacker::frequencyHz (sk.f ("SynthNoiseFilterFreq", 0.6f)));
             setParamValue (ids::synNoiseDecay, envs.amp[(size_t) synthChannel].lengthMs * 0.5f);
         }
@@ -349,16 +356,60 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
     if (sk.on ("GlobalGate"))
         notes.add ("Gate mode is not supported; the sound plays its full length");
 
+    //--- Macros and modulation slots
+    // The target numbers come from the macro names of the factory presets (for example the macros
+    // named "EQ 1" use target 24, "HI-PASS" target 25). Targets 0-7 depend on the kind of layer.
+    auto modTarget = [] (int target, bool synth)
+    {
+        switch (target)
+        {
+            case 0:  return ModTarget::tune;
+            case 2:  return synth ? ModTarget::synthDrive : ModTarget::none;
+            case 3:  return synth ? ModTarget::synthClick : ModTarget::none;
+            case 5:  return synth ? ModTarget::noiseTone : ModTarget::none;
+            case 10: return ModTarget::clipDrive;
+            case 11: return ModTarget::clipCutoff;
+            case 12: return ModTarget::clipResonance;
+            case 13: return ModTarget::clipMix;
+            case 22: return ModTarget::eq1Gain;
+            case 24: return ModTarget::eq2Gain;
+            case 25: return ModTarget::lowCut;
+            case 26: return ModTarget::highCut;
+            default: return ModTarget::none;
+        }
+    };
+
+    for (int m = 0; m < numMacros; ++m)
+    {
+        setParamValue (macroId (m), sk.f ("Macro" + juce::String (m + 1)));
+        setMacroName (m, sk.s ("MacroName" + juce::String (m + 1)));
+    }
+
     // A slot acts when it is on and its depth is not the centre value 0.5.
-    int activeSlots = 0;
+    ModSlots slots;
+    int otherSource = 0, otherTarget = 0;
     for (int slot = 1; slot <= 9; ++slot)
     {
         const auto m = "Mod" + juce::String (slot);
-        if (sk.on (m + "Switch") && std::abs (sk.f (m + "Depth", 0.5f) - 0.5f) > 0.001f)
-            ++activeSlots;
+        if (! sk.on (m + "Switch") || std::abs (sk.f (m + "Depth", 0.5f) - 0.5f) <= 0.001f)
+            continue;
+
+        ModSlot s;
+        s.macro = stacker::modMacroIndex (sk.f (m + "Source"));
+        s.channel = stacker::modChannel (sk.f (m + "Layer"));
+        s.amount = stacker::modAmount (sk.f (m + "Depth", 0.5f));
+        s.bipolar = sk.on (m + "Polarity");
+        if (s.macro < 0)                 { ++otherSource; continue; }
+        if (s.channel >= numChannels)    { ++otherTarget; continue; }
+        s.target = modTarget (stacker::modTargetIndex (sk.f (m + "Target")), s.channel == synthChannel);
+        if (s.target == ModTarget::none) { ++otherTarget; continue; }
+        slots.add (s);
     }
-    if (activeSlots > 0)
-        notes.add ("Modulation: " + juce::String (activeSlots) + " active slots (macros, mod envelopes) are not converted");
+    setModSlots (slots);
+    if (otherSource > 0)
+        notes.add ("Modulation: " + juce::String (otherSource) + " slot(s) with a source other than a macro are not converted");
+    if (otherTarget > 0)
+        notes.add ("Modulation: " + juce::String (otherTarget) + " macro slot(s) with a target that is not supported yet");
 
     setEnvelopes (envs);
     presetName = file.getFileNameWithoutExtension();

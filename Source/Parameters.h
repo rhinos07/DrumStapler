@@ -68,6 +68,8 @@ namespace ids
     inline const juce::String synNoise      { "S_noise" };
     inline const juce::String synNoiseDecay { "S_ndecay" };
     inline const juce::String synNoiseTone  { "S_ntone" };
+    inline const juce::String synNoiseMode  { "S_nmode" };
+    inline const juce::String synOsc        { "S_osc" };
     inline const juce::String synClick      { "S_click" };
     inline const juce::String synDrive      { "S_drive" };
     inline const juce::String synVelSens    { "S_vel" };
@@ -104,6 +106,12 @@ namespace ids
     inline const juce::String pRoomDamp  { "P_rdamp" };
     inline const juce::String pRoomMix   { "P_rmix" };
 
+    // Macros (the assignments are part of the state, see Modulation.h)
+    inline const juce::String macro1 { "MAC_1" };
+    inline const juce::String macro2 { "MAC_2" };
+    inline const juce::String macro3 { "MAC_3" };
+    inline const juce::String macro4 { "MAC_4" };
+
     // Master
     inline const juce::String outGain  { "M_out" };
     inline const juce::String choke    { "M_choke" };
@@ -115,9 +123,11 @@ juce::String layerPrefix (int layerIndex);                        // 0 -> "L1_"
 juce::String layerId (int layerIndex, const juce::String& id);    // 0, "gain" -> "L1_gain"
 juce::String channelPrefix (int channel);                         // 0..2 -> "L1_".."L3_", 3 -> "S_"
 juce::String channelId (int channel, const juce::String& id);
+juce::String macroId (int macro);                                  // 0 -> "MAC_1"
 
 juce::StringArray waveNames();
 juce::StringArray eqModeNames();
+juce::StringArray noiseModeNames();
 juce::StringArray clipModelNames();
 juce::StringArray clipFilterModeNames();
 juce::StringArray delaySyncNames();

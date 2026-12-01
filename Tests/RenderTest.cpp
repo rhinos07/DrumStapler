@@ -99,11 +99,82 @@ juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int bl
     }
     return out;
 }
+// Imports and renders every Stacker preset below 'stackerFolder/Presets' and writes one CSV row per preset.
+// Usage: DrumStaplerTest --scan <stacker folder> <output.csv>
+int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
+{
+    const double sr = 44100.0;
+    const int blockSize = 512;
+    DrumStaplerProcessor p;
+    p.setPlayConfigDetails (0, 2, sr, blockSize);
+    p.prepareToPlay (sr, blockSize);
+    p.setStackerFolder (stackerFolder);
+
+    juce::Array<juce::File> files;
+    for (const auto& entry : juce::RangedDirectoryIterator (stackerFolder.getChildFile ("Presets"), true, "*", juce::File::findFiles))
+        if (entry.getFile().hasFileExtension ("sk") || entry.getFile().getFileExtension().isEmpty())
+            files.add (entry.getFile());
+    files.sort();
+
+    juce::String csv = "preset;imported;finite;peak_db;rms_db;last_sound_ms;layers;synth;missing;notes\n";
+    int failed = 0, notFinite = 0, silent = 0, loud = 0, missing = 0;
+    for (const auto& file : files)
+    {
+        if (file.getFileName().startsWithChar ('.'))
+            continue;
+        const bool ok = p.loadPresetFile (file);
+        const auto notes = p.getLastImportNotes();
+        int missingHere = 0, layers = 0;
+        for (const auto& n : notes)
+            if (n.contains ("not found"))
+                ++missingHere;
+        for (int i = 0; i < numSampleLayers; ++i)
+            if (p.getLayerSample (i) != nullptr)
+                ++layers;
+
+        renderNotes (p, sr, blockSize, 0.3, {});                 // let the last preset die away
+        const auto out = renderNotes (p, sr, blockSize, 3.0, { 0.0 });
+        const auto s = analyse (out);
+        double sum = 0.0;
+        int last = 0;
+        for (int i = 0; i < out.getNumSamples(); ++i)
+        {
+            const float v = out.getSample (0, i);
+            sum += (double) v * (double) v;
+            if (std::abs (v) > 0.001f)
+                last = i;
+        }
+        const float rmsDb = juce::Decibels::gainToDecibels ((float) std::sqrt (sum / out.getNumSamples()), -120.0f);
+        const float peakDb = juce::Decibels::gainToDecibels (s.peak, -120.0f);
+
+        failed += ok ? 0 : 1;
+        notFinite += s.finite ? 0 : 1;
+        silent += (ok && s.finite && peakDb < -40.0f) ? 1 : 0;
+        loud += (s.finite && peakDb > 6.0f) ? 1 : 0;
+        missing += missingHere;
+        csv << file.getRelativePathFrom (stackerFolder).replaceCharacter (';', ',') << ";" << (ok ? 1 : 0) << ";" << (s.finite ? 1 : 0) << ";"
+            << juce::String (peakDb, 1) << ";" << juce::String (rmsDb, 1) << ";" << juce::String (last * 1000.0 / sr, 0) << ";"
+            << layers << ";" << (p.apvts.getRawParameterValue (ids::synOn)->load() > 0.5f ? 1 : 0) << ";" << missingHere << ";"
+            << notes.joinIntoString (" | ").replaceCharacter (';', ',') << "\n";
+        if (! s.finite)
+        {
+            // A broken filter state must not spoil the next presets.
+            p.prepareToPlay (sr, blockSize);
+        }
+    }
+    csvFile.replaceWithText (csv);
+    std::cout << "presets " << files.size() << ", import failed " << failed << ", not finite " << notFinite
+              << ", silent (< -40 dB) " << silent << ", peak above +6 dB " << loud << ", missing files " << missing << std::endl;
+    return failed + notFinite;
+}
 } // namespace
 
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
+
+    if (argc > 3 && juce::String (argv[1]) == "--scan")
+        return scanPresets (juce::File (juce::String::fromUTF8 (argv[2])), juce::File (juce::String::fromUTF8 (argv[3])));
 
     const juce::File outDir = argc > 1 ? juce::File (juce::String::fromUTF8 (argv[1])) : juce::File::getCurrentWorkingDirectory().getChildFile ("test-output");
     outDir.createDirectory();
@@ -298,6 +369,12 @@ int main (int argc, char* argv[])
   EQSwitch2="1" EQMode12="0" EQFrequency12="0.5" EQGain12="0.75" EQQ12="0.5" EQGain22="0.25"
   DistSwitch3="1" DistDrive3="0.4" DistMode3="1" DistFilterMode3="0.3333" DistFilter3="0.5"
   DistFilterPos3="1" DistMix3="0.8"
+  MacroName1="EQ TOP" MacroName2="HP" Macro1="0.75" Macro2="0.5" Macro3="0.2"
+  Mod1Switch="1" Mod1Source="0.4" Mod1Layer="0.2" Mod1Target="0.888889" Mod1Depth="1" Mod1Polarity="1"
+  Mod2Switch="1" Mod2Source="0.5" Mod2Layer="0.4" Mod2Target="0.925926" Mod2Depth="0.75" Mod2Polarity="0"
+  Mod3Switch="1" Mod3Source="0.6" Mod3Layer="0.6" Mod3Target="0.5" Mod3Depth="0.5" Mod3Polarity="0"
+  Mod4Switch="1" Mod4Source="0" Mod4Layer="0" Mod4Target="0.925926" Mod4Depth="0.9" Mod4Polarity="0"
+  Mod5Switch="1" Mod5Source="0.7" Mod5Layer="0.6" Mod5Target="0.296296" Mod5Depth="0.9" Mod5Polarity="0"
   SampleLayerPath2="C:\ProgramData\Sample Magic\Stacker\AudioFiles/HiHat/HH Test/HH Test 01.wav"
   SampleLayerPath3="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Kicks/Tops/Kick Click 01.wav"
   ReverbImpulsePath="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Impulse Core/IR Test/IR Test 01.wav"/>
@@ -343,6 +420,22 @@ int main (int argc, char* argv[])
                    && (int) value (channelId (1, ids::eq1Mode)) == 0
                    && std::abs (value (channelId (1, ids::eq1Freq)) - 632.5f) < 2.0f,
                "Stacker EQ of layer 2 (+6 dB low shelf at " + juce::String (value (channelId (1, ids::eq1Freq)), 0) + " Hz, -6 dB)");
+        {
+            const auto slots = q.getModSlots();
+            const auto notes = q.getLastImportNotes().joinIntoString (" | ");
+            check (slots.num == 2 && slots.slots[0].macro == 0 && slots.slots[0].channel == 1
+                       && slots.slots[0].target == ModTarget::eq2Gain && slots.slots[0].bipolar
+                       && std::abs (slots.slots[0].amount - 1.0f) < 0.001f
+                       && slots.slots[1].macro == 1 && slots.slots[1].channel == 2
+                       && slots.slots[1].target == ModTarget::lowCut && ! slots.slots[1].bipolar
+                       && std::abs (slots.slots[1].amount - 0.5f) < 0.001f,
+                   "Stacker macro slots: 2 of 5 converted (depth 0.5 is skipped)");
+            check (notes.contains ("1 slot(s) with a source other than a macro") && notes.contains ("1 macro slot(s) with a target"),
+                   "Stacker import notes name the slots that are not converted");
+            check (q.getMacroName (0) == "EQ TOP" && q.getMacroName (1) == "HP" && q.getMacroName (2) == "Macro 3"
+                       && std::abs (value (macroId (0)) - 0.75f) < 0.001f && std::abs (value (macroId (2)) - 0.2f) < 0.001f,
+                   "Stacker macro names and values");
+        }
         check (value (channelId (2, ids::clipOn)) > 0.5f && value (channelId (1, ids::clipOn)) < 0.5f
                    && std::abs (value (channelId (2, ids::clipDrive)) - 0.4f) < 0.01f
                    && (int) value (channelId (2, ids::clipModel)) == 2
@@ -578,6 +671,62 @@ int main (int argc, char* argv[])
         check (juce::Decibels::gainToDecibels (highPassed) < -30.0f, "clip filter high pass at 2 kHz removes a 55 Hz sine ("
                                                                          + juce::String (juce::Decibels::gainToDecibels (highPassed), 0) + " dB)");
 
+        // Macros: a macro moves the EQ gain of the synth at note-on.
+        {
+            DrumStaplerProcessor m;
+            m.setPlayConfigDetails (0, 2, sr, blockSize);
+            m.prepareToPlay (sr, blockSize);
+            for (const auto& [id, v] : std::vector<std::pair<juce::String, float>> {
+                     { ids::synOn, 1.0f }, { ids::synClick, 0.0f }, { ids::synDrive, 0.0f }, { ids::synNoise, 0.0f },
+                     { ids::synStartFreq, 55.0f }, { ids::synEndFreq, 55.0f }, { ids::synVelSens, 0.0f }, { ids::synGain, -24.0f },
+                     { sy (ids::eqOn), 1.0f }, { sy (ids::eq1Mode), 0.0f }, { sy (ids::eq1Freq), 2000.0f }, { sy (ids::eq1Gain), 0.0f } })
+                setParam (m, id, v);
+            ModSlots slots;
+            slots.add ({ 1, synthChannel, ModTarget::eq1Gain, 0.5f, false });     // macro 2: up to +12 dB
+            slots.add ({ 2, synthChannel, ModTarget::eq1Gain, 0.25f, true });     // macro 3: -6 .. +6 dB
+            m.setModSlots (slots);
+            setParam (m, macroId (2), 0.5f);                                       // bipolar centre: no change
+            const float base = analyse (renderNotes (m, sr, blockSize, 1.5, { 0.0 })).peak;
+            check (std::abs (juce::Decibels::gainToDecibels (base / dryPeak)) < 0.05f, "macro at 0 and bipolar macro at centre change nothing");
+            setParam (m, macroId (1), 0.5f);
+            const float half = analyse (renderNotes (m, sr, blockSize, 1.5, { 0.0 })).peak;
+            check (std::abs (juce::Decibels::gainToDecibels (half / base) - 6.0f) < 0.1f, "macro at 50 % lifts the EQ gain by "
+                                                                                    + juce::String (juce::Decibels::gainToDecibels (half / base), 2) + " dB");
+            setParam (m, macroId (2), 0.0f);
+            const float both = analyse (renderNotes (m, sr, blockSize, 1.5, { 0.0 })).peak;
+            check (std::abs (juce::Decibels::gainToDecibels (both / base)) < 0.1f, "a bipolar macro at 0 takes the 6 dB away again");
+
+            // The tune target moves the pitch: +12 semitones = twice as many zero crossings.
+            ModSlots tune;
+            tune.add ({ 0, synthChannel, ModTarget::tune, 0.25f, false });         // 0.25 * 48 = 12 semitones
+            m.setModSlots (tune);
+            setParam (m, macroId (1), 0.0f);
+            auto crossings = [] (const juce::AudioBuffer<float>& b, int from, int to)
+            {
+                int n = 0;
+                for (int i = from + 1; i < to; ++i)
+                    if ((b.getSample (0, i - 1) < 0.0f) != (b.getSample (0, i) < 0.0f))
+                        ++n;
+                return n;
+            };
+            const int low = crossings (renderNotes (m, sr, blockSize, 1.5, { 0.0 }), 0, (int) (0.2 * sr));
+            setParam (m, macroId (0), 1.0f);
+            const int high = crossings (renderNotes (m, sr, blockSize, 1.5, { 0.0 }), 0, (int) (0.2 * sr));
+            check (low > 10 && std::abs (high - 2 * low) <= 2, "macro on tune: +12 semitones doubles the frequency ("
+                                                                   + juce::String (low) + " -> " + juce::String (high) + " zero crossings)");
+
+            // State round trip
+            m.setMacroName (3, "Punch");
+            juce::MemoryBlock state;
+            m.getStateInformation (state);
+            DrumStaplerProcessor back;
+            back.setStateInformation (state.getData(), (int) state.getSize());
+            const auto s2 = back.getModSlots();
+            check (s2.num == 1 && s2.slots[0].target == ModTarget::tune && std::abs (s2.slots[0].amount - 0.25f) < 1.0e-5f
+                       && back.getMacroName (3) == "Punch" && back.getMacroName (0) == "Macro 1",
+                   "state round trip keeps macro slots and names");
+        }
+
         // Sample layer: the same EQ boost works on layer 1; the meter shows the result after the effects.
         DrumStaplerProcessor r;
         r.setPlayConfigDetails (0, 2, sr, blockSize);
@@ -674,7 +823,7 @@ int main (int argc, char* argv[])
             // Screenshots of the EQ and CLIP pages
             for (auto* child : editor->getChildren())
                 if (auto* tabbed = dynamic_cast<juce::TabbedComponent*> (child))
-                    for (const auto& name : { juce::String ("EQ"), juce::String ("CLIP") })
+                    for (const auto& name : { juce::String ("EQ"), juce::String ("CLIP"), juce::String ("MACRO") })
                     {
                         const int index = tabbed->getTabNames().indexOf (name);
                         check (index >= 0, "editor has the " + name + " page");
