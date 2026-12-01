@@ -67,5 +67,6 @@ private:
     juce::dsp::Convolution convolution;
     std::atomic<bool> impulseLoaded { false };
     juce::SmoothedValue<float> outputGain;
+    bool outputGainStarted = false;   // false until the first block after prepare
 };
 } // namespace ds

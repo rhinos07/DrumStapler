@@ -47,6 +47,15 @@ namespace
         {
             unit = p->getLabel();
             slider.setTooltip (p->getName (64));
+
+            // Choice parameters show the name of the choice.
+            if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p))
+            {
+                const auto names = choice->choices;
+                slider.textFromValueFunction = [names] (double v) { return names[juce::jlimit (0, names.size() - 1, juce::roundToInt (v))]; };
+                slider.updateText();
+                return;
+            }
             const auto range = state.getParameterRange (paramId);
             slider.getProperties().set (bipolarProp, range.start < 0.0f && range.end > 0.0f);
         }
@@ -628,7 +637,11 @@ void ChannelGridPage::resized()
     const int colW = (area.getWidth() - labelW - 10) / numChannels;
     const int rowH = juce::jmin (30, (area.getHeight() - 10) / juce::jmax (1, (int) rows.size()));
     for (auto& [comp, cell] : cells)
-        comp->setBounds (area.getX() + 10 + cell.y * colW + 6, area.getY() + 5 + cell.x * rowH + 3, colW - 12, rowH - 6);
+    {
+        // Pages with many rows have less space between the rows.
+        const int gap = rowH < 24 ? 1 : 3;
+        comp->setBounds (area.getX() + 10 + cell.y * colW + 6, area.getY() + 5 + cell.x * rowH + gap, colW - 12, rowH - 2 * gap);
+    }
 }
 
 //==============================================================================
@@ -917,6 +930,29 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
         Row { "Start Freq",  withSynth ({}, ids::synStartFreq) },
         Row { "End Freq",    withSynth ({}, ids::synEndFreq) },
         Row { "Pitch Decay", withSynth ({}, ids::synPitchDecay) } }), true);
+    auto all4 = [] (const juce::String& id) -> std::array<juce::String, numChannels>
+    {
+        return { channelId (0, id), channelId (1, id), channelId (2, id), channelId (3, id) };
+    };
+    tabs.addTab ("EQ", tabColour, new ChannelGridPage (p, {
+        Row { "EQ",       all4 (ids::eqOn), true },
+        Row { "1 Type",   all4 (ids::eq1Mode) },
+        Row { "1 Freq",   all4 (ids::eq1Freq) },
+        Row { "1 Gain",   all4 (ids::eq1Gain) },
+        Row { "1 Q",      all4 (ids::eq1Q) },
+        Row { "2 Type",   all4 (ids::eq2Mode) },
+        Row { "2 Freq",   all4 (ids::eq2Freq) },
+        Row { "2 Gain",   all4 (ids::eq2Gain) },
+        Row { "2 Q",      all4 (ids::eq2Q) } }), true);
+    tabs.addTab ("CLIP", tabColour, new ChannelGridPage (p, {
+        Row { "Clip",      all4 (ids::clipOn), true },
+        Row { "Drive",     all4 (ids::clipDrive) },
+        Row { "Model",     all4 (ids::clipModel) },
+        Row { "Filter",    all4 (ids::clipFilterMode) },
+        Row { "Cutoff",    all4 (ids::clipCutoff) },
+        Row { "Resonance", all4 (ids::clipRes) },
+        Row { "Post",      all4 (ids::clipPost), true },
+        Row { "Mix",       all4 (ids::clipMix) } }), true);
     envelopePage = new EnvelopePage (p);
     tabs.addTab ("ENV", tabColour, envelopePage, true);
     tabs.addTab ("SYNTH", tabColour, new KnobPage (p, {

@@ -291,6 +291,25 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         return f;
     };
 
+    auto fxSetup = [&] (int ch)
+    {
+        LayerFxSetup f;
+        f.eqOn = param (channelId (ch, ids::eqOn)) > 0.5f;
+        f.bands[0] = { (EqMode) (int) param (channelId (ch, ids::eq1Mode)), param (channelId (ch, ids::eq1Freq)),
+                       param (channelId (ch, ids::eq1Gain)), param (channelId (ch, ids::eq1Q)) };
+        f.bands[1] = { (EqMode) (int) param (channelId (ch, ids::eq2Mode)), param (channelId (ch, ids::eq2Freq)),
+                       param (channelId (ch, ids::eq2Gain)), param (channelId (ch, ids::eq2Q)) };
+        f.clipOn = param (channelId (ch, ids::clipOn)) > 0.5f;
+        f.drive = param (channelId (ch, ids::clipDrive));
+        f.model = (ClipModel) (int) param (channelId (ch, ids::clipModel));
+        f.filterMode = (ClipFilterMode) (int) param (channelId (ch, ids::clipFilterMode));
+        f.cutoff = param (channelId (ch, ids::clipCutoff));
+        f.resonance = param (channelId (ch, ids::clipRes));
+        f.filterPost = param (channelId (ch, ids::clipPost)) > 0.5f;
+        f.mix = param (channelId (ch, ids::clipMix));
+        return f;
+    };
+
     for (int i = 0; i < numSampleLayers; ++i)
     {
         auto& L = setup.layers[(size_t) i];
@@ -323,6 +342,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         L.filter = filterSetup (i);
         L.ampEnv = envs.amp[(size_t) i];
         L.pitchEnv = envs.pitch[(size_t) i];
+        L.fx = fxSetup (i);
     }
 
     auto& S = setup.synth;
@@ -351,6 +371,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.filter = filterSetup (synthChannel);
         S.ampEnv = envs.amp[(size_t) synthChannel];
         S.pitchEnv = envs.pitch[(size_t) synthChannel];
+        S.fx = fxSetup (synthChannel);
     }
 }
 

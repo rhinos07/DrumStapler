@@ -75,7 +75,11 @@ void DrumVoice::prepare (double newSampleRate, int maxBlockSize)
     sampleRate = newSampleRate;
     juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) maxBlockSize, 2 };
     for (auto& layer : sampleLayers)
+    {
         layer.filter.prepare (spec);
+        layer.fx.prepare (spec);
+    }
+    synthLayer.fx.prepare (spec);
     synthLayer.noiseFilter.prepare (spec);
     synthLayer.filter.prepare (spec);
     scratch.setSize (2, maxBlockSize);
@@ -118,6 +122,7 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
             s.setup.attackSamples = juce::jmax (s.setup.attackSamples, 16);
 
         s.filter.start (s.setup.filter, sampleRate);
+        s.fx.start (s.setup.fx, sampleRate);
         active = true;
     }
 
@@ -148,6 +153,7 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
         y.noiseFilter.setCutoffFrequency (juce::jlimit (20.0f, nyquistLimit, y.setup.noiseTone));
         y.noiseFilter.setResonance (0.9f);
         y.filter.start (y.setup.filter, sampleRate);
+        y.fx.start (y.setup.fx, sampleRate);
         active = true;
     }
 }
@@ -280,8 +286,13 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
 
         s.filter.process (l, r);
 
-        l *= s.env * s.setup.gainL;
-        r *= s.env * s.setup.gainR;
+        // The envelope acts before the insert effects (the distortion follows the envelope),
+        // the fader after them.
+        l *= s.env;
+        r *= s.env;
+        s.fx.process (l, r);
+        l *= s.setup.gainL;
+        r *= s.setup.gainR;
         left[i]  += l;
         right[i] += r;
         peak = juce::jmax (peak, std::abs (l), std::abs (r));
@@ -377,8 +388,11 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         if (p.drive > 0.001f)
             x = std::tanh (x * driveK) * driveNorm;
 
-        float l = x * p.gainL, r = x * p.gainR;
+        float l = x, r = x;
         y.filter.process (l, r);
+        y.fx.process (l, r);
+        l *= p.gainL;
+        r *= p.gainR;
         left[i]  += l;
         right[i] += r;
         peak = juce::jmax (peak, std::abs (l), std::abs (r));

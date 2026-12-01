@@ -22,6 +22,25 @@ namespace ids
     inline const juce::String highCut   { "lp" };
     inline const juce::String highRes   { "lpres" };
 
+    // Insert effects per channel: 2-band EQ and Clip Filter
+    inline const juce::String eqOn      { "eqon" };
+    inline const juce::String eq1Mode   { "eq1mode" };
+    inline const juce::String eq1Freq   { "eq1f" };
+    inline const juce::String eq1Gain   { "eq1g" };
+    inline const juce::String eq1Q      { "eq1q" };
+    inline const juce::String eq2Mode   { "eq2mode" };
+    inline const juce::String eq2Freq   { "eq2f" };
+    inline const juce::String eq2Gain   { "eq2g" };
+    inline const juce::String eq2Q      { "eq2q" };
+    inline const juce::String clipOn    { "clon" };
+    inline const juce::String clipDrive { "cldrive" };
+    inline const juce::String clipModel { "clmodel" };
+    inline const juce::String clipFilterMode { "clfmode" };
+    inline const juce::String clipCutoff { "clf" };
+    inline const juce::String clipRes   { "clres" };
+    inline const juce::String clipPost  { "clpost" };
+    inline const juce::String clipMix   { "clmix" };
+
     // Per sample layer (prefix with layerPrefix(i))
     inline const juce::String gain      { "gain" };
     inline const juce::String pan       { "pan" };
@@ -98,6 +117,9 @@ juce::String channelPrefix (int channel);                         // 0..2 -> "L1
 juce::String channelId (int channel, const juce::String& id);
 
 juce::StringArray waveNames();
+juce::StringArray eqModeNames();
+juce::StringArray clipModelNames();
+juce::StringArray clipFilterModeNames();
 juce::StringArray delaySyncNames();
 double delaySyncBeats (int index);
 

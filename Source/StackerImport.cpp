@@ -175,6 +175,31 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         setParamValue (channelId (ch, ids::lowRes),  stacker::resonanceQ (sk.f ("FilterBandLoQ" + n)));
         setParamValue (channelId (ch, ids::highRes), stacker::resonanceQ (sk.f ("FilterBandHiQ" + n)));
 
+        // Insert EQ: attribute names have the band first, then the channel ("EQGain12").
+        setParamValue (channelId (ch, ids::eqOn), sk.on ("EQSwitch" + n) ? 1.0f : 0.0f);
+        const std::array<std::array<const juce::String*, 4>, 2> eqIds {{
+            { &ids::eq1Mode, &ids::eq1Freq, &ids::eq1Gain, &ids::eq1Q },
+            { &ids::eq2Mode, &ids::eq2Freq, &ids::eq2Gain, &ids::eq2Q } }};
+        for (int band = 0; band < 2; ++band)
+        {
+            const auto b = juce::String (band + 1) + n;
+            const auto& id = eqIds[(size_t) band];
+            setParamValue (channelId (ch, *id[0]), (float) stacker::eqMode (sk.f ("EQMode" + b, 1.0f)));
+            setParamValue (channelId (ch, *id[1]), stacker::frequencyHz (sk.f ("EQFrequency" + b, 0.5f)));
+            setParamValue (channelId (ch, *id[2]), stacker::eqGainDb (sk.f ("EQGain" + b, 0.5f)));
+            setParamValue (channelId (ch, *id[3]), stacker::eqQ (sk.f ("EQQ" + b, 0.5f)));
+        }
+
+        // Clip Filter ("Dist")
+        setParamValue (channelId (ch, ids::clipOn), sk.on ("DistSwitch" + n) ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::clipDrive), sk.f ("DistDrive" + n));
+        setParamValue (channelId (ch, ids::clipModel), (float) stacker::clipModel (sk.f ("DistMode" + n)));
+        setParamValue (channelId (ch, ids::clipFilterMode), (float) stacker::clipFilterMode (sk.f ("DistFilterMode" + n)));
+        setParamValue (channelId (ch, ids::clipCutoff), stacker::frequencyHz (sk.f ("DistFilter" + n, 0.602949f)));
+        setParamValue (channelId (ch, ids::clipRes), stacker::resonanceQ (sk.f ("DistBandwidth" + n)));
+        setParamValue (channelId (ch, ids::clipPost), sk.on ("DistFilterPos" + n) ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::clipMix), sk.f ("DistMix" + n, 1.0f));
+
         envs.amp[(size_t) ch] = readEnvelope (sk, "AmpEnv" + n, false);
         envs.pitch[(size_t) ch] = readEnvelope (sk, "PitchEnv" + n, true);
         if (envs.pitch[(size_t) ch].on && sk.on ("PitchEnv" + n + "HzMode"))
@@ -236,10 +261,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
 
         applySimpleAmp (i, layerId (i, ids::attack), layerId (i, ids::hold), layerId (i, ids::decay));
 
-        if (path.isNotEmpty()
-            && (sk.on ("DistSwitch" + n) || sk.on ("LoFiSwitch" + n) || sk.on ("FlangerSwitch" + n)
-                || sk.on ("RingModSwitch" + n) || sk.on ("EQSwitch" + n)))
-            notes.add ("Layer " + n + ": layer effects (EQ, distortion, lo-fi, flanger, ring mod) are not converted");
+        if (path.isNotEmpty() && (sk.on ("LoFiSwitch" + n) || sk.on ("FlangerSwitch" + n) || sk.on ("RingModSwitch" + n)))
+            notes.add ("Layer " + n + ": Digitize, Zero Flanger and Mod Shift are not converted");
         if (path.isNotEmpty() && (sk.on ("StereoSwitch" + n) || sk.on ("WidthSwitch" + n)))
             notes.add ("Layer " + n + ": stereo tools are not converted");
     }
@@ -254,10 +277,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         setParamValue (ids::synClick, sk.f ("SynthClick"));
         setParamValue (ids::synVelSens, sk.f ("Velocity4", 1.0f));
 
-        float drive = sk.f ("SynthDrive");
-        if (sk.on ("DistSwitch4"))
-            drive = juce::jmax (drive, sk.f ("DistDrive4") * sk.f ("DistMix4", 1.0f));
-        setParamValue (ids::synDrive, drive);
+        setParamValue (ids::synDrive, sk.f ("SynthDrive"));
+        if (sk.on ("LoFiSwitch4") || sk.on ("FlangerSwitch4") || sk.on ("RingModSwitch4"))
+            notes.add ("Synth: Digitize, Zero Flanger and Mod Shift are not converted");
 
         if (sk.on ("SynthNoiseActive"))
         {

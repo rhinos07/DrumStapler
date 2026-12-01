@@ -1,0 +1,74 @@
+#pragma once
+
+#include <juce_dsp/juce_dsp.h>
+#include <array>
+
+// Insert effects of one layer: 2-band EQ and Clip Filter (multi-mode filter + distortion).
+// Signal order: EQ, then Clip Filter.
+namespace ds
+{
+enum class EqMode { lowShelf = 0, highShelf, peak };
+enum class ClipModel { tube = 0, softClip, fold };
+enum class ClipFilterMode { off = 0, lowPass, bandPass, highPass };
+
+struct EqBandSetup
+{
+    EqMode mode = EqMode::peak;
+    float freq = 1000.0f;
+    float gainDb = 0.0f;
+    float q = 1.0f;
+};
+
+// Settings of the insert effects, latched at note-on.
+struct LayerFxSetup
+{
+    bool eqOn = false;
+    std::array<EqBandSetup, 2> bands;
+
+    bool clipOn = false;
+    float drive = 0.0f;                 // 0..1
+    ClipModel model = ClipModel::tube;
+    ClipFilterMode filterMode = ClipFilterMode::off;
+    float cutoff = 2000.0f;
+    float resonance = 0.707f;
+    bool filterPost = false;            // filter after the distortion
+    float mix = 1.0f;                   // 0 = dry, 1 = wet
+};
+
+// Biquad for one EQ band (transposed direct form 2), stereo.
+struct EqBand
+{
+    void set (const EqBandSetup& setup, double sampleRate) noexcept;
+    void reset() noexcept { z1 = {}; z2 = {}; }
+
+    float process (float x, size_t channel) noexcept
+    {
+        const float y = b0 * x + z1[channel];
+        z1[channel] = b1 * x - a1 * y + z2[channel];
+        z2[channel] = b2 * x - a2 * y;
+        return y;
+    }
+
+    bool active = false;
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+    std::array<float, 2> z1 {}, z2 {};
+};
+
+class LayerFx
+{
+public:
+    void prepare (const juce::dsp::ProcessSpec& spec);
+    void start (const LayerFxSetup& setup, double sampleRate);
+    void process (float& left, float& right) noexcept;
+    bool isActive() const noexcept { return eqActive || clipActive; }
+
+    // Distortion curve of a model for the input x and the drive 0..1 (also used by the editor and tests).
+    static float shape (ClipModel model, float x, float drive) noexcept;
+
+private:
+    bool eqActive = false, clipActive = false, filterActive = false;
+    LayerFxSetup setup;
+    std::array<EqBand, 2> bands;
+    juce::dsp::StateVariableTPTFilter<float> filter;
+};
+} // namespace ds
