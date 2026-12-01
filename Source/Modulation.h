@@ -1,0 +1,105 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+// Macros: four knobs that move several parameters of the layers at note-on.
+// This header has no JUCE dependency.
+namespace ds
+{
+constexpr int numMacros = 4;
+constexpr int maxModSlots = 16;
+constexpr int numModChannels = 4;   // 0..2 = sample layers, 3 = synth
+
+// Parameter of a channel that a macro can move. The names are used in the state; do not rename.
+enum class ModTarget
+{
+    none = 0,
+    tune,            // amount 1 = 48 semitones
+    synthDrive,      // amount 1 = full range
+    synthClick,
+    noiseTone,       // frequencies: amount 1 = 3 decades (factor 1000)
+    clipDrive,
+    clipCutoff,
+    clipResonance,
+    clipMix,
+    eq1Gain,         // amount 1 = 24 dB
+    eq2Gain,
+    lowCut,
+    highCut,
+    count
+};
+
+inline const char* modTargetId (ModTarget t)
+{
+    static const char* ids[] = { "none", "tune", "synthDrive", "synthClick", "noiseTone", "clipDrive", "clipCutoff",
+                                 "clipResonance", "clipMix", "eq1Gain", "eq2Gain", "lowCut", "highCut" };
+    return ids[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
+}
+
+inline const char* modTargetName (ModTarget t)
+{
+    static const char* names[] = { "-", "Tune", "Drive", "Click", "Noise Tone", "Clip Drive", "Clip Cutoff",
+                                   "Clip Resonance", "Clip Mix", "EQ 1 Gain", "EQ 2 Gain", "Low Cut", "High Cut" };
+    return names[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
+}
+
+// One assignment: macro -> parameter of a channel.
+// Unipolar: the parameter moves by amount * macro. Bipolar: by amount * (2 * macro - 1).
+struct ModSlot
+{
+    int macro = 0;
+    int channel = 0;
+    ModTarget target = ModTarget::none;
+    float amount = 0.0f;     // -1..1
+    bool bipolar = false;
+};
+
+struct ModSlots
+{
+    int num = 0;
+    std::array<ModSlot, maxModSlots> slots;
+
+    bool add (const ModSlot& s)
+    {
+        if (num >= maxModSlots)
+            return false;
+        slots[(size_t) num++] = s;
+        return true;
+    }
+};
+
+// Sum of the macro movements per channel and target, in the units of 'amount'.
+struct ModValues
+{
+    std::array<std::array<float, (size_t) ModTarget::count>, numModChannels> v {};
+
+    float get (int channel, ModTarget t) const noexcept { return v[(size_t) channel][(size_t) t]; }
+
+    // Helpers that apply a movement to a parameter value.
+    float semitones (int ch, float base) const noexcept { return base + get (ch, ModTarget::tune) * 48.0f; }
+    float gainDb (int ch, ModTarget t, float base) const noexcept { return std::clamp (base + get (ch, t) * 24.0f, -12.0f, 12.0f); }
+    float unit (int ch, ModTarget t, float base) const noexcept { return std::clamp (base + get (ch, t), 0.0f, 1.0f); }
+    float frequency (int ch, ModTarget t, float base) const noexcept
+    {
+        return std::clamp (base * std::pow (1000.0f, get (ch, t)), 20.0f, 20000.0f);
+    }
+    float resonance (int ch, ModTarget t, float base) const noexcept { return std::clamp (base + get (ch, t) * 7.3f, 0.3f, 10.0f); }
+};
+
+inline ModValues evaluateMacros (const ModSlots& slots, const std::array<float, numMacros>& macros) noexcept
+{
+    ModValues out;
+    for (int i = 0; i < slots.num; ++i)
+    {
+        const auto& s = slots.slots[(size_t) i];
+        if (s.target == ModTarget::none || s.target >= ModTarget::count
+            || s.channel < 0 || s.channel >= numModChannels || s.macro < 0 || s.macro >= numMacros)
+            continue;
+        const float m = std::clamp (macros[(size_t) s.macro], 0.0f, 1.0f);
+        out.v[(size_t) s.channel][(size_t) s.target] += s.amount * (s.bipolar ? 2.0f * m - 1.0f : m);
+    }
+    return out;
+}
+} // namespace ds

@@ -7,7 +7,12 @@ juce::String layerId (int layerIndex, const juce::String& id) { return layerPref
 
 juce::String channelPrefix (int channel) { return channel == synthChannel ? juce::String ("S_") : layerPrefix (channel); }
 juce::String channelId (int channel, const juce::String& id) { return channelPrefix (channel) + id; }
+juce::String macroId (int macro) { return "MAC_" + juce::String (macro + 1); }
 juce::StringArray waveNames()       { return { "Sine", "Triangle", "Soft Square" }; }
+juce::StringArray noiseModeNames()  { return { "Low Pass", "Band Pass", "High Pass" }; }
+juce::StringArray eqModeNames()     { return { "Low Shelf", "High Shelf", "Peak" }; }
+juce::StringArray clipModelNames()  { return { "Tube", "Soft Clip", "Fold" }; }
+juce::StringArray clipFilterModeNames() { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
 juce::StringArray delaySyncNames()  { return { "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4", "1/2" }; }
 
 double delaySyncBeats (int index)
@@ -64,6 +69,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat (layout, channelId (ch, ids::lowRes),   n + "Low Cut Res", skewed (0.3f, 10.0f, 1.0f), 0.707f);
         addFloat (layout, channelId (ch, ids::highCut),  n + "High Cut", skewed (20.0f, 20000.0f, 2000.0f), 20000.0f, "Hz");
         addFloat (layout, channelId (ch, ids::highRes),  n + "High Cut Res", skewed (0.3f, 10.0f, 1.0f), 0.707f);
+
+        addBool   (layout, channelId (ch, ids::eqOn),    n + "EQ On", false);
+        addChoice (layout, channelId (ch, ids::eq1Mode), n + "EQ 1 Type", eqModeNames(), 0);
+        addFloat  (layout, channelId (ch, ids::eq1Freq), n + "EQ 1 Freq", skewed (20.0f, 20000.0f, 640.0f), 100.0f, "Hz");
+        addFloat  (layout, channelId (ch, ids::eq1Gain), n + "EQ 1 Gain", Range (-12.0f, 12.0f, 0.1f), 0.0f, "dB");
+        addFloat  (layout, channelId (ch, ids::eq1Q),    n + "EQ 1 Q", skewed (0.25f, 8.0f, 1.0f), 1.0f);
+        addChoice (layout, channelId (ch, ids::eq2Mode), n + "EQ 2 Type", eqModeNames(), 1);
+        addFloat  (layout, channelId (ch, ids::eq2Freq), n + "EQ 2 Freq", skewed (20.0f, 20000.0f, 640.0f), 5000.0f, "Hz");
+        addFloat  (layout, channelId (ch, ids::eq2Gain), n + "EQ 2 Gain", Range (-12.0f, 12.0f, 0.1f), 0.0f, "dB");
+        addFloat  (layout, channelId (ch, ids::eq2Q),    n + "EQ 2 Q", skewed (0.25f, 8.0f, 1.0f), 1.0f);
+
+        addBool   (layout, channelId (ch, ids::clipOn),         n + "Clip On", false);
+        addFloat  (layout, channelId (ch, ids::clipDrive),      n + "Clip Drive", Range (0.0f, 1.0f, 0.01f), 0.0f);
+        addChoice (layout, channelId (ch, ids::clipModel),      n + "Clip Model", clipModelNames(), 0);
+        addChoice (layout, channelId (ch, ids::clipFilterMode), n + "Clip Filter", clipFilterModeNames(), 0);
+        addFloat  (layout, channelId (ch, ids::clipCutoff),     n + "Clip Cutoff", skewed (20.0f, 20000.0f, 640.0f), 2000.0f, "Hz");
+        addFloat  (layout, channelId (ch, ids::clipRes),        n + "Clip Resonance", skewed (0.3f, 10.0f, 1.0f), 0.707f);
+        addBool   (layout, channelId (ch, ids::clipPost),       n + "Clip Filter Post", false);
+        addFloat  (layout, channelId (ch, ids::clipMix),        n + "Clip Mix", Range (0.0f, 1.0f, 0.01f), 1.0f);
     }
 
     for (int i = 0; i < numSampleLayers; ++i)
@@ -95,6 +119,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat  (layout, ids::synNoise,      "Synth Noise", Range (0.0f, 1.0f, 0.01f), 0.0f);
     addFloat  (layout, ids::synNoiseDecay, "Synth Noise Decay", skewed (1.0f, 1000.0f, 100.0f), 120.0f, "ms");
     addFloat  (layout, ids::synNoiseTone,  "Synth Noise Tone", skewed (200.0f, 16000.0f, 3000.0f), 4000.0f, "Hz");
+    addChoice (layout, ids::synNoiseMode,  "Synth Noise Filter", noiseModeNames(), 1);
+    addFloat  (layout, ids::synOsc,        "Synth Osc Level", Range (0.0f, 1.0f, 0.01f), 1.0f);
     addFloat  (layout, ids::synClick,      "Synth Click", Range (0.0f, 1.0f, 0.01f), 0.2f);
     addFloat  (layout, ids::synDrive,      "Synth Drive", Range (0.0f, 1.0f, 0.01f), 0.1f);
     addFloat  (layout, ids::synVelSens,    "Synth Velocity", Range (0.0f, 1.0f, 0.01f), 0.7f);
@@ -127,6 +153,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat  (layout, ids::pRoomSize,  "Room Size", Range (0.0f, 1.0f, 0.01f), 0.3f);
     addFloat  (layout, ids::pRoomDamp,  "Room Damping", Range (0.0f, 1.0f, 0.01f), 0.5f);
     addFloat  (layout, ids::pRoomMix,   "Room Mix", Range (0.0f, 1.0f, 0.01f), 0.0f);
+
+    for (int m = 0; m < 4; ++m)
+        addFloat (layout, macroId (m), "Macro " + juce::String (m + 1), Range (0.0f, 1.0f, 0.001f), 0.0f);
 
     addFloat (layout, ids::outGain,  "Output", Range (-36.0f, 12.0f, 0.1f), 0.0f, "dB");
     addBool  (layout, ids::choke,    "Choke", true);

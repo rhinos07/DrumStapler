@@ -19,6 +19,7 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
     delayLine.setSize (2, (int) (sampleRate * 4.0) + 4);
     delayTimeSmoothed.reset (sampleRate, 0.05);
     outputGain.reset (sampleRate, 0.02);
+    outputGainStarted = false;
 
     reverb.setSampleRate (sampleRate);
     convolution.prepare (spec);
@@ -249,6 +250,12 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
     }
 
     // 5. Output gain
+    // The first block starts at the target gain. A ramp from 0 would fade in the first hit.
+    if (! outputGainStarted)
+    {
+        outputGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (s.outputDb));
+        outputGainStarted = true;
+    }
     outputGain.setTargetValue (juce::Decibels::decibelsToGain (s.outputDb));
     for (int i = 0; i < numSamples; ++i)
     {

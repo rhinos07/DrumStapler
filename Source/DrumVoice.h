@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Envelope.h"
+#include "LayerFx.h"
 #include "Parameters.h"
 #include "SampleData.h"
 #include <juce_dsp/juce_dsp.h>
@@ -43,6 +44,7 @@ struct SampleLayerSetup
     ChannelFilterSetup filter;
     LayerEnvelope ampEnv;               // when on: replaces attack / hold / decay
     LayerEnvelope pitchEnv;             // when on: semitones added to the pitch
+    LayerFxSetup fx;                    // insert effects: after filter and amp envelope, before the fader
 };
 
 // Settings for the synth layer, latched at note-on.
@@ -58,12 +60,15 @@ struct SynthLayerSetup
     float noise = 0.0f;
     float noiseDecaySamples = 1000.0f;
     float noiseTone = 4000.0f;
+    int noiseMode = 1;                  // 0 = low pass, 1 = band pass, 2 = high pass
+    float oscLevel = 1.0f;              // level of the oscillator; 0 = noise and click only
     float click = 0.0f;
     float drive = 0.0f;
     int delaySamples = 0;
     ChannelFilterSetup filter;
     LayerEnvelope ampEnv;               // when on: replaces attack / decay of the body
     LayerEnvelope pitchEnv;             // when on: semitones relative to endFreq; replaces the sweep
+    LayerFxSetup fx;                    // insert effects: after the filter, before the fader
 };
 
 struct VoiceSetup
@@ -101,6 +106,7 @@ private:
         float pitchEnvStep = 0.0f;     // phase step of the pitch envelope per host sample
         bool running = false;
         ChannelFilter filter;
+        LayerFx fx;
     };
 
     struct SynthLayerState
@@ -119,6 +125,7 @@ private:
         float pitchEnvStep = 0.0f;
         juce::dsp::StateVariableTPTFilter<float> noiseFilter;
         ChannelFilter filter;
+        LayerFx fx;
         juce::Random random;
     };
 

@@ -99,11 +99,82 @@ juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int bl
     }
     return out;
 }
+// Imports and renders every Stacker preset below 'stackerFolder/Presets' and writes one CSV row per preset.
+// Usage: DrumStaplerTest --scan <stacker folder> <output.csv>
+int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
+{
+    const double sr = 44100.0;
+    const int blockSize = 512;
+    DrumStaplerProcessor p;
+    p.setPlayConfigDetails (0, 2, sr, blockSize);
+    p.prepareToPlay (sr, blockSize);
+    p.setStackerFolder (stackerFolder);
+
+    juce::Array<juce::File> files;
+    for (const auto& entry : juce::RangedDirectoryIterator (stackerFolder.getChildFile ("Presets"), true, "*", juce::File::findFiles))
+        if (entry.getFile().hasFileExtension ("sk") || entry.getFile().getFileExtension().isEmpty())
+            files.add (entry.getFile());
+    files.sort();
+
+    juce::String csv = "preset;imported;finite;peak_db;rms_db;last_sound_ms;layers;synth;missing;notes\n";
+    int failed = 0, notFinite = 0, silent = 0, loud = 0, missing = 0;
+    for (const auto& file : files)
+    {
+        if (file.getFileName().startsWithChar ('.'))
+            continue;
+        const bool ok = p.loadPresetFile (file);
+        const auto notes = p.getLastImportNotes();
+        int missingHere = 0, layers = 0;
+        for (const auto& n : notes)
+            if (n.contains ("not found"))
+                ++missingHere;
+        for (int i = 0; i < numSampleLayers; ++i)
+            if (p.getLayerSample (i) != nullptr)
+                ++layers;
+
+        renderNotes (p, sr, blockSize, 0.3, {});                 // let the last preset die away
+        const auto out = renderNotes (p, sr, blockSize, 3.0, { 0.0 });
+        const auto s = analyse (out);
+        double sum = 0.0;
+        int last = 0;
+        for (int i = 0; i < out.getNumSamples(); ++i)
+        {
+            const float v = out.getSample (0, i);
+            sum += (double) v * (double) v;
+            if (std::abs (v) > 0.001f)
+                last = i;
+        }
+        const float rmsDb = juce::Decibels::gainToDecibels ((float) std::sqrt (sum / out.getNumSamples()), -120.0f);
+        const float peakDb = juce::Decibels::gainToDecibels (s.peak, -120.0f);
+
+        failed += ok ? 0 : 1;
+        notFinite += s.finite ? 0 : 1;
+        silent += (ok && s.finite && peakDb < -40.0f) ? 1 : 0;
+        loud += (s.finite && peakDb > 6.0f) ? 1 : 0;
+        missing += missingHere;
+        csv << file.getRelativePathFrom (stackerFolder).replaceCharacter (';', ',') << ";" << (ok ? 1 : 0) << ";" << (s.finite ? 1 : 0) << ";"
+            << juce::String (peakDb, 1) << ";" << juce::String (rmsDb, 1) << ";" << juce::String (last * 1000.0 / sr, 0) << ";"
+            << layers << ";" << (p.apvts.getRawParameterValue (ids::synOn)->load() > 0.5f ? 1 : 0) << ";" << missingHere << ";"
+            << notes.joinIntoString (" | ").replaceCharacter (';', ',') << "\n";
+        if (! s.finite)
+        {
+            // A broken filter state must not spoil the next presets.
+            p.prepareToPlay (sr, blockSize);
+        }
+    }
+    csvFile.replaceWithText (csv);
+    std::cout << "presets " << files.size() << ", import failed " << failed << ", not finite " << notFinite
+              << ", silent (< -40 dB) " << silent << ", peak above +6 dB " << loud << ", missing files " << missing << std::endl;
+    return failed + notFinite;
+}
 } // namespace
 
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
+
+    if (argc > 3 && juce::String (argv[1]) == "--scan")
+        return scanPresets (juce::File (juce::String::fromUTF8 (argv[2])), juce::File (juce::String::fromUTF8 (argv[3])));
 
     const juce::File outDir = argc > 1 ? juce::File (juce::String::fromUTF8 (argv[1])) : juce::File::getCurrentWorkingDirectory().getChildFile ("test-output");
     outDir.createDirectory();
@@ -295,6 +366,16 @@ int main (int argc, char* argv[])
   AmpEnv2Switch="1" AmpEnv2Time="0.36" AmpEnv2Level1="1" AmpEnv4Switch="1" AmpEnv4Time="0.54" AmpEnv4Level1="1"
   PitchEnv4Switch="1" PitchEnv4Time="0.43" PitchEnv4EndPoint="0.2857" PitchEnv4Level1="0.376"
   PitchEnv4Level2="0.277" PitchEnv4Level3="0.0757"
+  EQSwitch2="1" EQMode12="0" EQFrequency12="0.5" EQGain12="0.75" EQQ12="0.5" EQGain22="0.25"
+  DistSwitch2="0" DistFilterMode2="0.6667"
+  DistSwitch3="1" DistDrive3="0.4" DistMode3="1" DistFilterMode3="0.3333" DistFilter3="0.5"
+  DistFilterPos3="1" DistMix3="0.8"
+  MacroName1="EQ TOP" MacroName2="HP" Macro1="0.75" Macro2="0.5" Macro3="0.2"
+  Mod1Switch="1" Mod1Source="0.4" Mod1Layer="0.2" Mod1Target="0.888889" Mod1Depth="1" Mod1Polarity="1"
+  Mod2Switch="1" Mod2Source="0.5" Mod2Layer="0.4" Mod2Target="0.925926" Mod2Depth="0.75" Mod2Polarity="0"
+  Mod3Switch="1" Mod3Source="0.6" Mod3Layer="0.6" Mod3Target="0.5" Mod3Depth="0.5" Mod3Polarity="0"
+  Mod4Switch="1" Mod4Source="0" Mod4Layer="0" Mod4Target="0.925926" Mod4Depth="0.9" Mod4Polarity="0"
+  Mod5Switch="1" Mod5Source="0.7" Mod5Layer="0.6" Mod5Target="0.296296" Mod5Depth="0.9" Mod5Polarity="0"
   SampleLayerPath2="C:\ProgramData\Sample Magic\Stacker\AudioFiles/HiHat/HH Test/HH Test 01.wav"
   SampleLayerPath3="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Kicks/Tops/Kick Click 01.wav"
   ReverbImpulsePath="C:\ProgramData\Sample Magic\Stacker\AudioFiles/Impulse Core/IR Test/IR Test 01.wav"/>
@@ -334,6 +415,44 @@ int main (int argc, char* argv[])
             check (! envs.pitch[0].on && ! envs.pitch[1].on, "Stacker pitch envelopes of the sample layers are off");
         }
         check (q.getPresetName() == "Test Kick", "Stacker preset name");
+        check (value (channelId (1, ids::eqOn)) > 0.5f && value (channelId (0, ids::eqOn)) < 0.5f
+                   && std::abs (value (channelId (1, ids::eq1Gain)) - 6.0f) < 0.01f
+                   && std::abs (value (channelId (1, ids::eq2Gain)) + 6.0f) < 0.01f
+                   && (int) value (channelId (1, ids::eq1Mode)) == 0
+                   && std::abs (value (channelId (1, ids::eq1Freq)) - 632.5f) < 2.0f,
+               "Stacker EQ of layer 2 (+6 dB low shelf at " + juce::String (value (channelId (1, ids::eq1Freq)), 0) + " Hz, -6 dB)");
+        {
+            const auto slots = q.getModSlots();
+            const auto notes = q.getLastImportNotes().joinIntoString (" | ");
+            check (slots.num == 2 && slots.slots[0].macro == 0 && slots.slots[0].channel == 1
+                       && slots.slots[0].target == ModTarget::eq2Gain && slots.slots[0].bipolar
+                       && std::abs (slots.slots[0].amount - 1.0f) < 0.001f
+                       && slots.slots[1].macro == 1 && slots.slots[1].channel == 2
+                       && slots.slots[1].target == ModTarget::lowCut && ! slots.slots[1].bipolar
+                       && std::abs (slots.slots[1].amount - 0.5f) < 0.001f,
+                   "Stacker macro slots: 2 of 5 converted (depth 0.5 is skipped)");
+            check (notes.contains ("1 slot(s) with a source other than a macro") && notes.contains ("1 macro slot(s) with a target"),
+                   "Stacker import notes name the slots that are not converted");
+            check (q.getMacroName (0) == "EQ TOP" && q.getMacroName (1) == "HP" && q.getMacroName (2) == "Macro 3"
+                       && std::abs (value (macroId (0)) - 0.75f) < 0.001f && std::abs (value (macroId (2)) - 0.2f) < 0.001f,
+                   "Stacker macro names and values");
+        }
+        check (value (channelId (2, ids::clipOn)) > 0.5f && value (channelId (1, ids::clipOn)) < 0.5f
+                   && std::abs (value (channelId (2, ids::clipDrive)) - 0.4f) < 0.01f
+                   && (int) value (channelId (2, ids::clipModel)) == 2
+                   && (int) value (channelId (2, ids::clipFilterMode)) == 1
+                   && value (channelId (2, ids::clipPost)) > 0.5f
+                   && std::abs (value (channelId (2, ids::clipMix)) - 0.8f) < 0.01f,
+               "Stacker Clip Filter of layer 3");
+        check ((int) value (channelId (1, ids::clipFilterMode)) == (int) ClipFilterMode::highPass,
+               "Stacker Clip Filter type 0.6667 of layer 2 = high pass");
+        check (stacker::clipFilterMode (0.0f) == (int) ClipFilterMode::off
+                   && stacker::clipFilterMode (0.3333f) == (int) ClipFilterMode::lowPass
+                   && stacker::clipFilterMode (0.6667f) == (int) ClipFilterMode::highPass
+                   && stacker::clipFilterMode (1.0f) == (int) ClipFilterMode::bandPass,
+               "Stacker Clip Filter types: off, low pass, high pass, band pass");
+        check (clipFilterModeNames() == juce::StringArray { "Off", "Low Pass", "Band Pass", "High Pass" },
+               "Clip Filter choices keep their order (stored in presets and projects)");
 
         const auto s = analyse (renderNotes (q, sr, blockSize, 1.0, { 0.0 }));
         check (s.finite && s.peak > 0.05f, "imported Stacker preset is audible");
@@ -463,6 +582,189 @@ int main (int argc, char* argv[])
         check (! r.getEnvelopes().amp[3].on && ! r.getEnvelopes().pitch[0].on, "loading another state resets the envelopes");
     }
 
+    // 9d. Insert effects: EQ and Clip Filter
+    {
+        // Distortion curves
+        bool curvesOk = true;
+        for (auto model : { ClipModel::tube, ClipModel::softClip, ClipModel::fold })
+            for (float drive : { 0.0f, 0.5f, 1.0f })
+                for (float x : { -4.0f, -1.0f, -0.1f, 0.0f, 0.1f, 1.0f, 4.0f })
+                {
+                    const float y = LayerFx::shape (model, x, drive);
+                    curvesOk = curvesOk && std::isfinite (y) && std::abs (y) <= 1.01f && (x != 0.0f || y == 0.0f);
+                }
+        check (curvesOk, "clip curves are finite, bounded and 0 at 0");
+        check (std::abs (LayerFx::shape (ClipModel::softClip, 0.3f, 0.5f) + LayerFx::shape (ClipModel::softClip, -0.3f, 0.5f)) < 1.0e-6f
+                   && std::abs (LayerFx::shape (ClipModel::tube, 0.3f, 0.5f) + LayerFx::shape (ClipModel::tube, -0.3f, 0.5f)) > 1.0e-3f,
+               "soft clip is symmetric, tube is not");
+
+        // Synth as a clean 55 Hz sine
+        DrumStaplerProcessor q;
+        q.setPlayConfigDetails (0, 2, sr, blockSize);
+        q.prepareToPlay (sr, blockSize);
+        setParam (q, ids::synOn, 1.0f);
+        setParam (q, ids::synClick, 0.0f);
+        setParam (q, ids::synDrive, 0.0f);
+        setParam (q, ids::synNoise, 0.0f);
+        setParam (q, ids::synStartFreq, 55.0f);
+        setParam (q, ids::synEndFreq, 55.0f);
+        setParam (q, ids::synVelSens, 0.0f);
+        setParam (q, ids::synGain, -24.0f);       // far below the threshold of the master compressor
+        const auto sy = [] (const juce::String& id) { return channelId (synthChannel, id); };
+        auto rms = [] (const juce::AudioBuffer<float>& b)
+        {
+            double sum = 0.0;
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                sum += (double) b.getSample (0, i) * (double) b.getSample (0, i);
+            return (float) std::sqrt (sum / juce::jmax (1, b.getNumSamples()));
+        };
+        // The first hit of a new processor must sound like the next ones (no fade-in of the output).
+        const float firstPeak = analyse (renderNotes (q, sr, blockSize, 1.5, { 0.0 })).peak;
+        const auto dry = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
+        const float dryPeak = analyse (dry).peak;
+        check (std::abs (juce::Decibels::gainToDecibels (firstPeak / dryPeak)) < 0.01f,
+               "the first hit after start is as loud as the second ("
+                   + juce::String (juce::Decibels::gainToDecibels (firstPeak / dryPeak), 2) + " dB)");
+        check (std::abs (analyse (renderNotes (q, sr, blockSize, 1.5, { 0.0 })).peak - dryPeak) < 1.0e-5f,
+               "two hits with the same settings give the same peak");
+
+        // EQ: +12 dB low shelf far above 55 Hz lifts the sine by 12 dB.
+        setParam (q, sy (ids::eqOn), 1.0f);
+        setParam (q, sy (ids::eq1Mode), 0.0f);
+        setParam (q, sy (ids::eq1Freq), 2000.0f);
+        setParam (q, sy (ids::eq1Gain), 12.0f);
+        const float boosted = analyse (renderNotes (q, sr, blockSize, 1.5, { 0.0 })).peak;
+        check (std::abs (juce::Decibels::gainToDecibels (boosted / dryPeak) - 12.0f) < 0.5f,
+               "EQ low shelf +12 dB lifts a 55 Hz sine by " + juce::String (juce::Decibels::gainToDecibels (boosted / dryPeak), 2) + " dB");
+
+        // The same shelf as high shelf leaves 55 Hz alone.
+        setParam (q, sy (ids::eq1Mode), 1.0f);
+        const float untouched = analyse (renderNotes (q, sr, blockSize, 1.5, { 0.0 })).peak;
+        check (std::abs (juce::Decibels::gainToDecibels (untouched / dryPeak)) < 0.5f, "EQ high shelf at 2 kHz leaves a 55 Hz sine alone");
+
+        // Peak band at 55 Hz with -12 dB
+        setParam (q, sy (ids::eq1Mode), 2.0f);
+        setParam (q, sy (ids::eq1Freq), 55.0f);
+        setParam (q, sy (ids::eq1Gain), -12.0f);
+        const float cut = rms (renderNotes (q, sr, blockSize, 1.5, { 0.0 })) / rms (dry);
+        check (juce::Decibels::gainToDecibels (cut) < -8.0f, "EQ peak -12 dB at 55 Hz cuts the sine ("
+                                                                  + juce::String (juce::Decibels::gainToDecibels (cut), 1) + " dB)");
+
+        // EQ off: the same output as before
+        setParam (q, sy (ids::eqOn), 0.0f);
+        check (std::abs (analyse (renderNotes (q, sr, blockSize, 1.5, { 0.0 })).peak - dryPeak) < 1.0e-5f, "EQ off restores the dry sound");
+
+        // Clip Filter: drive changes the wave; mix 0 gives the dry sound; all models stay finite.
+        setParam (q, sy (ids::clipOn), 1.0f);
+        setParam (q, sy (ids::clipDrive), 1.0f);
+        bool clipOk = true;
+        for (int model = 0; model < 3; ++model)
+        {
+            setParam (q, sy (ids::clipModel), (float) model);
+            const auto wet = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
+            const auto s = analyse (wet);
+            float diff = 0.0f;
+            for (int i = 0; i < wet.getNumSamples(); ++i)
+                diff = juce::jmax (diff, std::abs (wet.getSample (0, i) - dry.getSample (0, i)));
+            clipOk = clipOk && s.finite && s.peak > 0.01f && s.peak < 2.0f && diff > 0.01f;
+        }
+        check (clipOk, "all clip models change the sound and stay finite");
+        setParam (q, sy (ids::clipMix), 0.0f);
+        check (std::abs (analyse (renderNotes (q, sr, blockSize, 1.5, { 0.0 })).peak - dryPeak) < 1.0e-5f, "clip mix 0 gives the dry sound");
+
+        // Clip Filter as a filter only: a high pass at 2 kHz removes the 55 Hz sine.
+        setParam (q, sy (ids::clipMix), 1.0f);
+        setParam (q, sy (ids::clipDrive), 0.0f);
+        setParam (q, sy (ids::clipFilterMode), 3.0f);
+        setParam (q, sy (ids::clipCutoff), 2000.0f);
+        const float highPassed = rms (renderNotes (q, sr, blockSize, 1.5, { 0.0 })) / rms (dry);
+        check (juce::Decibels::gainToDecibels (highPassed) < -30.0f, "clip filter high pass at 2 kHz removes a 55 Hz sine ("
+                                                                         + juce::String (juce::Decibels::gainToDecibels (highPassed), 0) + " dB)");
+
+        // Macros: a macro moves the EQ gain of the synth at note-on.
+        {
+            DrumStaplerProcessor m;
+            m.setPlayConfigDetails (0, 2, sr, blockSize);
+            m.prepareToPlay (sr, blockSize);
+            for (const auto& [id, v] : std::vector<std::pair<juce::String, float>> {
+                     { ids::synOn, 1.0f }, { ids::synClick, 0.0f }, { ids::synDrive, 0.0f }, { ids::synNoise, 0.0f },
+                     { ids::synStartFreq, 55.0f }, { ids::synEndFreq, 55.0f }, { ids::synVelSens, 0.0f }, { ids::synGain, -24.0f },
+                     { sy (ids::eqOn), 1.0f }, { sy (ids::eq1Mode), 0.0f }, { sy (ids::eq1Freq), 2000.0f }, { sy (ids::eq1Gain), 0.0f } })
+                setParam (m, id, v);
+            ModSlots slots;
+            slots.add ({ 1, synthChannel, ModTarget::eq1Gain, 0.5f, false });     // macro 2: up to +12 dB
+            slots.add ({ 2, synthChannel, ModTarget::eq1Gain, 0.25f, true });     // macro 3: -6 .. +6 dB
+            m.setModSlots (slots);
+            setParam (m, macroId (2), 0.5f);                                       // bipolar centre: no change
+            const float base = analyse (renderNotes (m, sr, blockSize, 1.5, { 0.0 })).peak;
+            check (std::abs (juce::Decibels::gainToDecibels (base / dryPeak)) < 0.05f, "macro at 0 and bipolar macro at centre change nothing");
+            setParam (m, macroId (1), 0.5f);
+            const float half = analyse (renderNotes (m, sr, blockSize, 1.5, { 0.0 })).peak;
+            check (std::abs (juce::Decibels::gainToDecibels (half / base) - 6.0f) < 0.1f, "macro at 50 % lifts the EQ gain by "
+                                                                                    + juce::String (juce::Decibels::gainToDecibels (half / base), 2) + " dB");
+            setParam (m, macroId (2), 0.0f);
+            const float both = analyse (renderNotes (m, sr, blockSize, 1.5, { 0.0 })).peak;
+            check (std::abs (juce::Decibels::gainToDecibels (both / base)) < 0.1f, "a bipolar macro at 0 takes the 6 dB away again");
+
+            // The tune target moves the pitch: +12 semitones = twice as many zero crossings.
+            ModSlots tune;
+            tune.add ({ 0, synthChannel, ModTarget::tune, 0.25f, false });         // 0.25 * 48 = 12 semitones
+            m.setModSlots (tune);
+            setParam (m, macroId (1), 0.0f);
+            auto crossings = [] (const juce::AudioBuffer<float>& b, int from, int to)
+            {
+                int n = 0;
+                for (int i = from + 1; i < to; ++i)
+                    if ((b.getSample (0, i - 1) < 0.0f) != (b.getSample (0, i) < 0.0f))
+                        ++n;
+                return n;
+            };
+            const int low = crossings (renderNotes (m, sr, blockSize, 1.5, { 0.0 }), 0, (int) (0.2 * sr));
+            setParam (m, macroId (0), 1.0f);
+            const int high = crossings (renderNotes (m, sr, blockSize, 1.5, { 0.0 }), 0, (int) (0.2 * sr));
+            check (low > 10 && std::abs (high - 2 * low) <= 2, "macro on tune: +12 semitones doubles the frequency ("
+                                                                   + juce::String (low) + " -> " + juce::String (high) + " zero crossings)");
+
+            // State round trip
+            m.setMacroName (3, "Punch");
+            juce::MemoryBlock state;
+            m.getStateInformation (state);
+            DrumStaplerProcessor back;
+            back.setStateInformation (state.getData(), (int) state.getSize());
+            const auto s2 = back.getModSlots();
+            check (s2.num == 1 && s2.slots[0].target == ModTarget::tune && std::abs (s2.slots[0].amount - 0.25f) < 1.0e-5f
+                       && back.getMacroName (3) == "Punch" && back.getMacroName (0) == "Macro 1",
+                   "state round trip keeps macro slots and names");
+        }
+
+        // Sample layer: the same EQ boost works on layer 1; the meter shows the result after the effects.
+        DrumStaplerProcessor r;
+        r.setPlayConfigDetails (0, 2, sr, blockSize);
+        r.prepareToPlay (sr, blockSize);
+        r.loadSampleIntoLayer (0, kick);
+        setParam (r, layerId (0, ids::gain), -24.0f);
+        renderNotes (r, sr, blockSize, 1.5, { 0.0 });
+        const float layerDry = rms (renderNotes (r, sr, blockSize, 0.5, { 0.0 }));
+        renderNotes (r, sr, blockSize, 1.0, {});
+        setParam (r, channelId (0, ids::eqOn), 1.0f);
+        setParam (r, channelId (0, ids::eq1Mode), 0.0f);
+        setParam (r, channelId (0, ids::eq1Freq), 8000.0f);
+        setParam (r, channelId (0, ids::eq1Gain), 6.0f);
+        renderNotes (r, sr, blockSize, 1.0, {});
+        const float layerWet = rms (renderNotes (r, sr, blockSize, 0.5, { 0.0 }));
+        check (std::abs (juce::Decibels::gainToDecibels (layerWet / layerDry) - 6.0f) < 0.6f, "EQ on a sample layer (+"
+                                                                                           + juce::String (juce::Decibels::gainToDecibels (layerWet / layerDry), 2) + " dB)");
+
+        // State round trip keeps the effect parameters.
+        juce::MemoryBlock state;
+        r.getStateInformation (state);
+        DrumStaplerProcessor back;
+        back.setStateInformation (state.getData(), (int) state.getSize());
+        check (back.apvts.getRawParameterValue (channelId (0, ids::eqOn))->load() > 0.5f
+                   && std::abs (back.apvts.getRawParameterValue (channelId (0, ids::eq1Gain))->load() - 6.0f) < 0.01f,
+               "state round trip keeps the EQ");
+    }
+
     // 9c. Envelope editor: edits reach the processor; screenshot of the page
     {
         const auto st = juce::String::fromUTF8 (argc > 3 ? argv[3] : "");
@@ -528,6 +830,25 @@ int main (int argc, char* argv[])
                 juce::FileOutputStream stream (f);
                 check (stream.openedOk() && png.writeImageToStream (image, stream), "envelope page screenshot (amp)");
             }
+            // Screenshots of the EQ and CLIP pages
+            for (auto* child : editor->getChildren())
+                if (auto* tabbed = dynamic_cast<juce::TabbedComponent*> (child))
+                    for (const auto& name : { juce::String ("EQ"), juce::String ("CLIP"), juce::String ("MACRO") })
+                    {
+                        const int index = tabbed->getTabNames().indexOf (name);
+                        check (index >= 0, "editor has the " + name + " page");
+                        if (index < 0)
+                            continue;
+                        const int previous = tabbed->getCurrentTabIndex();
+                        tabbed->setCurrentTabIndex (index);
+                        const auto shot = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+                        const auto f = outDir.getChildFile ("editor_" + name.toLowerCase() + ".png");
+                        f.deleteFile();
+                        juce::FileOutputStream stream (f);
+                        check (stream.openedOk() && png.writeImageToStream (shot, stream), name + " page screenshot");
+                        tabbed->setCurrentTabIndex (previous);
+                    }
+
             page->select (3, true);
             image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
             {
