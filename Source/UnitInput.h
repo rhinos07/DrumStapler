@@ -68,6 +68,10 @@ public:
     UnitSlider();
     void setUnit (UnitSwitchPtr unit) { input.setUnit (std::move (unit)); }
 
+    // Text of the tooltip, made when it appears (for example with the current value)
+    std::function<juce::String()> tooltipText;
+    juce::String getTooltip() override { return tooltipText != nullptr ? tooltipText() : juce::Slider::getTooltip(); }
+
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;

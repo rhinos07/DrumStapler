@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ChannelPages.h"
+#include "IconButton.h"
 #include "EnvelopeEditor.h"
 #include "MacroPage.h"
 #include "PluginProcessor.h"
@@ -50,10 +51,11 @@ public:
     // Direct input at this knob switches the unit on.
     void setUnit (UnitSwitchPtr unit) { slider.setUnit (std::move (unit)); }
 
+    // Text of the tooltip; the current value is added to it.
     void setTooltip (const juce::String& text);
 
 private:
-    juce::String tooltip;
+    juce::String knobName, tooltip, reasonUnavailable;
     UnitSlider slider;
     juce::Label label;
     bool showValue;
@@ -128,9 +130,11 @@ public:
 
     std::function<void()> onSelect;                  // left click on the name
 
-    // Menu of a sample channel. The test program replaces 'showMenu'.
+    // Menu of a sample channel: Load Sample... and Remove Sample. The test program replaces 'showMenu'
+    // and 'askForSample'. 'askForSample' calls the function with the chosen file (empty file: cancelled).
     juce::PopupMenu createChannelMenu();
     std::function<void (juce::PopupMenu)> showMenu;
+    std::function<void (std::function<void (const juce::File&)>)> askForSample;
 
     // Sample bar; the EDIT page uses it too.
     void step (int direction);
@@ -151,11 +155,11 @@ private:
     bool dragOver = false;
     float meterLevel = 0.0f;
 
-    juce::Slider fader;
+    UnitSlider fader;
     std::unique_ptr<SliderAttachment> faderAttachment;
     ParamButton muteButton, soloButton;
     Knob panKnob, tuneKnob;
-    juce::TextButton menuButton { "MENU" }, browseButton { "..." }, prevButton { "<" }, nextButton { ">" }, randomButton { "RND" };
+    IconButton menuButton, prevButton, nextButton, randomButton;
     ChannelNameButton nameButton;
     bool selected = false;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -207,12 +211,15 @@ public:
 };
 
 //==============================================================================
-// Envelope of the last hit.
-class ScopeView : public juce::Component
+// Envelope of the last hit. A click plays the sound, like PLAY.
+class ScopeView : public juce::Component,
+                  public juce::SettableTooltipClient
 {
 public:
-    explicit ScopeView (DrumStaplerProcessor& p) : processor (p) {}
+    explicit ScopeView (DrumStaplerProcessor& p);
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    std::function<void()> onClick;
 private:
     DrumStaplerProcessor& processor;
 };
@@ -227,6 +234,28 @@ public:
 private:
     DrumStaplerProcessor& processor;
     bool dragging = false;
+};
+// Page "Coming from Stacker" over the whole window
+class HelpPage : public juce::Component
+{
+public:
+    HelpPage();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    static juce::String helpText();
+private:
+    juce::Label title;
+    juce::TextEditor text;
+    juce::TextButton closeButton { "Close" };
+};
+
+// Import status below the preset name. A click opens the list of the notes.
+class StatusButton : public juce::Button
+{
+public:
+    StatusButton() : juce::Button ("Import status") {}
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 };
 } // namespace ds::ui
 
@@ -253,6 +282,13 @@ public:
     std::function<void (juce::PopupMenu)> showGearMenu;
     std::function<void (const juce::String&)> showMessage;
 
+    // Preset menu (Save Preset..., Export WAV..., Show Preset List) and the list of the import notes.
+    // The test program replaces the 'show' functions and the actions.
+    juce::PopupMenu createPresetMenu();
+    juce::PopupMenu createImportMenu();
+    std::function<void (juce::PopupMenu)> showPresetMenu, showImportMenu;
+    std::function<void()> saveAction, exportAction;
+
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
@@ -275,6 +311,7 @@ private:
     void chooseStackerFolder (bool fromMenu);
     void useStackerFolder (const juce::File& folder, bool fromMenu);
     void updateFxActive();
+    void updateImportStatus();
     void savePreset();
     void stepPreset (int direction);
     void exportWav();
@@ -305,14 +342,17 @@ private:
 
     // Master and presets
     ds::ui::ChannelNameButton masterButton;
-    juce::Slider masterFader;
+    ds::ui::UnitSlider masterFader;
     std::unique_ptr<ds::ui::SliderAttachment> masterAttachment;
     float masterLevel[2] { 0.0f, 0.0f };
     std::array<float, ds::numChannels> channelLevels {};
     ds::ui::ScopeView scopeView;
-    juce::TextButton prevPreset { "<" }, nextPreset { ">" }, savePresetButton { "Save" },
-                     playButton { "PLAY" }, exportButton { "EXPORT" };
-    juce::Label presetLabel, importInfo;
+    ds::ui::IconButton presetMenuButton, prevPreset, nextPreset;
+    juce::TextButton savePresetButton { "Save" }, playButton { "PLAY" };
+    juce::Label presetLabel;
+    ds::ui::StatusButton importStatus;
+    ds::ui::IconButton helpButton;
+    ds::ui::HelpPage helpPage;
     juce::TextButton fxActiveButton { "FX ACTIVE" };     // Drive, EQ or Compressor of the master change the sound
     ds::ui::GearButton gearButton;
     juce::ComboBox presetSource;

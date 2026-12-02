@@ -10,9 +10,17 @@
 #include "StackerCalibration.h"
 
 using namespace ds;
+using Kind = ImportNote::Kind;
 
 namespace
 {
+    // Notes with their channel and kind. The texts are the same as before step 7 of stage A.
+    struct NoteList
+    {
+        std::vector<ImportNote>& records;
+        void add (int channel, Kind kind, const juce::String& text) { records.push_back ({ channel, kind, text }); }
+    };
+
     struct Sk
     {
         const juce::XmlElement& xml;
@@ -65,12 +73,12 @@ namespace
     // Adds notes for settings that the import does not read. This function only reads the preset and
     // adds text; it must not change the sound. A note appears only when the function is on and its
     // channel sounds. Missing attributes count as neutral. Neutral values: see Default.sk.
-    void addNotesForUnreadSettings (const Sk& sk, juce::StringArray& notes)
+    void addNotesForUnreadSettings (const Sk& sk, NoteList& notes)
     {
-        auto addNote = [&notes] (const juce::String& where, const juce::StringArray& items)
+        auto addNote = [&notes] (int channel, const juce::String& where, const juce::StringArray& items)
         {
             if (! items.isEmpty())
-                notes.add (where + ": not converted: " + items.joinIntoString (", "));
+                notes.add (channel, Kind::notConverted, where + ": not converted: " + items.joinIntoString (", "));
         };
 
         const bool oscOn = sk.on ("SynthActive");
@@ -104,12 +112,12 @@ namespace
                 items.add ("normalise");
             if (sk.on ("DistSwitch" + n) && sk.on ("DistOption" + n))
                 items.add ("Clip Filter option");
-            addNote (ch == synthChannel ? juce::String ("Synth") : "Layer " + n, items);
+            addNote (ch, ch == synthChannel ? juce::String ("Synth") : "Layer " + n, items);
         }
 
         // The synth has no OFF: an oscillator has no end of its own.
         if (sounds[(size_t) synthChannel] && ! sk.on ("AmpEnv4Switch"))
-            notes.add ("Synth: amp envelope is off; its length is approximated");
+            notes.add (synthChannel, Kind::approximated, "Synth: amp envelope is off; its length is approximated");
 
         //--- Noise
         if (sounds[(size_t) synthChannel] && noiseOn)
@@ -125,7 +133,7 @@ namespace
             // 73 different .sksyn presets have the same shape as index 1 of the .sk presets that use them.
             if (sk.on ("FXBPMEnv1Switch"))
                 items.add ("own envelope");
-            addNote ("Synth noise", items);
+            addNote (synthChannel, "Synth noise", items);
         }
 
         //--- Global controls: they act on the channels whose switch is on and whose amount is above 0
@@ -143,7 +151,7 @@ namespace
                 if (acts && differs (sk.f (id, 0.5f), 0.5f))
                     items.add (juce::String (name).toLowerCase());
             }
-            addNote ("Global", items);
+            addNote (ImportNote::general, "Global", items);
         }
 
         //--- Delay (send A, return 5) and impulse (send B, return 6)
@@ -180,7 +188,7 @@ namespace
             if (differs (sk.f ("DelaySync", 1.0f), 1.0f) || differs (sk.f ("DelayTriplet", 1.0f), 1.0f)
                 || differs (sk.f ("DelayDotted", 1.0f), 1.0f))
                 items.add ("time mode");
-            addNote ("Delay", items);
+            addNote (ImportNote::delay, "Delay", items);
         }
 
         if (returnSounds ("B", "6", "impulse"))
@@ -194,9 +202,9 @@ namespace
                 items.add ("reverse");
             if (differs (sk.f ("ReverbWidth", 0.5f), 0.5f))
                 items.add ("width");
-            addNote ("Impulse", items);
+            addNote (ImportNote::impulse, "Impulse", items);
         }
-        addNote ("Sends", sendItems);
+        addNote (ImportNote::general, "Sends", sendItems);
     }
 
     // Number of equal path parts at the end of two paths ('/' as separator, case ignored).
@@ -287,9 +295,20 @@ void DrumStaplerProcessor::setParamValue (const juce::String& id, float value)
         p->setValueNotifyingHost (p->convertTo0to1 (p->getNormalisableRange().snapToLegalValue (value)));
 }
 
-bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::StringArray& notes)
+bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::StringArray& texts)
 {
-    notes.clear();
+    std::vector<ImportNote> records;
+    const bool ok = importStackerPreset (file, records);
+    texts.clear();
+    for (const auto& note : records)
+        texts.add (note.text);
+    return ok;
+}
+
+bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vector<ImportNote>& records)
+{
+    records.clear();
+    NoteList notes { records };
     auto xml = juce::XmlDocument::parse (file);
     if (xml == nullptr || ! xml->hasTagName ("Stacker"))
         return false;
@@ -347,7 +366,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         envs.amp[(size_t) ch] = readEnvelope (sk, false, ch);
         envs.pitch[(size_t) ch] = readEnvelope (sk, true, ch);
         if (envs.pitch[(size_t) ch].usesShape() && sk.on ("PitchEnv" + n + "HzMode"))
-            notes.add ("Channel " + n + ": pitch envelope in Hz mode is read as semitones");
+            notes.add (ch, Kind::approximated, "Channel " + n + ": pitch envelope in Hz mode is read as semitones");
     }
 
     // The simple controls get values near the envelope. They sound when the user turns the
@@ -380,7 +399,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         {
             const auto sampleFile = resolveStackerPath (path);
             if (! loadSampleIntoLayer (i, sampleFile))
-                notes.add ("Layer " + n + ": sample not found: " + fileNameOf (path));
+                notes.add (i, Kind::missingFile, "Layer " + n + ": sample not found: " + fileNameOf (path));
         }
 
         // The remainder of the transpose value goes to fine tune.
@@ -399,17 +418,17 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
             const float lengthMs = (float) (data->numFrames() / data->sampleRate * 1000.0);
             setParamValue (layerId (i, ids::start), sk.f ("SampleStartPhase" + n) * lengthMs);
             if (sk.f ("SampleEndPhase" + n, 1.0f) < 0.99f)
-                notes.add ("Layer " + n + ": sample end point is not converted");
+                notes.add (i, Kind::notConverted, "Layer " + n + ": sample end point is not converted");
         }
         if (sk.on ("SampleLoopMode" + n))
-            notes.add ("Layer " + n + ": loop mode is not supported");
+            notes.add (i, Kind::notConverted, "Layer " + n + ": loop mode is not supported");
 
         applySimpleAmp (i, layerId (i, ids::attack), layerId (i, ids::hold), layerId (i, ids::decay));
 
         if (path.isNotEmpty() && (sk.on ("LoFiSwitch" + n) || sk.on ("FlangerSwitch" + n) || sk.on ("RingModSwitch" + n)))
-            notes.add ("Layer " + n + ": Digitize, Zero Flanger and Mod Shift are not converted");
+            notes.add (i, Kind::notConverted, "Layer " + n + ": Digitize, Zero Flanger and Mod Shift are not converted");
         if (path.isNotEmpty() && (sk.on ("StereoSwitch" + n) || sk.on ("WidthSwitch" + n)))
-            notes.add ("Layer " + n + ": stereo tools are not converted");
+            notes.add (i, Kind::notConverted, "Layer " + n + ": stereo tools are not converted");
     }
 
     //--- Synth layer (index 4)
@@ -425,7 +444,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         const float waveform = sk.f ("SynthWaveform", 0.5f);
         setParamValue (ids::synWave, (float) stacker::synthWave (waveform));
         if (oscOn && stacker::isSynthWaveMorph (waveform))
-            notes.add ("Synth: waveform morph is approximated");
+            notes.add (synthChannel, Kind::approximated, "Synth: waveform morph is approximated");
         // ESTIMATE: the click belongs to the oscillator and is off with it.
         setParamValue (ids::synClick, oscOn ? sk.f ("SynthClick") : 0.0f);
         setParamValue (ids::synOsc, oscOn ? 1.0f : 0.0f);
@@ -433,7 +452,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
 
         setParamValue (ids::synDrive, sk.f ("SynthDrive"));
         if (sk.on ("LoFiSwitch4") || sk.on ("FlangerSwitch4") || sk.on ("RingModSwitch4"))
-            notes.add ("Synth: Digitize, Zero Flanger and Mod Shift are not converted");
+            notes.add (synthChannel, Kind::notConverted, "Synth: Digitize, Zero Flanger and Mod Shift are not converted");
 
         if (noiseOn)
         {
@@ -462,7 +481,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
         for (int ch = 0; ch < numChannels; ++ch)
             setParamValue (channelId (ch, ids::offset), sk.f ("ScatterPos" + idx (ch)) * rangeMs);
         if (sk.on ("ScatterTimeBPMSwitch"))
-            notes.add ("Scatter: tempo sync is not converted; positions are read as time");
+            notes.add (ImportNote::general, Kind::notConverted, "Scatter: tempo sync is not converted; positions are read as time");
     }
 
     //--- Sends: delay (A, return channel 5) and impulse (B, return channel 6)
@@ -487,15 +506,15 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
     {
         const auto irFile = resolveStackerPath (irPath);
         if (! loadImpulse (irFile))
-            notes.add ("Impulse response not found: " + fileNameOf (irPath));
+            notes.add (ImportNote::impulse, Kind::missingFile, "Impulse response not found: " + fileNameOf (irPath));
     }
 
     // EQ and filter of the channels 5 and 6 act only on the delay and impulse return.
     // DrumStapler has no return channels yet.
     if (sendA > 0.0f && (sk.on ("EQSwitch5") || sk.on ("FilterBandSwitch5") || sk.on ("FXBPMEnv1Switch")))
-        notes.add ("Delay return: EQ, filter and pump are not converted");
+        notes.add (ImportNote::delay, Kind::notConverted, "Delay return: EQ, filter and pump are not converted");
     if (sendB > 0.0f && (sk.on ("EQSwitch6") || sk.on ("FilterBandSwitch6") || sk.on ("FXBPMEnv2Switch")))
-        notes.add ("Impulse return: EQ, filter and pump are not converted");
+        notes.add (ImportNote::impulse, Kind::notConverted, "Impulse return: EQ, filter and pump are not converted");
 
     //--- Global
     setParamValue (ids::outGain, juce::jmin (0.0f, stacker::faderDb (sk.f ("MixerMasterFader", 0.76f))));
@@ -507,7 +526,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
     for (int ch = 0; ch < numChannels; ++ch)
         setParamValue (channelId (ch, ids::channelKeyTrack), sk.f ("KeyTracking" + idx (ch), 1.0f) > 0.5f ? 1.0f : 0.0f);
     if (sk.on ("GlobalGate"))
-        notes.add ("Gate mode is not supported; the sound plays its full length");
+        notes.add (ImportNote::general, Kind::notConverted, "Gate mode is not supported; the sound plays its full length");
 
     //--- Macros and modulation slots
     // The target numbers come from the macro names of the factory presets (for example the macros
@@ -561,9 +580,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, juce::St
     }
     setModSlots (slots);
     if (otherSource > 0)
-        notes.add ("Modulation: " + juce::String (otherSource) + " slot(s) with a source other than a macro are not converted");
+        notes.add (ImportNote::general, Kind::notConverted, "Modulation: " + juce::String (otherSource) + " slot(s) with a source other than a macro are not converted");
     if (otherTarget > 0)
-        notes.add ("Modulation: " + juce::String (otherTarget) + " macro slot(s) with a target that is not supported yet");
+        notes.add (ImportNote::general, Kind::notConverted, "Modulation: " + juce::String (otherTarget) + " macro slot(s) with a target that is not supported yet");
 
     addNotesForUnreadSettings (sk, notes);
 

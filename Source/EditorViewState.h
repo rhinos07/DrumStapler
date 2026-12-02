@@ -57,6 +57,13 @@ struct EditorViewState
         page = Page::edit;
     }
 
+    // Shows a channel; unlike a click, it does not change between EDIT and FX.
+    void openChannel (int channel) noexcept
+    {
+        if (! isSelected (channel))
+            clickChannel (channel);
+    }
+
     void clickPage (Page p) noexcept
     {
         if (isPageEnabled (p) && ! isMaster())

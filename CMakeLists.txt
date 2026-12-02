@@ -40,6 +40,7 @@ set(DRUMSTAPLER_SOURCES
     Source/ChannelPages.cpp
     Source/UnitInput.cpp
     Source/MacroPage.cpp
+    Source/IconButton.cpp
     Source/PluginEditor.cpp)
 
 set(DRUMSTAPLER_MODULES

@@ -305,19 +305,28 @@ Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& param
 
     attachment = std::make_unique<SliderAttachment> (state, paramId, slider);
     installFormatter (slider, state, paramId);
-    tooltip = slider.getTooltip();
+    knobName = name;            // the name on the knob, not the name for the host
+
+    // Function and current value, for example "Drive: 0.35", then the extra text if there is one.
+    // A disabled knob tells why.
+    slider.tooltipText = [this]
+    {
+        if (! slider.isEnabled())
+            return reasonUnavailable;
+        const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+        return knobName + ": " + slider.getTextFromValue (slider.getValue()) + (tooltip.isNotEmpty() ? dot + tooltip : juce::String());
+    };
 }
 
 void Knob::setTooltip (const juce::String& text)
 {
     tooltip = text;
-    slider.setTooltip (text);
 }
 
 void Knob::setAvailable (bool available, const juce::String& reason)
 {
     slider.setEnabled (available);
-    slider.setTooltip (available ? tooltip : reason);
+    reasonUnavailable = reason;
     setAlpha (available ? 1.0f : 0.4f);
 }
 
@@ -432,9 +441,15 @@ ChannelStrip::ChannelStrip (DrumStaplerProcessor& p, int ch)
       soloButton (p.apvts, channelId (ch, ids::solo), "S", juce::Colour (0xfff0d060)),
       panKnob (p.apvts, channelId (ch, ids::pan), "Pan", channelColour (ch), false, dimText),
       tuneKnob (p.apvts, channelId (ch, ids::tune), "Tune", channelColour (ch), false, dimText),
+      menuButton (IconButton::Icon::menu, IconButton::channelMenuTip),
+      prevButton (IconButton::Icon::previous, IconButton::previousSampleTip),
+      nextButton (IconButton::Icon::next, IconButton::nextSampleTip),
+      randomButton (IconButton::Icon::random, IconButton::randomSampleTip),
       nameButton (ch, channelColour (ch))
 {
     fader.setSliderStyle (juce::Slider::LinearVertical);
+    fader.setComponentID ("ctl-" + channelId (ch, ids::gain));
+    fader.tooltipText = [this] { return channelShortName (channel) + " level: " + fader.getTextFromValue (fader.getValue()); };
     fader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     fader.setPopupDisplayEnabled (true, true, nullptr);
     fader.getProperties().set (styleProp, "fader");
@@ -461,25 +476,32 @@ ChannelStrip::ChannelStrip (DrumStaplerProcessor& p, int ch)
     }
     else
     {
-        for (auto* b : { &menuButton, &browseButton, &prevButton, &nextButton, &randomButton })
+        for (auto* b : { &menuButton, &prevButton, &nextButton, &randomButton })
+        {
+            b->setTitle (channelShortName (ch) + ": " + b->getTooltip());
             addAndMakeVisible (b);
+        }
         showMenu = [this] (juce::PopupMenu menu)
         {
             menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (menuButton).withDeletionCheck (*this));
         };
+        askForSample = [this] (std::function<void (const juce::File&)> callback)
+        {
+            auto data = processor.getLayerSample (channel);
+            const auto start = data != nullptr ? data->file.getParentDirectory() : processor.getLibraryFolder();
+            chooser = std::make_unique<juce::FileChooser> ("Choose a sample for " + channelShortName (channel), start, audioWildcard);
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [callback] (const juce::FileChooser& fc) { callback (fc.getResult()); });
+        };
         menuButton.onClick = [this] { showMenu (createChannelMenu()); };
         nameButton.onMenu  = [this] { showMenu (createChannelMenu()); };
         menuButton.setComponentID ("channel-menu-" + channelShortName (ch));
-        menuButton.setTitle ("Menu of " + channelShortName (ch));
-        menuButton.setTooltip ("Channel menu");
-        browseButton.onClick = [this] { chooseFile(); };
+        prevButton.setComponentID ("channel-previous-" + channelShortName (ch));
+        nextButton.setComponentID ("channel-next-" + channelShortName (ch));
+        randomButton.setComponentID ("channel-random-" + channelShortName (ch));
         prevButton.onClick   = [this] { step (-1); };
         nextButton.onClick   = [this] { step (+1); };
         randomButton.onClick = [this] { randomSample(); };
-        browseButton.setTooltip ("Load a sample (or drop a file on this channel)");
-        prevButton.setTooltip ("Previous sample in the folder");
-        nextButton.setTooltip ("Next sample in the folder");
-        randomButton.setTooltip ("Random sample from the folder");
         refresh();
     }
 }
@@ -530,11 +552,12 @@ void ChannelStrip::resized()
     auto nav = juce::Rectangle<int> (8, 210, r.getWidth() - 16, 20);
     if (! isSynth())
     {
-        menuButton.setBounds (nav.removeFromLeft (50));   nav.removeFromLeft (2);
         const int w = (nav.getWidth() - 6) / 4;
-        browseButton.setBounds (nav.removeFromLeft (w));  nav.removeFromLeft (2);
-        prevButton.setBounds (nav.removeFromLeft (w));    nav.removeFromLeft (2);
-        nextButton.setBounds (nav.removeFromLeft (w));    nav.removeFromLeft (2);
+        for (auto* b : { &menuButton, &prevButton, &nextButton })
+        {
+            b->setBounds (nav.removeFromLeft (w));
+            nav.removeFromLeft (2);
+        }
         randomButton.setBounds (nav);
     }
     nameButton.setBounds (8, 235, r.getWidth() - 16, 26);
@@ -561,6 +584,12 @@ juce::PopupMenu ChannelStrip::createChannelMenu()
 {
     juce::PopupMenu menu;
     const juce::Component::SafePointer<ChannelStrip> safe (this);
+    menu.addItem ("Load Sample...", [safe]
+    {
+        if (safe != nullptr)
+            safe->chooseFile();
+    });
+    menu.addSeparator();
     menu.addItem ("Remove Sample", processor.getLayerSample (channel) != nullptr, false, [safe]
     {
         if (safe != nullptr)
@@ -622,17 +651,13 @@ void ChannelStrip::randomSample()
 
 void ChannelStrip::chooseFile()
 {
-    auto data = processor.getLayerSample (channel);
-    const auto start = data != nullptr ? data->file.getParentDirectory() : processor.getLibraryFolder();
-    chooser = std::make_unique<juce::FileChooser> ("Choose a sample for layer " + juce::String (channel + 1), start, audioWildcard);
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
-                          {
-                              const auto file = fc.getResult();
-                              if (file.existsAsFile() && ! processor.loadSampleIntoLayer (channel, file))
-                                  juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                                          "DrumStapler", "Cannot read this file:\n" + file.getFullPathName());
-                          });
+    const juce::Component::SafePointer<ChannelStrip> safe (this);
+    askForSample ([safe] (const juce::File& file)
+    {
+        if (safe != nullptr && file.existsAsFile() && ! safe->processor.loadSampleIntoLayer (safe->channel, file))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                    "DrumStapler", "Cannot read this file:\n" + file.getFullPathName());
+    });
 }
 
 //==============================================================================
@@ -671,6 +696,8 @@ FilterStrip::FilterStrip (DrumStaplerProcessor& p, int ch)
     highAttachment = std::make_unique<SliderAttachment> (p.apvts, channelId (ch, ids::highCut), highSlider);
     installFormatter (lowSlider, p.apvts, channelId (ch, ids::lowCut));
     installFormatter (highSlider, p.apvts, channelId (ch, ids::highCut));
+    lowSlider.tooltipText  = [this] { return "Low cut: " + lowSlider.getTextFromValue (lowSlider.getValue()); };
+    highSlider.tooltipText = [this] { return "High cut: " + highSlider.getTextFromValue (highSlider.getValue()); };
 
     addAndMakeVisible (lowRes);
     addAndMakeVisible (highRes);
@@ -819,6 +846,19 @@ void GearButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 }
 
 //==============================================================================
+ScopeView::ScopeView (DrumStaplerProcessor& p) : processor (p)
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip ("Click: play the sound (like PLAY)");
+    setTitle ("Scope: click to play the sound");
+}
+
+void ScopeView::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isLeftButtonDown() && ! e.mods.isPopupMenu() && onClick != nullptr)
+        onClick();
+}
+
 void ScopeView::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
@@ -890,8 +930,109 @@ void DragHitBox::mouseDrag (const juce::MouseEvent& e)
 }
 
 //==============================================================================
+juce::String HelpPage::helpText()
+{
+    const auto dot = juce::String::fromUTF8 ("\xc2\xb7");
+    return juce::String()
+        + "The places follow Stacker: the mixer at the top, the selected channel in the middle, the time-based editors at the bottom.\n\n"
+        + "CHANNELS\nClick a channel name to open it, click again to change between EDIT and FX. Right-click or the menu button opens the channel menu (Load Sample..., Remove Sample).\n\n"
+        + "MASTER\nClick MASTER to see the master effects: Drive, EQ and Compressor. Stacker has none of them. After a Stacker import they are off. FX ACTIVE below the preset name shows when they change the sound.\n\n"
+        + "SPACE\nDelay, ducking, room and the impulse response are on the MASTER page for now. In Stacker they are the return channels DL and RV with their own sends.\n\n"
+        + "SCATTER AND HUMANIZE\nSCATTER has the fixed start offset of each channel, as in Stacker. HUMANIZE is new: variation per hit, added to the fixed offsets. After a Stacker import it is off.\n\n"
+        + "AMP AND PITCH: SIMPLE " + dot + " SHAPE " + dot + " OFF\nSIMPLE has a few knobs (attack, hold, decay or the pitch sweep of the synth). SHAPE is the multi-point envelope of Stacker. OFF: a sample plays to its end, or there is no pitch envelope. The synth has no OFF.\n\n"
+        + "MOVING A CONTROL SWITCHES ITS UNIT ON\nAs in Stacker, the filter, EQ, Clip Filter and the synth switch on when you move one of their controls. Automation and loading do not switch anything on.\n\n"
+        + "STACKER IMPORT\nThe line below the preset name shows the import status. Click it to see the notes by channel: not converted, approximated or missing file. Click a note to open its channel. Every import is an approximation, also without notes. The notes are not saved with a project.\n\n"
+        + "NOT THERE YET\nDigitize, Zero Flanger, Mod Shift, stereo tools, gate, loop and normalise, the waveform editor, the return channels DL and RV with sends and pump, MOD 1-4 and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
+}
+
+HelpPage::HelpPage()
+{
+    title.setText ("Coming from Stacker", juce::dontSendNotification);
+    title.setFont (uiFont (18.0f, true));
+    title.setColour (juce::Label::textColourId, textColour);
+    addAndMakeVisible (title);
+
+    text.setMultiLine (true);
+    text.setReadOnly (true);
+    text.setCaretVisible (false);
+    text.setScrollbarsShown (true);
+    text.setFont (uiFont (13.0f));
+    text.setColour (juce::TextEditor::backgroundColourId, wellColour);
+    text.setColour (juce::TextEditor::textColourId, textColour);
+    text.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+    text.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
+    // Headings in bold: a section starts after an empty line, its first line is the heading.
+    bool heading = false;
+    for (const auto& line : juce::StringArray::fromLines (helpText()))
+    {
+        text.setFont (uiFont (heading ? 13.5f : 13.0f, heading));
+        text.insertTextAtCaret (line + "\n");
+        heading = line.isEmpty();
+    }
+    text.setCaretPosition (0);
+    text.setComponentID ("help-text");
+    addAndMakeVisible (text);
+
+    closeButton.setComponentID ("help-close");
+    closeButton.onClick = [this] { setVisible (false); };
+    addAndMakeVisible (closeButton);
+    setWantsKeyboardFocus (true);
+}
+
+void HelpPage::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colours::black.withAlpha (0.6f));
+    const auto panel = getLocalBounds().withSizeKeepingCentre (760, 600).toFloat();
+    g.setColour (darkBg);
+    g.fillRoundedRectangle (panel, 8.0f);
+    g.setColour (juce::Colour (0xff3a3d42));
+    g.drawRoundedRectangle (panel, 8.0f, 1.0f);
+}
+
+void HelpPage::resized()
+{
+    auto panel = getLocalBounds().withSizeKeepingCentre (760, 600).reduced (20, 16);
+    auto top = panel.removeFromTop (32);
+    closeButton.setBounds (top.removeFromRight (80).reduced (0, 2));
+    title.setBounds (top);
+    panel.removeFromTop (8);
+    text.setBounds (panel);
+}
+
+bool HelpPage::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::escapeKey)
+    {
+        setVisible (false);
+        return true;
+    }
+    return false;
+}
+
+void StatusButton::paintButton (juce::Graphics& g, bool highlighted, bool)
+{
+    const auto area = getLocalBounds().toFloat();
+    if (highlighted)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.06f));
+        g.fillRoundedRectangle (area, 3.0f);
+    }
+    juce::Path triangle;
+    triangle.addTriangle (8.0f, area.getCentreY() - 6.0f, 15.0f, area.getCentreY() + 6.0f, 1.0f, area.getCentreY() + 6.0f);
+    g.setColour (juce::Colour (0xfff0d060));
+    g.strokePath (triangle, juce::PathStrokeType (1.3f));
+    g.setFont (uiFont (11.5f, true));
+    g.drawText (getButtonText(), area.withTrimmedLeft (22), juce::Justification::centredLeft);
+    g.setColour (juce::Colour (0xfff0d060).withAlpha (highlighted ? 0.9f : 0.5f));
+    g.drawHorizontalLine ((int) area.getBottom() - 3, 22.0f, juce::jmin (area.getRight(), 22.0f + juce::GlyphArrangement::getStringWidth (uiFont (11.5f, true), getButtonText())));
+}
+
+//==============================================================================
 DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
-    : AudioProcessorEditor (&p), processor (p), masterButton (EditorViewState::master, textColour), scopeView (p), dragHit (p)
+    : AudioProcessorEditor (&p), processor (p), masterButton (EditorViewState::master, textColour), scopeView (p),
+      presetMenuButton (IconButton::Icon::menu, "Preset menu: Save Preset..., Export WAV..."),
+      prevPreset (IconButton::Icon::previous, "Previous preset"), nextPreset (IconButton::Icon::next, "Next preset"),
+      helpButton (IconButton::Icon::help, "Help: coming from Stacker"), dragHit (p)
 {
     setLookAndFeel (&lookAndFeel);
 
@@ -913,7 +1054,7 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
         {
             auto* page = new SampleEditPage (p, ch);
             auto* strip = strips[ch];
-            page->onLoad     = [strip] { strip->chooseFile(); };
+            page->onMenu     = [strip] { strip->showMenu (strip->createChannelMenu()); };
             page->onPrevious = [strip] { strip->step (-1); };
             page->onNext     = [strip] { strip->step (+1); };
             page->onRandom   = [strip] { strip->randomSample(); };
@@ -929,7 +1070,6 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
 
     masterPage = std::make_unique<MasterPage> (p);
     masterPage->setComponentID ("master-page");
-    masterPage->onExport = [this] { exportWav(); };
     addChildComponent (*masterPage);
 
     createNavigation();
@@ -939,6 +1079,8 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
     masterFader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     masterFader.setPopupDisplayEnabled (true, true, nullptr);
     masterFader.getProperties().set (styleProp, "fader");
+    masterFader.setComponentID ("ctl-" + ids::outGain);
+    masterFader.tooltipText = [this] { return "Master level: " + masterFader.getTextFromValue (masterFader.getValue()); };
     addAndMakeVisible (masterFader);
     masterAttachment = std::make_unique<ds::ui::SliderAttachment> (p.apvts, ids::outGain, masterFader);
     installFormatter (masterFader, p.apvts, ids::outGain);
@@ -952,16 +1094,28 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
     presetLabel.setColour (juce::Label::outlineColourId, juce::Colour (0xff17181a));
     addAndMakeVisible (presetLabel);
 
-    for (auto* b : { &prevPreset, &nextPreset, &savePresetButton, &playButton, &exportButton })
+    for (auto* b : { (juce::Button*) &presetMenuButton, (juce::Button*) &prevPreset, (juce::Button*) &nextPreset,
+                     (juce::Button*) &savePresetButton, (juce::Button*) &playButton })
         addAndMakeVisible (b);
+    presetMenuButton.setComponentID ("preset-menu");
+    prevPreset.setComponentID ("preset-previous");
+    nextPreset.setComponentID ("preset-next");
     playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff6aa3ea));
     playButton.setColour (juce::TextButton::textColourOffId, wellColour);
+    saveAction   = [this] { savePreset(); };
+    exportAction = [this] { exportWav(); };
+    showPresetMenu = [this] (juce::PopupMenu menu)
+    {
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (presetMenuButton));
+    };
+    presetMenuButton.onClick = [this] { showPresetMenu (createPresetMenu()); };
     prevPreset.onClick       = [this] { stepPreset (-1); };
     nextPreset.onClick       = [this] { stepPreset (+1); };
-    savePresetButton.onClick = [this] { savePreset(); };
+    savePresetButton.onClick = [this] { saveAction(); };
     playButton.onClick       = [this] { processor.triggerAudition (110); };
-    exportButton.onClick     = [this] { exportWav(); };
-    exportButton.setTooltip ("Export WAV");
+    scopeView.onClick        = [this] { processor.triggerAudition (110); };     // the same sound as PLAY
+    scopeView.setComponentID ("scope");
+    masterPage->onExport     = [this] { exportAction(); };
     addAndMakeVisible (dragHit);
 
     fxActiveButton.setComponentID ("master-fx-active");
@@ -985,9 +1139,23 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
     gearButton.onClick = [this] { showGearMenu (createGearMenu()); };
     addAndMakeVisible (gearButton);
 
-    importInfo.setFont (uiFont (11.0f));
-    importInfo.setColour (juce::Label::textColourId, juce::Colour (0xfff0d060));
-    addAndMakeVisible (importInfo);
+    importStatus.setComponentID ("import-status");
+    showImportMenu = [this] (juce::PopupMenu menu)
+    {
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (importStatus));
+    };
+    importStatus.onClick = [this] { showImportMenu (createImportMenu()); };
+    addChildComponent (importStatus);
+
+    helpButton.setComponentID ("help-button");
+    helpButton.onClick = [this]
+    {
+        helpPage.setVisible (true);
+        helpPage.toFront (true);
+    };
+    addAndMakeVisible (helpButton);
+    helpPage.setComponentID ("help-page");
+    addChildComponent (helpPage);
 
     createPresetPanel();
 
@@ -1052,6 +1220,8 @@ void DrumStaplerEditor::paint (juce::Graphics& g)
 
 void DrumStaplerEditor::paintOverChildren (juce::Graphics& g)
 {
+    if (helpPage.isVisible())
+        return;                 // the help page covers the window
     g.setColour (juce::Colour (0xff111214));
     g.drawVerticalLine (leftWidth, 0.0f, (float) mixerHeight);
     g.drawVerticalLine (leftWidth, (float) lowerY, (float) getHeight());
@@ -1071,15 +1241,17 @@ void DrumStaplerEditor::resized()
     masterFader.setBounds (mx + 34, 18, 28, 128);
     masterButton.setBounds (mx + 8, 164, 84, 26);
     scopeView.setBounds (mx + 104, 12, getWidth() - mx - 114, 84);
-    playButton.setBounds (mx + 104, 164, 64, 26);
-    dragHit.setBounds (mx + 172, 164, 76, 26);
-    exportButton.setBounds (mx + 252, 164, 68, 26);
-    prevPreset.setBounds (mx + 8, 202, 24, 24);
-    nextPreset.setBounds (mx + 36, 202, 24, 24);
-    presetLabel.setBounds (mx + 64, 202, getWidth() - mx - 74, 24);
-    importInfo.setBounds (mx + 8, 232, getWidth() - mx - 18 - 86, 24);
+    playButton.setBounds (mx + 104, 164, 96, 26);
+    dragHit.setBounds (mx + 208, 164, 112, 26);
+    presetMenuButton.setBounds (mx + 8, 202, 24, 24);
+    prevPreset.setBounds (mx + 36, 202, 24, 24);
+    nextPreset.setBounds (mx + 64, 202, 24, 24);
+    presetLabel.setBounds (mx + 92, 202, getWidth() - mx - 102, 24);
+    importStatus.setBounds (mx + 8, 232, getWidth() - mx - 18 - 86, 24);
     fxActiveButton.setBounds (getWidth() - 10 - 80, 234, 80, 20);
     gearButton.setBounds (getWidth() - 10 - 26, 112, 26, 26);
+    helpButton.setBounds (getWidth() - 10 - 26 - 30, 112, 26, 26);
+    helpPage.setBounds (getLocalBounds());
 
     // Middle
     heading.setBounds (8, mixerHeight + 3, getWidth() - 16, headingHeight);
@@ -1292,11 +1464,124 @@ void DrumStaplerEditor::refreshAll()
     updateHeading();
     presetLabel.setText (processor.getPresetName().toUpperCase(), juce::dontSendNotification);
 
-    const auto& notes = processor.getLastImportNotes();
-    importInfo.setText (notes.isEmpty() ? juce::String()
-                                        : "Stacker import: " + juce::String (notes.size()) + " note(s) - hover for details",
-                        juce::dontSendNotification);
-    importInfo.setTooltip (notes.joinIntoString ("\n"));
+    updateImportStatus();
+}
+
+// Never "exact", "1:1" or "no known differences": every import is an approximation.
+void DrumStaplerEditor::updateImportStatus()
+{
+    const bool show = processor.hasImportStatus();
+    const auto notes = processor.getLastImportNoteRecords();
+    const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+    const juce::String text = notes.empty() ? "Stacker import" + dot + "approximate"
+                                            : "Stacker import" + dot + juce::String ((int) notes.size()) + (notes.size() == 1 ? " note" : " notes");
+    importStatus.setButtonText (text);
+    importStatus.setTitle (text);
+    importStatus.setTooltip (notes.empty() ? juce::String ("The import is an approximation. Compare it with Stacker by ear.")
+                                           : "Click: show the notes");
+    importStatus.setVisible (show);
+}
+
+namespace
+{
+    // Symbol of a note: not converted (crossed circle), approximated (wave), missing file (triangle with !)
+    std::unique_ptr<juce::Drawable> noteIcon (ds::ImportNote::Kind kind)
+    {
+        juce::Path p;
+        juce::Colour colour;
+        switch (kind)
+        {
+            case ds::ImportNote::Kind::notConverted:
+                p.addEllipse (1.0f, 1.0f, 12.0f, 12.0f);
+                p.addLineSegment ({ 3.0f, 11.0f, 11.0f, 3.0f }, 1.6f);
+                colour = juce::Colour (0xffb0b4bb);
+                break;
+            case ds::ImportNote::Kind::approximated:
+                p.startNewSubPath (1.0f, 6.0f);
+                p.quadraticTo (4.0f, 2.0f, 7.0f, 6.0f);
+                p.quadraticTo (10.0f, 10.0f, 13.0f, 6.0f);
+                p.startNewSubPath (1.0f, 10.0f);
+                p.quadraticTo (4.0f, 6.0f, 7.0f, 10.0f);
+                p.quadraticTo (10.0f, 14.0f, 13.0f, 10.0f);
+                colour = juce::Colour (0xfff0d060);
+                break;
+            case ds::ImportNote::Kind::missingFile:
+            default:
+                p.addTriangle (7.0f, 1.0f, 13.0f, 13.0f, 1.0f, 13.0f);
+                p.addLineSegment ({ 7.0f, 5.0f, 7.0f, 9.5f }, 1.6f);
+                p.addEllipse (6.2f, 10.6f, 1.6f, 1.6f);
+                colour = juce::Colour (0xffe8635a);
+                break;
+        }
+        auto d = std::make_unique<juce::DrawablePath>();
+        d->setPath (p);
+        const bool filled = kind == ds::ImportNote::Kind::missingFile;
+        d->setFill (filled ? juce::FillType (colour) : juce::FillType (juce::Colours::transparentBlack));
+        d->setStrokeFill (colour);
+        d->setStrokeType (juce::PathStrokeType (filled ? 0.0f : 1.5f));
+        return d;
+    }
+
+    juce::String kindName (ds::ImportNote::Kind kind)
+    {
+        switch (kind)
+        {
+            case ds::ImportNote::Kind::notConverted: return "Not converted";
+            case ds::ImportNote::Kind::approximated: return "Approximated";
+            case ds::ImportNote::Kind::missingFile:  return "Missing file";
+        }
+        return {};
+    }
+}
+
+// Sorted by channel: S1, S2, S3, SY, delay, impulse, general. A click on a note of S1 to SY opens the
+// channel; a note of the delay or the impulse opens MASTER (SPACE).
+juce::PopupMenu DrumStaplerEditor::createImportMenu()
+{
+    const auto notes = processor.getLastImportNoteRecords();
+    const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+    juce::PopupMenu menu;
+    const juce::Component::SafePointer<DrumStaplerEditor> safe (this);
+    for (const int group : { 0, 1, 2, 3, ds::ImportNote::delay, ds::ImportNote::impulse, ds::ImportNote::general })
+    {
+        bool header = false;
+        for (const auto& note : notes)
+        {
+            if (note.channel != group)
+                continue;
+            if (! header)
+                menu.addSectionHeader (group >= 0 && group < numChannels ? channelShortName (group)
+                                       : group == ds::ImportNote::delay   ? "Delay" + dot + "MASTER, SPACE"
+                                       : group == ds::ImportNote::impulse ? "Impulse" + dot + "MASTER, SPACE"
+                                                                           : juce::String ("General"));
+            header = true;
+            juce::PopupMenu::Item item (kindName (note.kind) + ": " + note.text);
+            item.image = noteIcon (note.kind);
+            if (group >= 0 && group < numChannels)
+                item.action = [safe, group] { if (safe != nullptr) safe->changeView ([group] (EditorViewState& v) { v.openChannel (group); }); };
+            else if (group == ds::ImportNote::delay || group == ds::ImportNote::impulse)
+                item.action = [safe] { if (safe != nullptr) safe->changeView ([] (EditorViewState& v) { v.clickChannel (EditorViewState::master); }); };
+            menu.addItem (std::move (item));
+        }
+    }
+    if (notes.empty())
+        menu.addItem ("No notes. The import is still an approximation.", false, false, nullptr);
+    return menu;
+}
+
+juce::PopupMenu DrumStaplerEditor::createPresetMenu()
+{
+    juce::PopupMenu menu;
+    const juce::Component::SafePointer<DrumStaplerEditor> safe (this);
+    menu.addItem ("Save Preset...", [safe] { if (safe != nullptr) safe->saveAction(); });
+    menu.addItem ("Export WAV...", [safe] { if (safe != nullptr) safe->exportAction(); });
+    menu.addSeparator();
+    menu.addItem ("Show Preset List", [safe]
+    {
+        if (safe != nullptr)
+            safe->changeView ([] (EditorViewState& v) { v.right = EditorViewState::RightPanel::presets; });
+    });
+    return menu;
 }
 
 void DrumStaplerEditor::createPresetPanel()

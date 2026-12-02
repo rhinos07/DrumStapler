@@ -158,7 +158,11 @@ void ControlSection::resized()
 SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     : processor (p), channel (ch),
       sample (p, "SAMPLE", channelColour (ch), 4),
-      tuning (p, "PAN AND TUNING", channelColour (ch), 3)
+      tuning (p, "PAN AND TUNING", channelColour (ch), 3),
+      menuButton (IconButton::Icon::menu, IconButton::channelMenuTip),
+      prevButton (IconButton::Icon::previous, IconButton::previousSampleTip),
+      nextButton (IconButton::Icon::next, IconButton::nextSampleTip),
+      randomButton (IconButton::Icon::random, IconButton::randomSampleTip)
 {
     sample.addKnob (layerId (ch, ids::start), "Start");
     sample.addKnob (layerId (ch, ids::velSens), "Velocity");
@@ -178,15 +182,14 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     fileLabel.setMinimumHorizontalScale (0.8f);
     addAndMakeVisible (fileLabel);
 
-    struct Action { juce::TextButton* button; const char* id; const char* tip; std::function<void()> SampleEditPage::* callback; };
-    for (const auto& a : { Action { &loadButton, "sample-load", "Load a sample", &SampleEditPage::onLoad },
-                           Action { &prevButton, "sample-previous", "Previous sample in the folder", &SampleEditPage::onPrevious },
-                           Action { &nextButton, "sample-next", "Next sample in the folder", &SampleEditPage::onNext },
-                           Action { &randomButton, "sample-random", "Random sample from the folder", &SampleEditPage::onRandom } })
+    struct Action { IconButton* button; const char* id; std::function<void()> SampleEditPage::* callback; };
+    for (const auto& a : { Action { &menuButton, "sample-menu", &SampleEditPage::onMenu },
+                           Action { &prevButton, "sample-previous", &SampleEditPage::onPrevious },
+                           Action { &nextButton, "sample-next", &SampleEditPage::onNext },
+                           Action { &randomButton, "sample-random", &SampleEditPage::onRandom } })
     {
         a.button->setComponentID (a.id);
-        a.button->setTooltip (a.tip);
-        a.button->setTitle (a.tip);
+        a.button->setTitle (channelShortName (ch) + ": " + a.button->getTooltip());
         a.button->onClick = [this, callback = a.callback]
         {
             if (this->*callback != nullptr)
@@ -213,10 +216,8 @@ void SampleEditPage::resized()
     tuning.setBounds (area);
 
     auto bar = sample.getHeaderArea().translated (sample.getX(), sample.getY()).withSizeKeepingCentre (sample.getWidth() - 20, 26);
-    randomButton.setBounds (bar.removeFromRight (46));
-    nextButton.setBounds (bar.removeFromRight (34).reduced (2, 0));
-    prevButton.setBounds (bar.removeFromRight (34).reduced (2, 0));
-    loadButton.setBounds (bar.removeFromRight (56).reduced (2, 0));
+    for (auto* b : { &randomButton, &nextButton, &prevButton, &menuButton })
+        b->setBounds (bar.removeFromRight (34).reduced (2, 0));
     fileLabel.setBounds (bar);
 }
 

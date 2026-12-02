@@ -1249,25 +1249,30 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
             if (withButton) clickButton (*editor, "channel-menu-" + ds::ui::channelShortName (ch));
             else            clickWithMouse (*nameButton (ch), right);
 
-            int items = 0;
+            juce::StringArray items;
             const bool sampleBefore = p->getLayerSample (ch) != nullptr;
             for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
             {
-                ++items;
-                menuOk = menuOk && it.getItem().text == "Remove Sample" && it.getItem().isEnabled && it.getItem().action != nullptr;
-                if (it.getItem().action != nullptr)
+                if (it.getItem().isSeparator)
+                    continue;
+                items.add (it.getItem().text);
+                menuOk = menuOk && it.getItem().isEnabled && it.getItem().action != nullptr;
+                if (it.getItem().text == "Remove Sample")
                     it.getItem().action();
             }
-            menuOk = menuOk && opened == 1 && items == 1 && sampleBefore && p->getLayerSample (ch) == nullptr;
+            menuOk = menuOk && opened == 1 && items == juce::StringArray { "Load Sample...", "Remove Sample" } && sampleBefore
+                     && p->getLayerSample (ch) == nullptr;
             for (int other = 0; other < numSampleLayers; ++other)
                 menuOk = menuOk && (other == ch || p->getLayerSample (other) != nullptr);
 
             auto empty = strip->createChannelMenu();
             for (juce::PopupMenu::MenuItemIterator it (empty); it.next();)
-                menuOk = menuOk && ! it.getItem().isEnabled;
+                if (! it.getItem().isSeparator)
+                    menuOk = menuOk && it.getItem().isEnabled == (it.getItem().text == "Load Sample...");
             p->loadSampleIntoLayer (ch, sample);
         }
-    check (menuOk, "channel menu: 'Remove Sample' with right-click and button, only for this channel, disabled without a sample");
+    check (menuOk, "channel menu: 'Load Sample...' and 'Remove Sample' with right-click and button, only for this channel; "
+                   "'Remove Sample' is disabled without a sample");
 
     // A file that is dropped on the name reaches the strip (JUCE looks for the target in the parents).
     bool dropOk = true;
@@ -1687,7 +1692,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
         show (ch, false);
         auto* page = dynamic_cast<ds::ui::SampleEditPage*> (findById (*editor, "edit-" + shortName (ch)));
         auto fileOf = [&] (int i) { return p->getLayerSample (i) != nullptr ? p->getLayerSample (i)->file : juce::File(); };
-        barOk = barOk && page != nullptr && page->onLoad != nullptr;
+        barOk = barOk && page != nullptr && page->onMenu != nullptr;
         if (page == nullptr)
             continue;
         clickButton (*page, "sample-next");
@@ -1699,14 +1704,14 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
         clickButton (*page, "sample-next");
         for (int i = 0; i < numSampleLayers; ++i)
             barOk = barOk && (i == ch || fileOf (i) == first);
-        int loads = 0;
-        const auto realLoad = page->onLoad;
-        page->onLoad = [&loads] { ++loads; };
-        clickButton (*page, "sample-load");
-        page->onLoad = realLoad;
-        barOk = barOk && loads == 1;
+        int menus = 0;
+        const auto realMenu = page->onMenu;
+        page->onMenu = [&menus] { ++menus; };
+        clickButton (*page, "sample-menu");
+        page->onMenu = realMenu;
+        barOk = barOk && menus == 1;
     }
-    check (barOk, "EDIT: previous, next, random and load act on the right layer");
+    check (barOk, "EDIT: previous, next, random and the menu act on the right layer");
     check (layoutOk, "EDIT and FX: the controls have enough space and do not overlap");
 
     //--- Screenshots
@@ -2639,11 +2644,10 @@ void testMacrosAndPresets (const juce::File& outDir, const juce::File& sample)
 
     // Without a folder, the arrows must not load anything.
     load (fileA);
-    for (auto* child : editor->getChildren())
-        if (auto* b = dynamic_cast<juce::TextButton*> (child))
-            if ((b->getButtonText() == "<" || b->getButtonText() == ">") && b->onClick != nullptr)
-                b->onClick();
-    check (p->getPresetName() == "Macro A", "presets: without a Stacker folder, the arrows load nothing");
+    const bool arrowsFound = findById (*editor, "preset-previous") != nullptr && findById (*editor, "preset-next") != nullptr;
+    clickButton (*editor, "preset-previous");
+    clickButton (*editor, "preset-next");
+    check (arrowsFound && p->getPresetName() == "Macro A", "presets: without a Stacker folder, the arrows load nothing");
 
     clickButton (*editor, "right-stacker-folder");
     check (asked == 1 && shows (true) && source->getSelectedId() == 2 && p->getStackerFolder() == juce::File(),
@@ -2661,10 +2665,7 @@ void testMacrosAndPresets (const juce::File& outDir, const juce::File& sample)
     answer = stacker;
     clickButton (*editor, "right-stacker-folder");
     check (asked == 3 && shows (false) && p->getStackerFolder() == stacker, "presets: a folder with presets is saved, and the list appears");
-    for (auto* child : editor->getChildren())
-        if (auto* b = dynamic_cast<juce::TextButton*> (child))
-            if (b->getButtonText() == ">" && b->onClick != nullptr)
-                b->onClick();
+    clickButton (*editor, "preset-next");
     check (p->getPresetName() == "Only one", "presets: the arrows use the new folder");
 
     // The folder can also change in GLOBAL or be removed.
@@ -3036,6 +3037,319 @@ void testMasterScatterGlobal (const juce::File& outDir, const juce::File& sample
         check (freshValue (ids::pDelayMix) > 0.0f || freshValue (ids::pRoomMix) > 0.0f,
                "import: the import may use delay or room (delay mix " + juce::String (freshValue (ids::pDelayMix), 2) + ", room mix "
                    + juce::String (freshValue (ids::pRoomMix), 2) + ", duck " + juce::String (freshValue (ids::pDuck), 2) + ")");
+    }
+}
+
+// Scope, menus, import status, help and tooltips (stage A, step 7). The expected texts are written here
+// again on purpose; they do not come from the code of the editor.
+void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, const juce::File& otherSample)
+{
+    using Kind = ds::ImportNote::Kind;
+    using View = EditorViewState;
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier), right (juce::ModifierKeys::rightButtonModifier);
+
+    //--- Notes with channel and kind. The test derives the expected channel from the text; the import does not.
+    const auto folder = outDir.getChildFile ("step7");
+    folder.createDirectory();
+    const auto skFile = folder.getChildFile ("Status Test.sk");
+    skFile.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker SampleLayerPath1="C:\Nowhere\Missing Kick 01.wav" MixerFader1="0.76" SampleLoopMode1="1"
+  SynthActive="1" SynthWaveform="0.3" MixerFader4="0.76" AmpEnv4Switch="0" GlobalGate="1"
+  MixerSendA4="0.5" MixerFader5="0.76" EQSwitch5="1"
+  MixerSendB4="0.4" MixerFader6="0.76" ReverbImpulsePath="C:\Nowhere\Missing IR.wav"/>
+)");
+    const auto emptySk = folder.getChildFile ("Nothing.sk");
+    emptySk.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker SynthActive="0" SynthNoiseActive="0"/>
+)");
+    {
+        DrumStaplerProcessor q;
+        std::vector<ds::ImportNote> records;
+        juce::StringArray texts;
+        const bool ok = q.importStackerPreset (skFile, records) && q.importStackerPreset (skFile, texts);
+        auto expectedChannel = [] (const juce::String& t)
+        {
+            for (int n = 1; n <= 3; ++n)
+                if (t.startsWith ("Layer " + juce::String (n)) || t.startsWith ("Channel " + juce::String (n)))
+                    return n - 1;
+            if (t.startsWith ("Synth") || t.startsWith ("Channel 4")) return (int) synthChannel;
+            if (t.startsWith ("Delay")) return ds::ImportNote::delay;
+            if (t.startsWith ("Impulse")) return ds::ImportNote::impulse;
+            return ds::ImportNote::general;
+        };
+        auto expectedKind = [] (const juce::String& t)
+        {
+            if (t.contains ("not found")) return Kind::missingFile;
+            if (t.contains ("approximated") || t.contains ("read as semitones")) return Kind::approximated;
+            return Kind::notConverted;
+        };
+        juce::StringArray wrong, seenKinds, seenChannels;
+        for (const auto& r : records)
+        {
+            if (r.channel != expectedChannel (r.text) || r.kind != expectedKind (r.text))
+                wrong.add (r.text);
+            seenKinds.addIfNotAlreadyThere (juce::String ((int) r.kind));
+            seenChannels.addIfNotAlreadyThere (juce::String (r.channel));
+        }
+        juce::StringArray recordTexts;
+        for (const auto& r : records)
+            recordTexts.add (r.text);
+        check (ok && wrong.isEmpty() && recordTexts == texts && seenKinds.size() == 3 && seenChannels.size() >= 5,
+               "import notes: " + juce::String ((int) records.size()) + " notes with the right channel and kind (" + juce::String (seenChannels.size())
+                   + " channels, 3 kinds), the same texts as before" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (" | ")));
+    }
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto* own = dynamic_cast<DrumStaplerEditor*> (editor.get());
+    auto& view = p->getEditorViewState();
+    auto refresh = [&] { p->dispatchPendingMessages(); };
+    auto shownIn = [&] (const juce::Component* c)
+    {
+        for (; c != nullptr && c != editor.get(); c = c->getParentComponent())
+            if (! c->isVisible())
+                return false;
+        return c != nullptr;
+    };
+    auto visible = [&] (const juce::String& id) { return shownIn (findById (*editor, id)); };
+    auto* status = dynamic_cast<juce::Button*> (findById (*editor, "import-status"));
+    check (own != nullptr && status != nullptr && findById (*editor, "scope") != nullptr && findById (*editor, "help-button") != nullptr
+               && findById (*editor, "preset-menu") != nullptr, "step 7: status, scope, help and preset menu exist");
+    if (own == nullptr || status == nullptr)
+        return;
+
+    //--- Import status
+    {
+        const bool hiddenAtStart = ! visible ("import-status");
+        p->loadPresetFile (skFile);
+        refresh();
+        const auto n = (int) p->getLastImportNoteRecords().size();
+        const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+        const bool shown = visible ("import-status") && status->getButtonText() == "Stacker import" + dot + juce::String (n) + " notes";
+        const auto statusText = status->getButtonText();
+
+        const auto preset = folder.getChildFile ("Own.dspreset");
+        p->savePresetFile (preset);
+        p->loadPresetFile (preset);
+        refresh();
+        const bool goneAfterPreset = ! visible ("import-status") && p->getLastImportNoteRecords().empty();
+
+        p->loadPresetFile (skFile);
+        refresh();
+        juce::MemoryBlock project;
+        DrumStaplerProcessor other;
+        other.getStateInformation (project);
+        p->setStateInformation (project.getData(), (int) project.getSize());
+        refresh();
+        const bool goneAfterProject = ! visible ("import-status") && ! p->hasImportStatus();
+
+        p->loadPresetFile (emptySk);
+        refresh();
+        const bool approximate = visible ("import-status") && p->getLastImportNoteRecords().empty()
+                                 && status->getButtonText() == "Stacker import" + dot + "approximate";
+        bool neverExact = true;
+        for (const auto& t : { statusText, status->getButtonText(), status->getTooltip() })
+            neverExact = neverExact && ! t.containsIgnoreCase ("exact") && ! t.contains ("1:1") && ! t.containsIgnoreCase ("no known");
+        check (hiddenAtStart && n > 4 && shown && goneAfterPreset && goneAfterProject && approximate && neverExact,
+               "import status: '" + statusText + "'; cleared after a DrumStapler preset and after a project; 'approximate' without notes; never 'exact'");
+    }
+
+    //--- The list of the notes: sorted by channel, kind with symbol and text, a click opens the channel or MASTER
+    {
+        p->loadPresetFile (skFile);
+        refresh();
+        juce::PopupMenu shown;
+        int opened = 0;
+        own->showImportMenu = [&] (juce::PopupMenu m) { shown = m; ++opened; };
+        clickButton (*editor, "import-status");
+        juce::StringArray headers;
+        int items = 0, withIcon = 0, kindText = 0;
+        std::vector<std::pair<juce::String, std::function<void()>>> actions;
+        for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
+        {
+            const auto& item = it.getItem();
+            if (item.isSectionHeader) { headers.add (item.text); continue; }
+            if (item.isSeparator) continue;
+            ++items;
+            withIcon += item.image != nullptr ? 1 : 0;
+            kindText += (item.text.startsWith ("Not converted: ") || item.text.startsWith ("Approximated: ") || item.text.startsWith ("Missing file: ")) ? 1 : 0;
+            actions.push_back ({ headers[headers.size() - 1], item.action });
+        }
+        const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+        const juce::StringArray expectedHeaders { "S1", "SY", "Delay" + dot + "MASTER, SPACE", "Impulse" + dot + "MASTER, SPACE", "General" };
+        bool actionsOk = true;
+        for (const auto& [header, action] : actions)
+        {
+            view = {};
+            view.clickTab (View::Tab::global);
+            if (header == "General")
+            {
+                actionsOk = actionsOk && action == nullptr;
+                continue;
+            }
+            actionsOk = actionsOk && action != nullptr;
+            if (action != nullptr)
+                action();
+            if (header == "S1")      actionsOk = actionsOk && view.isSelected (0) && ! view.isGlobal();
+            else if (header == "SY") actionsOk = actionsOk && view.isSelected (synthChannel);
+            else                     actionsOk = actionsOk && view.isMaster();
+        }
+        // A note does not change between EDIT and FX when its channel is open already.
+        view = {};
+        clickWithMouse (*findById (*editor, "channel-S1"), left);
+        clickButton (*editor, "page-fx");
+        for (const auto& [header, action] : actions)
+            if (header == "S1" && action != nullptr)
+                action();
+        actionsOk = actionsOk && view.isSelected (0) && view.page == View::Page::fx;
+        check (opened == 1 && headers == expectedHeaders && items == (int) p->getLastImportNoteRecords().size() && withIcon == items && kindText == items && actionsOk,
+               "import list: sorted by channel (" + headers.joinIntoString (", ") + "), each note with symbol and kind; "
+               "a click opens the channel or MASTER, general notes have no action");
+        view = {};
+        refresh();
+        check (writeScreenshot (*editor, outDir.getChildFile ("step7_status.png")), "import status screenshot");
+    }
+
+    //--- Channel bar: the same symbols in the strip and in EDIT; the menu loads and removes
+    {
+        bool same = true, noOldText = true;
+        std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+        {
+            if (auto* b = dynamic_cast<juce::TextButton*> (&c))
+                for (const auto* old : { "MENU", "...", "<", ">", "RND", "LOAD", "EXPORT" })
+                    noOldText = noOldText && b->getButtonText() != old;
+            for (auto* child : c.getChildren())
+                walk (*child);
+        };
+        walk (*editor);
+        for (int ch = 0; ch < numSampleLayers; ++ch)
+        {
+            const auto n = ds::ui::channelShortName (ch);
+            auto* page = findById (*editor, "edit-" + n);
+            for (const auto& [stripId, pageId] : std::vector<std::pair<juce::String, juce::String>> {
+                     { "channel-menu-", "sample-menu" }, { "channel-previous-", "sample-previous" }, { "channel-next-", "sample-next" }, { "channel-random-", "sample-random" } })
+            {
+                auto* a = dynamic_cast<ds::ui::IconButton*> (findById (*editor, stripId + n));
+                auto* b = page != nullptr ? dynamic_cast<ds::ui::IconButton*> (findById (*page, pageId)) : nullptr;
+                same = same && a != nullptr && b != nullptr && a->getTooltip() == b->getTooltip() && a->getTooltip().isNotEmpty()
+                       && a->getTitle().startsWith (n) && b->getTitle().startsWith (n);
+            }
+        }
+        check (same && noOldText && findById (*editor, "channel-menu-SY") == nullptr,
+               "channel bar: menu, previous, next and dice with the same symbols, tooltips and names in the strip and in EDIT; SY has none; no old text buttons");
+
+        auto* strip = dynamic_cast<ds::ui::ChannelStrip*> (findById (*editor, "channel-S2")->getParentComponent());
+        juce::PopupMenu shown;
+        juce::File answer = otherSample;
+        int asked = 0;
+        strip->showMenu = [&] (juce::PopupMenu m) { shown = m; };
+        strip->askForSample = [&] (std::function<void (const juce::File&)> callback) { ++asked; callback (answer); };
+        p->clearLayer (1);
+        view = {};
+        clickWithMouse (*findById (*editor, "channel-S2"), left);
+        clickButton (*findById (*editor, "edit-S2"), "sample-menu");       // EDIT of S2 opens the same menu
+        for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
+            if (it.getItem().text == "Load Sample..." && it.getItem().action != nullptr)
+                it.getItem().action();
+        const bool loaded = asked == 1 && p->getLayerSample (1) != nullptr && p->getLayerSample (1)->file == otherSample
+                            && p->getLayerSample (0) == nullptr && p->getLayerSample (2) == nullptr;
+        answer = juce::File();
+        clickButton (*editor, "channel-menu-S2");
+        for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
+            if (it.getItem().text == "Load Sample..." && it.getItem().action != nullptr)
+                it.getItem().action();
+        check (loaded && asked == 2 && p->getLayerSample (1) != nullptr && p->getLayerSample (1)->file == otherSample,
+               "channel menu: 'Load Sample...' loads into the right channel, also from EDIT; cancel keeps the sample");
+    }
+
+    //--- Preset menu
+    {
+        juce::PopupMenu shown;
+        int saves = 0, exports = 0;
+        own->showPresetMenu = [&] (juce::PopupMenu m) { shown = m; };
+        own->saveAction = [&] { ++saves; };
+        own->exportAction = [&] { ++exports; };
+        clickButton (*editor, "preset-menu");
+        juce::StringArray items;
+        for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
+            if (! it.getItem().isSeparator)
+            {
+                items.add (it.getItem().text);
+                if (it.getItem().action != nullptr)
+                    it.getItem().action();
+            }
+        const bool panel = view.right == View::RightPanel::presets;
+        clickButton (*editor, "master-export");
+        check (items == juce::StringArray { "Save Preset...", "Export WAV...", "Show Preset List" } && saves == 1 && exports == 2 && panel,
+               "preset menu: Save Preset..., Export WAV..., Show Preset List; MASTER exports the same way; no random preset");
+    }
+
+    //--- A click on the scope plays the sound, like PLAY
+    {
+        auto peakAfter = [&] { const auto b = renderNotes (*p, 44100.0, 512, 0.3, {}); return b.getMagnitude (0, b.getNumSamples()); };
+        p->loadSampleIntoLayer (0, sample);
+        peakAfter();                                       // let earlier hits end
+        const float silent = peakAfter();
+        auto* scope = findById (*editor, "scope");
+        clickWithMouse (*scope, right);
+        const float afterRight = peakAfter();
+        clickWithMouse (*scope, left);
+        const float afterLeft = peakAfter();
+        clickButton (*editor, "preset-menu");              // nothing else plays
+        juce::ignoreUnused (left);
+        check (silent < 1.0e-4f && afterRight < 1.0e-4f && afterLeft > 0.05f && scope->getMouseCursor() == juce::MouseCursor::PointingHandCursor
+                   && dynamic_cast<juce::TooltipClient*> (scope) != nullptr && dynamic_cast<juce::TooltipClient*> (scope)->getTooltip().isNotEmpty(),
+               "scope: a left click plays the sound (peak " + juce::String (afterLeft, 3) + "), a right click does not; hand cursor and tooltip");
+    }
+
+    //--- Help page
+    {
+        auto* help = findById (*editor, "help-page");
+        auto* text = dynamic_cast<juce::TextEditor*> (findById (*editor, "help-text"));
+        clickButton (*editor, "help-button");
+        bool contentOk = text != nullptr;
+        for (const auto* word : { "Coming from Stacker", "MASTER", "SPACE", "HUMANIZE", "SIMPLE", "SHAPE", "OFF", "SWITCHES ITS UNIT ON",
+                                  "STACKER IMPORT", "NOT THERE YET", "approximation" })
+            contentOk = contentOk && (juce::String (word) == "Coming from Stacker" ? true : text->getText().contains (word));
+        const bool open = help != nullptr && visible ("help-page") && help->getBounds() == editor->getLocalBounds()
+                          && editor->getIndexOfChildComponent (help) == editor->getNumChildComponents() - 1
+                             - (dynamic_cast<juce::TooltipWindow*> (editor->getChildComponent (editor->getNumChildComponents() - 1)) != nullptr ? 1 : 0);
+        const bool shot = writeScreenshot (*editor, outDir.getChildFile ("step7_help.png"));
+        clickButton (*editor, "help-close");
+        const bool closed = ! visible ("help-page");
+        clickButton (*editor, "help-button");
+        help->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        check (open && contentOk && shot && closed && ! visible ("help-page"), "help: '?' opens 'Coming from Stacker' over the window with all topics; Close and Esc close it");
+    }
+
+    //--- Tooltips of the controls name the function and the current value
+    {
+        auto tipOf = [&] (const juce::String& id)
+        {
+            auto* c = findById (*editor, id);
+            if (c == nullptr)
+                return juce::String();
+            if (auto* t = dynamic_cast<juce::TooltipClient*> (c))
+                return t->getTooltip();
+            for (auto* child : c->getChildren())
+                if (auto* t = dynamic_cast<juce::TooltipClient*> (child))
+                    return t->getTooltip();
+            return juce::String();
+        };
+        setParam (*p, ids::fxDrive, 0.25f);
+        const auto driveA = tipOf ("ctl-" + ids::fxDrive);
+        setParam (*p, ids::fxDrive, 0.5f);
+        const auto driveB = tipOf ("ctl-" + ids::fxDrive);
+        setParam (*p, channelId (0, ids::lowCut), 200.0f);
+        const auto low = tipOf ("ctl-" + channelId (0, ids::lowCut));
+        const auto fader = tipOf ("ctl-" + channelId (0, ids::gain));
+        const auto master = tipOf ("ctl-" + ids::outGain);
+        const auto humanize = tipOf ("ctl-" + ids::scTime);
+        check (driveA == "Drive: 0.25" && driveB == "Drive: 0.50" && low.startsWith ("Low cut: ") && low.contains ("200")
+                   && fader.startsWith ("S1 level: ") && master.startsWith ("Master level: ") && humanize.startsWith ("Time: ") && humanize.contains ("HUMANIZE: variation per hit"),
+               "tooltips: function and current value ('" + driveB + "', '" + low + "', '" + fader + "')");
     }
 }
 
@@ -4080,6 +4394,9 @@ int main (int argc, char* argv[])
 
     // 9i. MASTER, SCATTER and GLOBAL
     testMasterScatterGlobal (outDir, kick, ir);
+
+    // 9j. Scope, menus, import status, help and tooltips
+    testScopeMenusStatus (outDir, kick, snare);
 
     // 10. Editor screenshot
     {

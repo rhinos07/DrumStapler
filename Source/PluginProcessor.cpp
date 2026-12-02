@@ -670,6 +670,10 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
 
 void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
+    // A project or a DrumStapler preset has no import notes (they are not saved).
+    clearImportStatus();
+    sendChangeMessage();
+
     auto xml = getXmlFromBinary (data, sizeInBytes);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return;
@@ -760,11 +764,48 @@ juce::File DrumStaplerProcessor::getPresetFolder()
     return folder;
 }
 
+juce::StringArray DrumStaplerProcessor::getLastImportNotes() const
+{
+    const juce::ScopedLock sl (importNotesLock);
+    juce::StringArray texts;
+    for (const auto& note : lastImportNotes)
+        texts.add (note.text);
+    return texts;
+}
+
+std::vector<ds::ImportNote> DrumStaplerProcessor::getLastImportNoteRecords() const
+{
+    const juce::ScopedLock sl (importNotesLock);
+    return lastImportNotes;
+}
+
+bool DrumStaplerProcessor::hasImportStatus() const
+{
+    const juce::ScopedLock sl (importNotesLock);
+    return importStatus;
+}
+
+void DrumStaplerProcessor::clearImportStatus()
+{
+    const juce::ScopedLock sl (importNotesLock);
+    lastImportNotes.clear();
+    importStatus = false;
+}
+
 bool DrumStaplerProcessor::loadPresetFile (const juce::File& file)
 {
-    lastImportNotes.clear();
+    clearImportStatus();
+    auto importStacker = [this, &file]
+    {
+        std::vector<ds::ImportNote> notes;
+        const bool ok = importStackerPreset (file, notes);
+        const juce::ScopedLock sl (importNotesLock);
+        lastImportNotes = notes;
+        importStatus = ok;
+        return ok;
+    };
     if (file.hasFileExtension ("sk"))
-        return importStackerPreset (file, lastImportNotes);
+        return importStacker();
 
     auto xml = juce::XmlDocument::parse (file);
     if (xml == nullptr)
@@ -772,7 +813,7 @@ bool DrumStaplerProcessor::loadPresetFile (const juce::File& file)
 
     // Some Stacker presets have no file extension.
     if (xml->hasTagName ("Stacker"))
-        return importStackerPreset (file, lastImportNotes);
+        return importStacker();
 
     juce::MemoryBlock block;
     copyXmlToBinary (*xml, block);

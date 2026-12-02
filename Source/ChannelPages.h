@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "IconButton.h"
 #include "UnitInput.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <functional>
@@ -59,15 +60,15 @@ public:
     void resized() override;
     void refresh();
 
-    // Actions of the sample bar
-    std::function<void()> onLoad, onPrevious, onNext, onRandom;
+    // Actions of the sample bar: the channel menu (Load Sample..., Remove Sample), previous, next, random
+    std::function<void()> onMenu, onPrevious, onNext, onRandom;
 
 private:
     DrumStaplerProcessor& processor;
     int channel;
     ControlSection sample, tuning;
     juce::Label fileLabel;
-    juce::TextButton loadButton { "LOAD" }, prevButton { "<" }, nextButton { ">" }, randomButton { "RND" };
+    IconButton menuButton, prevButton, nextButton, randomButton;
 };
 
 // EDIT of SY. The power button switches the complete synth layer, not only the oscillator.
