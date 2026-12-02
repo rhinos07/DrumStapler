@@ -1053,7 +1053,7 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
     const juce::StringArray tabIds { "tab-scatter", "tab-global", "tab-amp", "tab-pitch" };
     const juce::StringArray allIds { "channel-S1", "channel-S2", "channel-S3", "channel-SY", "channel-MASTER", "tab-scatter", "tab-global",
                                      "tab-amp", "tab-pitch", "page-edit", "page-fx", "right-assignments", "right-presets", "middle-pages",
-                                     "lower-scatter", "lower-global", "lower-envelope", "right-macros", "filter-S1", "filter-S2",
+                                     "lower-scatter", "lower-global", "lower-envelope", "macros", "right-assignment-list", "filter-S1", "filter-S2",
                                      "filter-S3", "filter-SY", "edit-S1", "edit-S2", "edit-S3", "edit-SY",
                                      "fx-S1", "fx-S2", "fx-S3", "fx-SY", "channel-menu-S1", "channel-menu-S2", "channel-menu-S3", "heading" };
     juce::StringArray missing;
@@ -1094,7 +1094,7 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
         const auto shortName = ds::ui::channelShortName (view.lastSound);
         ok = ok && pages->isVisible() == view.isMaster() && visible ("lower-scatter") == (view.tab == Tab::scatter)
              && visible ("lower-global") == view.isGlobal() && visible ("lower-envelope") == envelope
-             && visible ("right-macros") == ! presets && visible ("right-preset-tree") == presets
+             && visible ("macros") && visible ("right-assignment-list") == ! presets && visible ("right-preset-tree") == presets
              && button ("tab-amp")->getButtonText().endsWith (shortName) && button ("tab-pitch")->getButtonText().endsWith (shortName);
         if (envelope)
         {
@@ -2285,6 +2285,423 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
     check (shots, "screenshots before and after switching on");
 }
 
+// Macros, assignments and the preset area (stage A, step 5). The expected texts are written here again
+// on purpose; they do not come from the code of the editor.
+void testMacrosAndPresets (const juce::File& outDir, const juce::File& sample)
+{
+    using View = EditorViewState;
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier), right (juce::ModifierKeys::rightButtonModifier);
+    const juce::ModifierKeys ctrlClick (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::popupMenuClickModifier);
+
+    auto makeEvent = [] (juce::Component& c, juce::ModifierKeys mods, juce::Point<float> pos, juce::Point<float> down, int clicks, bool dragged)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, mods, juce::MouseInputSource::defaultPressure,
+                                 juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                 juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &c, &c, now, down, now, clicks, dragged);
+    };
+
+    // Enter and Esc in a text editor: JUCE sends these messages to the editor (juce_TextEditor.cpp) and
+    // handles them later in the message loop. The test has no message loop and delivers them directly.
+    static constexpr int returnKeyMessage = 0x10003002, escapeKeyMessage = 0x10003003;
+    auto pressKey = [] (juce::TextEditor& t, int message) { static_cast<juce::Component&> (t).handleCommandMessage (message); };
+
+    // Two presets with different names and assignments. B has more rows than fit into the panel.
+    auto folder = outDir.getChildFile ("macro-presets");
+    folder.deleteRecursively();
+    folder.createDirectory();
+    const auto fileA = folder.getChildFile ("Macro A.dspreset"), fileB = folder.getChildFile ("Macro B.dspreset");
+    {
+        DrumStaplerProcessor a;
+        a.loadSampleIntoLayer (0, sample);
+        a.setMacroName (0, "TONE");
+        a.setMacroName (1, "BODY DIGITZE");
+        ModSlots slots;
+        slots.add ({ 1, 3, ModTarget::clipMix, 1.0f, false });
+        slots.add ({ 0, 0, ModTarget::tune, 0.5f, true });
+        slots.add ({ 0, 2, ModTarget::highCut, -0.25f, false });
+        slots.add ({ 0, 1, ModTarget::clipResonance, -1.0f, true });
+        a.setModSlots (slots);
+        DrumStaplerProcessor b;
+        b.setMacroName (0, "SNAP");
+        ModSlots many;
+        for (int i = 0; i < maxModSlots; ++i)
+            many.add ({ i % numMacros, i % numChannels, (ModTarget) (1 + i % ((int) ModTarget::count - 1)), 0.1f, false });
+        b.setModSlots (many);
+        check (a.savePresetFile (fileA) && b.savePresetFile (fileB), "macro presets: two test presets saved");
+    }
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto* own = dynamic_cast<DrumStaplerEditor*> (editor.get());
+    auto& view = p->getEditorViewState();
+
+    auto name   = [&] (int m) { return dynamic_cast<juce::Label*> (findById (*editor, "macro-name-" + juce::String (m + 1))); };
+    auto knob   = [&] (int m) { return dynamic_cast<juce::Slider*> (findById (*editor, "macro-knob-" + juce::String (m + 1))); };
+    auto menu   = [&] (int m) { return dynamic_cast<juce::Button*> (findById (*editor, "macro-menu-" + juce::String (m + 1))); };
+    auto control = [&] (int m) { return dynamic_cast<ds::ui::MacroControl*> (knob (m)->getParentComponent()); };
+    auto load = [&] (const juce::File& f)
+    {
+        const bool ok = p->loadPresetFile (f);
+        p->dispatchPendingMessages();
+        return ok;
+    };
+    auto shownIn = [&] (const juce::Component* c)
+    {
+        for (; c != nullptr && c != editor.get(); c = c->getParentComponent())
+            if (! c->isVisible())
+                return false;
+        return c != nullptr;
+    };
+    auto visible = [&] (const juce::String& id) { return shownIn (findById (*editor, id)); };
+
+    bool found = own != nullptr;
+    for (int m = 0; m < numMacros; ++m)
+        found = found && name (m) != nullptr && knob (m) != nullptr && menu (m) != nullptr && control (m) != nullptr;
+    check (found, "macros: four knobs with name and menu");
+    if (! found)
+        return;
+
+    //--- The macros are visible in each view, at the bottom and at the same position.
+    const auto macroBounds = editor->getLocalArea (knob (0), knob (0)->getLocalBounds());
+    bool always = macroBounds.getY() > editor->getHeight() / 2;
+    int views = 0;
+    for (int selected = 0; selected <= View::master; ++selected)
+        for (const auto& tab : { "tab-scatter", "tab-global", "tab-amp", "tab-pitch" })
+            for (const auto& page : { "page-edit", "page-fx" })
+                for (const auto& panel : { "right-assignments", "right-presets" })
+                {
+                    view = {};
+                    view.clickChannel (View::master);
+                    clickButton (*editor, "tab-scatter");
+                    clickWithMouse (*findById (*editor, "channel-" + ds::ui::channelShortName (selected)), left);
+                    clickButton (*editor, tab);
+                    clickButton (*editor, page);
+                    clickButton (*editor, panel);
+                    for (int m = 0; m < numMacros; ++m)
+                        always = always && shownIn (knob (m)) && shownIn (name (m)) && shownIn (menu (m));
+                    always = always && editor->getLocalArea (knob (0), knob (0)->getLocalBounds()) == macroBounds
+                             && visible ("right-assignment-list") == (view.right == View::RightPanel::assignments);
+                    ++views;
+                }
+    check (always, "macros: visible at the same position in " + juce::String (views) + " views");
+
+    //--- Three ways to rename a macro
+    view = {};
+    clickButton (*editor, "right-assignments");
+    bool renameOk = true, valueKept = true;
+    int renames = 0;
+    for (int m = 0; m < numMacros; ++m)
+    {
+        setParam (*p, macroId (m), 0.4f);
+        for (const auto& way : { "menu", "knob right", "knob ctrl", "name right", "name double" })
+        {
+            int opened = 0;
+            juce::PopupMenu shown;
+            control (m)->showMenu = [&] (juce::PopupMenu popup) { shown = popup; ++opened; };
+            const juce::String w (way);
+            auto* target = w.startsWith ("knob") ? static_cast<juce::Component*> (knob (m)) : name (m);
+            if (w == "menu")
+                clickButton (*editor, "macro-menu-" + juce::String (m + 1));
+            else if (w == "name double")
+                static_cast<juce::Component*> (name (m))->mouseDoubleClick (makeEvent (*name (m), left, { 5.0f, 5.0f }, { 5.0f, 5.0f }, 2, false));
+            else
+            {
+                // JUCE also calls the mouse listeners of a component. The control is the listener here.
+                const auto mods = w.endsWith ("ctrl") ? ctrlClick : right;
+                const auto down = target->getLocalBounds().getCentre().toFloat();
+                const auto e = makeEvent (*target, mods, down, down, 1, false);
+                const auto drag = makeEvent (*target, mods, down.translated (0.0f, -60.0f), down, 1, true);
+                target->mouseDown (e);
+                control (m)->mouseDown (e.getEventRelativeTo (control (m)));
+                target->mouseDrag (drag);
+                target->mouseUp (drag);
+                if (target == knob (m))
+                    target->mouseDoubleClick (makeEvent (*target, mods, down, down, 2, false));
+            }
+            valueKept = valueKept && std::abs (p->apvts.getRawParameterValue (macroId (m))->load() - 0.4f) < 1.0e-6f
+                        && std::abs (knob (m)->getValue() - 0.4) < 1.0e-6;
+
+            if (w != "name double")
+            {
+                int items = 0;
+                renameOk = renameOk && opened == 1 && ! name (m)->isBeingEdited();
+                for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
+                {
+                    ++items;
+                    renameOk = renameOk && it.getItem().text == "Rename..." && it.getItem().isEnabled && it.getItem().action != nullptr;
+                    if (it.getItem().action != nullptr)
+                        it.getItem().action();
+                }
+                renameOk = renameOk && items == 1;
+            }
+            else
+                renameOk = renameOk && opened == 0;
+
+            auto* text = name (m)->getCurrentTextEditor();
+            renameOk = renameOk && text != nullptr;
+            if (text == nullptr)
+                continue;
+            const auto newName = juce::String ("N") + juce::String (++renames);
+            text->setText (newName, false);
+
+            // The text editor has its own menu with a right click.
+            opened = 0;
+            control (m)->mouseDown (makeEvent (*text, right, { 2.0f, 2.0f }, { 2.0f, 2.0f }, 1, false));
+            renameOk = renameOk && opened == 0;
+
+            // Enter saves the name.
+            pressKey (*text, returnKeyMessage);
+            renameOk = renameOk && p->getMacroName (m) == newName && name (m)->getText() == newName && ! name (m)->isBeingEdited();
+            p->dispatchPendingMessages();
+            renameOk = renameOk && name (m)->getText() == newName && knob (m)->getTitle() == newName;
+            for (int other = 0; other < numMacros; ++other)
+                renameOk = renameOk && (other == m || p->getMacroName (other) != newName);
+        }
+    }
+    check (renameOk && renames == 5 * numMacros, "macros: rename with the menu button, right click, Ctrl-click and double-click ("
+                                                     + juce::String (renames) + " times)");
+    check (valueKept, "macros: the right mouse button does not change the value, not with a drag or a double-click");
+
+    // The left mouse button still moves the knob.
+    {
+        setParam (*p, macroId (2), 0.4f);
+        auto& k = *knob (2);
+        const auto down = k.getLocalBounds().getCentre().toFloat();
+        k.mouseDown (makeEvent (k, left, down, down, 1, false));
+        k.mouseDrag (makeEvent (k, left, down.translated (0.0f, -60.0f), down, 1, true));
+        k.mouseUp (makeEvent (k, left, down.translated (0.0f, -60.0f), down, 1, true));
+        check (p->apvts.getRawParameterValue (macroId (2))->load() > 0.45f, "macros: the left mouse button moves the knob");
+    }
+
+    //--- Names in the state and in presets
+    {
+        for (int m = 0; m < numMacros; ++m)
+            p->setMacroName (m, "Keep " + juce::String (m));
+        juce::MemoryBlock state;
+        p->getStateInformation (state);
+        const auto file = folder.getChildFile ("Names.dspreset");
+        const bool saved = p->savePresetFile (file);
+        DrumStaplerProcessor fromState, fromFile;
+        fromState.setStateInformation (state.getData(), (int) state.getSize());
+        bool kept = saved && fromFile.loadPresetFile (file);
+        for (int m = 0; m < numMacros; ++m)
+            kept = kept && fromState.getMacroName (m) == "Keep " + juce::String (m) && fromFile.getMacroName (m) == "Keep " + juce::String (m);
+        check (kept, "macros: the names stay the same in a project and in a preset");
+        file.deleteFile();
+    }
+
+    //--- Assignments after a change of the preset
+    auto* list = findById (*editor, "right-assignment-list");
+    auto* rows = findById (*editor, "assignments-rows");
+    check (list != nullptr && rows != nullptr, "assignments: the list exists");
+    if (list == nullptr || rows == nullptr)
+        return;
+    auto rowTitles = [&]
+    {
+        juce::StringArray titles;
+        for (auto* row : rows->getChildren())
+            titles.add (row->getTitle());
+        return titles;
+    };
+    const juce::StringArray expectedA { "TONE", "S1 Tune +50 %  (both directions)", "S3 High Cut -25 %", "S2 Clip Resonance -100 %  (both directions)",
+                                        "BODY DIGITZE", "SY Clip Mix +100 %" };
+    check (load (fileA) && rowTitles() == expectedA && ! visible ("assignments-empty") && name (0)->getText() == "TONE"
+               && name (1)->getText() == "BODY DIGITZE" && name (2)->getText() == "Macro 3",
+           "assignments: preset A shows its names and rows with S1, S2, S3 and SY (" + rowTitles().joinIntoString (" | ") + ")");
+
+    // Each row shows the colour of its channel, and only this colour.
+    bool coloursOk = true;
+    int colouredRows = 0;
+    const std::vector<int> rowChannels { -1, 0, 2, 1, -1, 3 };
+    for (int i = 0; i < juce::jmin (rows->getNumChildComponents(), (int) rowChannels.size()); ++i)
+    {
+        auto* row = rows->getChildComponent (i);
+        const auto image = row->createComponentSnapshot (row->getLocalBounds(), true, 1.0f);
+        std::array<int, numChannels> pixels {};
+        for (int y = 0; y < image.getHeight(); ++y)
+            for (int x = 0; x < image.getWidth(); ++x)
+                for (int ch = 0; ch < numChannels; ++ch)
+                    pixels[(size_t) ch] += image.getPixelAt (x, y) == ds::ui::channelColour (ch) ? 1 : 0;
+        for (int ch = 0; ch < numChannels; ++ch)
+            coloursOk = coloursOk && (pixels[(size_t) ch] > 100) == (ch == rowChannels[(size_t) i]);
+        ++colouredRows;
+    }
+    check (coloursOk && colouredRows == 6, "assignments: each row has the colour of its channel");
+    const bool shotA = writeScreenshot (*editor, outDir.getChildFile ("step5_assignments.png"));
+
+    // A list that is too long scrolls, and a refresh keeps the position.
+    auto* viewport = rows->findParentComponentOfClass<juce::Viewport>();
+    check (load (fileB) && rows->getNumChildComponents() == maxModSlots + numMacros && rowTitles()[0] == "SNAP"
+               && viewport != nullptr && rows->getHeight() > viewport->getHeight() && rows->getWidth() <= viewport->getMaximumVisibleWidth(),
+           "assignments: preset B replaces all rows, and a long list scrolls (" + juce::String (rows->getNumChildComponents()) + " rows)");
+    if (viewport != nullptr)
+    {
+        viewport->setViewPosition (0, 60);
+        p->sendChangeMessage();
+        p->dispatchPendingMessages();
+        check (viewport->getViewPositionY() == 60, "assignments: a refresh keeps the scroll position");
+    }
+    const bool shotB = writeScreenshot (*editor, outDir.getChildFile ("step5_assignments_long.png"));
+    p->setMacroName (0, "OTHER");
+    p->dispatchPendingMessages();
+    check (rowTitles()[0] == "OTHER", "assignments: the list shows a new macro name");
+    p->setModSlots ({});
+    p->dispatchPendingMessages();
+    check (rows->getNumChildComponents() == 0 && visible ("assignments-empty"), "assignments: without assignments, the list shows a text");
+
+    //--- A preset change during a rename
+    auto startEdit = [&] (const juce::String& text)
+    {
+        name (0)->showEditor();
+        if (auto* t = name (0)->getCurrentTextEditor())
+        {
+            if (text.isNotEmpty())
+                t->setText (text, false);
+            return t;
+        }
+        return (juce::TextEditor*) nullptr;
+    };
+    {
+        load (fileA);
+        auto* t = startEdit ("MINE");
+        load (fileB);
+        setParam (*p, macroId (0), 0.9f);
+        clickButton (*editor, "tab-scatter");
+        clickButton (*editor, "right-presets");
+        const bool running = t != nullptr && name (0)->getCurrentTextEditor() == t && t->getText() == "MINE" && p->getMacroName (0) == "SNAP";
+        if (running)
+            pressKey (*t, returnKeyMessage);
+        p->dispatchPendingMessages();
+        check (running && p->getMacroName (0) == "MINE" && name (0)->getText() == "MINE",
+               "rename: a preset change does not replace the text, and Enter saves it");
+    }
+    for (const bool escape : { true, false })
+    {
+        load (fileA);
+        auto* t = startEdit (escape ? "MINE" : "");
+        load (fileB);
+        const bool running = t != nullptr && name (0)->getCurrentTextEditor() == t;
+        if (running && escape)
+            pressKey (*t, escapeKeyMessage);
+        else if (running)
+            pressKey (*t, returnKeyMessage);
+        check (running && p->getMacroName (0) == "SNAP" && name (0)->getText() == "SNAP",
+               juce::String ("rename: after a preset change, ") + (escape ? "Esc" : "Enter without a new name") + " shows the name of the new preset");
+    }
+    {
+        name (0)->showEditor();
+        if (auto* t = name (0)->getCurrentTextEditor())
+        {
+            t->setText ("  ", false);
+            pressKey (*t, returnKeyMessage);
+        }
+        p->dispatchPendingMessages();
+        check (p->getMacroName (0) == "Macro 1" && name (0)->getText() == "Macro 1", "rename: an empty name becomes 'Macro 1'");
+    }
+
+    //--- Presets: the button for the Stacker folder
+    auto* source = dynamic_cast<juce::ComboBox*> (findById (*editor, "right-preset-source"));
+    auto* hint = dynamic_cast<juce::Label*> (findById (*editor, "right-stacker-hint"));
+    auto* button = dynamic_cast<juce::Button*> (findById (*editor, "right-stacker-folder"));
+    auto* tree = dynamic_cast<juce::FileTreeComponent*> (findById (*editor, "right-preset-tree"));
+    check (source != nullptr && hint != nullptr && button != nullptr && tree != nullptr, "presets: source, button, text and list exist");
+    if (source == nullptr || hint == nullptr || button == nullptr || tree == nullptr)
+        return;
+
+    const auto stacker = folder.getChildFile ("Stacker"), wrong = folder.getChildFile ("Wrong"), gone = folder.getChildFile ("Gone");
+    stacker.getChildFile ("Presets").createDirectory();
+    wrong.createDirectory();
+    fileA.copyFileTo (stacker.getChildFile ("Presets").getChildFile ("Only one.dspreset"));
+
+    int asked = 0;
+    juce::File answer;
+    own->askForStackerFolder = [&] (DrumStaplerEditor::FolderCallback callback) { ++asked; callback (answer); };
+    // Either the tree or the button with its text is visible.
+    auto shows = [&] (bool needsFolder)
+    {
+        return visible ("right-stacker-folder") == needsFolder && visible ("right-stacker-hint") == needsFolder
+               && visible ("right-preset-tree") == ! needsFolder && visible ("right-preset-source");
+    };
+
+    p->setStackerFolder ({});
+    p->dispatchPendingMessages();
+    clickButton (*editor, "right-presets");
+    const bool own1 = shows (false);
+    source->setSelectedId (2, juce::sendNotificationSync);
+    check (own1 && shows (true) && asked == 0 && source->getSelectedId() == 2 && ! hint->getText().contains ("No Presets")
+               && button->getButtonText() == juce::String::fromUTF8 ("Choose Stacker folder\xe2\x80\xa6"),
+           "presets: with the source Stacker and no folder, only the button appears and no window opens");
+    const bool shotC = writeScreenshot (*editor, outDir.getChildFile ("step5_choose_folder.png"));
+
+    clickButton (*editor, "right-assignments");
+    const bool hidden = ! visible ("right-stacker-folder") && ! visible ("right-stacker-hint") && ! visible ("right-preset-tree");
+    clickButton (*editor, "right-presets");
+    source->setSelectedId (1, juce::sendNotificationSync);
+    const bool ownAgain = shows (false);
+    source->setSelectedId (2, juce::sendNotificationSync);
+    check (hidden && ownAgain && shows (true), "presets: the button belongs to PRESETS and the source Stacker only");
+
+    // Without a folder, the arrows must not load anything.
+    load (fileA);
+    for (auto* child : editor->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*> (child))
+            if ((b->getButtonText() == "<" || b->getButtonText() == ">") && b->onClick != nullptr)
+                b->onClick();
+    check (p->getPresetName() == "Macro A", "presets: without a Stacker folder, the arrows load nothing");
+
+    clickButton (*editor, "right-stacker-folder");
+    check (asked == 1 && shows (true) && source->getSelectedId() == 2 && p->getStackerFolder() == juce::File(),
+           "presets: after 'cancel', the button stays");
+
+    p->setStackerFolder (gone);
+    p->dispatchPendingMessages();
+    const bool goneShown = shows (true) && hint->getText().contains (gone.getFullPathName());
+    answer = wrong;
+    clickButton (*editor, "right-stacker-folder");
+    check (goneShown && asked == 2 && shows (true) && hint->getText().contains (wrong.getFullPathName()) && p->getStackerFolder() == gone,
+           "presets: a folder without presets is not saved, and the text names it");
+    const bool shotD = writeScreenshot (*editor, outDir.getChildFile ("step5_wrong_folder.png"));
+
+    answer = stacker;
+    clickButton (*editor, "right-stacker-folder");
+    check (asked == 3 && shows (false) && p->getStackerFolder() == stacker, "presets: a folder with presets is saved, and the list appears");
+    for (auto* child : editor->getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*> (child))
+            if (b->getButtonText() == ">" && b->onClick != nullptr)
+                b->onClick();
+    check (p->getPresetName() == "Only one", "presets: the arrows use the new folder");
+
+    // The folder can also change in GLOBAL or be removed.
+    p->setStackerFolder (wrong);
+    p->dispatchPendingMessages();
+    const bool lost = shows (true);
+    p->setStackerFolder (stacker);
+    p->dispatchPendingMessages();
+    check (lost && shows (false), "presets: the area follows a change of the folder in GLOBAL");
+
+    //--- Other screenshots
+    load (fileA);
+    bool shots = shotA && shotB && shotC && shotD;
+    struct Shot { const char* name; const char* channel; const char* tab; };
+    for (const auto& shot : { Shot { "step5_s1", "channel-S1", "tab-amp" }, Shot { "step5_sy_pitch", "channel-SY", "tab-pitch" },
+                              Shot { "step5_master", "channel-MASTER", "tab-scatter" }, Shot { "step5_global", "channel-S2", "tab-global" } })
+    {
+        view = {};
+        view.clickTab (View::Tab::global);
+        clickWithMouse (*findById (*editor, shot.channel), left);
+        clickButton (*editor, shot.tab);
+        clickButton (*editor, "right-assignments");
+        shots = shots && writeScreenshot (*editor, outDir.getChildFile (juce::String (shot.name) + ".png"));
+    }
+    name (0)->showEditor();
+    shots = shots && writeScreenshot (*editor, outDir.getChildFile ("step5_rename.png"));
+    name (0)->hideEditor (true);
+    check (shots, "macros and presets: screenshots");
+}
+
 // Renders presets in a repeatable way, to compare two versions of the plugin.
 // Usage: DrumStaplerTest --render <stacker folder> <list.txt> <output folder> [--no-wav]
 // The list has one preset path per line (.dspreset or .sk). Each render uses a new processor, 48 kHz,
@@ -3292,7 +3709,7 @@ int main (int argc, char* argv[])
                 check (writeScreenshot (*editor, outDir.getChildFile ("editor_" + name.toLowerCase() + ".png")), name + " page screenshot");
             }
             for (const auto& [name, buttonId, pageId] : std::vector<std::array<juce::String, 3>> {
-                     { "MACRO", "right-assignments", "right-macros" }, { "GLOBAL", "tab-global", "lower-global" } })
+                     { "MACRO", "right-assignments", "right-assignment-list" }, { "GLOBAL", "tab-global", "lower-global" } })
             {
                 clickButton (*editor, buttonId);
                 auto* shown = findById (*editor, pageId);
@@ -3320,6 +3737,9 @@ int main (int argc, char* argv[])
 
     // 9g. Moving a control switches its unit on
     testAutoSwitchOn (outDir, kick);
+
+    // 9h. Macros, assignments and the preset area
+    testMacrosAndPresets (outDir, kick);
 
     // 10. Editor screenshot
     {

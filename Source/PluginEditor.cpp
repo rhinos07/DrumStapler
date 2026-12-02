@@ -21,6 +21,7 @@ namespace
     constexpr int mixerHeight = 268;
     constexpr int headingHeight = 26;
     constexpr int lowerY = 534;
+    constexpr int macroWidth = 190;         // macros at the right of the lower content
     constexpr int tabBarHeight = 30;
     constexpr int filterWidth = 220;
 
@@ -1057,46 +1058,11 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
     exportButton.setTooltip ("Export WAV");
     addAndMakeVisible (dragHit);
 
-    presetSource.addItem ("DrumStapler", 1);
-    presetSource.addItem ("Stacker", 2);
-    presetSource.setSelectedId (1, juce::dontSendNotification);
-    presetSource.setTooltip ("Show DrumStapler presets or the presets of your Stacker installation");
-    presetSource.onChange = [this]
-    {
-        if (presetSource.getSelectedId() == 2 && ! processor.getStackerFolder().getChildFile ("Presets").isDirectory())
-        {
-            chooser = std::make_unique<juce::FileChooser> ("Choose the Stacker folder (contains AudioFiles and Presets)",
-                                                           juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory));
-            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-                                  [this] (const juce::FileChooser& fc)
-                                  {
-                                      if (fc.getResult().isDirectory())
-                                          processor.setStackerFolder (fc.getResult());
-                                      else
-                                          presetSource.setSelectedId (1, juce::dontSendNotification);
-                                      updatePresetRoot();
-                                  });
-            return;
-        }
-        updatePresetRoot();
-    };
-    addAndMakeVisible (presetSource);
-
     importInfo.setFont (uiFont (11.0f));
     importInfo.setColour (juce::Label::textColourId, juce::Colour (0xfff0d060));
     addAndMakeVisible (importInfo);
 
-    directoryThread.startThread (juce::Thread::Priority::low);
-    presetList.setDirectory (DrumStaplerProcessor::getPresetFolder(), true, true);
-    presetTree.setColour (juce::FileTreeComponent::backgroundColourId, juce::Colour (0xff1f2a38));
-    presetTree.setColour (juce::FileTreeComponent::linesColourId, juce::Colour (0xff3a4a60));
-    presetTree.setColour (juce::FileTreeComponent::highlightColourId, juce::Colour (0xff6aa3ea));
-    presetTree.setColour (juce::FileTreeComponent::textColourId, textColour);
-    presetTree.setColour (juce::TreeView::oddItemsColourId, juce::Colour (0xff22303f));
-    presetTree.setColour (juce::TreeView::evenItemsColourId, juce::Colour (0xff1f2a38));
-    presetTree.setItemHeight (20);
-    presetTree.addListener (this);
-    addAndMakeVisible (presetTree);
+    createPresetPanel();
 
     processor.addChangeListener (this);
     refreshAll();
@@ -1197,7 +1163,8 @@ void DrumStaplerEditor::resized()
     bar.removeFromLeft (bar.getWidth() - 2 * 120);
     for (auto* b : pageButtons)
         b->setBounds (bar.removeFromLeft (120).reduced (1, 0));
-    const juce::Rectangle<int> content (0, lowerY + tabBarHeight, leftWidth, getHeight() - lowerY - tabBarHeight);
+    juce::Rectangle<int> content (0, lowerY + tabBarHeight, leftWidth, getHeight() - lowerY - tabBarHeight);
+    macroPanel->setBounds (content.removeFromRight (macroWidth));
     for (auto* c : { (juce::Component*) scatterPage.get(), (juce::Component*) globalPage.get(), (juce::Component*) envelopePage.get() })
         c->setBounds (content);
 
@@ -1206,13 +1173,17 @@ void DrumStaplerEditor::resized()
     for (auto* b : rightButtons)
         b->setBounds (rightBar.removeFromLeft (rightTabWidth).reduced (1, 0));
     auto panel = juce::Rectangle<int> (mx, lowerY + tabBarHeight, getWidth() - mx, getHeight() - lowerY - tabBarHeight);
-    macroPage->setBounds (panel);
+    assignmentList->setBounds (panel);
     panel.reduce (8, 6);
     auto presetRow = panel.removeFromTop (24);
     savePresetButton.setBounds (presetRow.removeFromRight (64));
     presetSource.setBounds (presetRow.removeFromLeft (150));
     panel.removeFromTop (6);
     presetTree.setBounds (panel);
+    panel.removeFromTop (8);
+    stackerFolderButton.setBounds (panel.removeFromTop (28).withWidth (200));
+    panel.removeFromTop (8);
+    stackerFolderHint.setBounds (panel);
 
     applyView();
 }
@@ -1256,13 +1227,16 @@ void DrumStaplerEditor::createNavigation()
     globalPage->setComponentID ("lower-global");
     envelopePage = std::make_unique<EnvelopePage> (processor);
     envelopePage->setComponentID ("lower-envelope");
-    macroPage = std::make_unique<MacroPage> (processor);
-    macroPage->setComponentID ("right-macros");
+    macroPanel = std::make_unique<MacroPanel> (processor);
+    macroPanel->setComponentID ("macros");
+    assignmentList = std::make_unique<AssignmentList> (processor);
+    assignmentList->setComponentID ("right-assignment-list");
     presetTree.setComponentID ("right-preset-tree");
     addChildComponent (*scatterPage);
     addChildComponent (*globalPage);
     addChildComponent (*envelopePage);
-    addChildComponent (*macroPage);
+    addAndMakeVisible (*macroPanel);
+    addChildComponent (*assignmentList);
 }
 
 void DrumStaplerEditor::changeView (const std::function<void (EditorViewState&)>& change)
@@ -1314,11 +1288,8 @@ void DrumStaplerEditor::applyView()
     envelopePage->setVisible (view.tab == View::Tab::amp || isPitch);
     if (envelopePage->isVisible())
         envelopePage->select (view.lastSound, isPitch);
-    const bool showPresets = view.right == View::RightPanel::presets;
-    macroPage->setVisible (! showPresets);
-    presetTree.setVisible (showPresets);
-    presetSource.setVisible (showPresets);
-    savePresetButton.setVisible (showPresets);
+    assignmentList->setVisible (view.right == View::RightPanel::assignments);
+    updatePresetPanel();
 
     // Middle: GLOBAL has the filters of all channels. A sound channel has its filter next to EDIT and FX.
     for (int ch = 0; ch < numChannels; ++ch)
@@ -1385,7 +1356,9 @@ void DrumStaplerEditor::refreshAll()
         page->refresh();
     synthEditPage->refresh();
     envelopePage->refresh();
-    macroPage->refresh();
+    macroPanel->refresh();
+    assignmentList->refresh();
+    updatePresetPanel();
     pumpPage->refresh();
     globalPage->refresh();
     updateHeading();
@@ -1398,15 +1371,103 @@ void DrumStaplerEditor::refreshAll()
     importInfo.setTooltip (notes.joinIntoString ("\n"));
 }
 
-juce::File DrumStaplerEditor::currentPresetRoot() const
+void DrumStaplerEditor::createPresetPanel()
 {
-    return presetSource.getSelectedId() == 2 ? processor.getStackerFolder().getChildFile ("Presets")
-                                             : DrumStaplerProcessor::getPresetFolder();
+    presetSource.setComponentID ("right-preset-source");
+    presetSource.addItem ("DrumStapler", 1);
+    presetSource.addItem ("Stacker", 2);
+    presetSource.setSelectedId (1, juce::dontSendNotification);
+    presetSource.setTooltip ("Show DrumStapler presets or the presets of your Stacker installation");
+    presetSource.onChange = [this]
+    {
+        rejectedFolder = juce::File();
+        updatePresetPanel();
+    };
+    addChildComponent (presetSource);
+
+    askForStackerFolder = [this] (FolderCallback callback)
+    {
+        const auto current = processor.getStackerFolder();
+        chooser = std::make_unique<juce::FileChooser> ("Choose the Stacker folder (contains AudioFiles and Presets)",
+                                                       current.isDirectory() ? current
+                                                           : juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory));
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [callback] (const juce::FileChooser& fc) { callback (fc.getResult()); });
+    };
+    stackerFolderButton.setComponentID ("right-stacker-folder");
+    stackerFolderButton.onClick = [this]
+    {
+        askForStackerFolder ([this] (const juce::File& folder) { useStackerFolder (folder); });
+    };
+    addChildComponent (stackerFolderButton);
+
+    stackerFolderHint.setComponentID ("right-stacker-hint");
+    stackerFolderHint.setFont (uiFont (11.5f));
+    stackerFolderHint.setColour (juce::Label::textColourId, dimText);
+    stackerFolderHint.setJustificationType (juce::Justification::topLeft);
+    stackerFolderHint.setMinimumHorizontalScale (1.0f);
+    addChildComponent (stackerFolderHint);
+
+    directoryThread.startThread (juce::Thread::Priority::low);
+    presetTree.setColour (juce::FileTreeComponent::backgroundColourId, juce::Colour (0xff1f2a38));
+    presetTree.setColour (juce::FileTreeComponent::linesColourId, juce::Colour (0xff3a4a60));
+    presetTree.setColour (juce::FileTreeComponent::highlightColourId, juce::Colour (0xff6aa3ea));
+    presetTree.setColour (juce::FileTreeComponent::textColourId, textColour);
+    presetTree.setColour (juce::TreeView::oddItemsColourId, juce::Colour (0xff22303f));
+    presetTree.setColour (juce::TreeView::evenItemsColourId, juce::Colour (0xff1f2a38));
+    presetTree.setItemHeight (20);
+    presetTree.addListener (this);
+    addChildComponent (presetTree);
 }
 
-void DrumStaplerEditor::updatePresetRoot()
+bool DrumStaplerEditor::showsStackerPresets() const { return presetSource.getSelectedId() == 2; }
+
+juce::File DrumStaplerEditor::currentPresetRoot() const
 {
-    presetList.setDirectory (currentPresetRoot(), true, true);
+    if (! showsStackerPresets())
+        return DrumStaplerProcessor::getPresetFolder();
+
+    const auto folder = processor.getStackerFolder();
+    const auto presets = folder.getChildFile ("Presets");
+    return folder.isDirectory() && presets.isDirectory() ? presets : juce::File();
+}
+
+void DrumStaplerEditor::updatePresetPanel()
+{
+    const bool shown = processor.getEditorViewState().right == EditorViewState::RightPanel::presets;
+    const auto root = currentPresetRoot();
+    const bool hasRoot = root != juce::File();
+    if (hasRoot)
+        presetList.setDirectory (root, true, true);
+
+    presetSource.setVisible (shown);
+    savePresetButton.setVisible (shown);
+    presetTree.setVisible (shown && hasRoot);
+    stackerFolderButton.setVisible (shown && ! hasRoot);
+    stackerFolderHint.setVisible (shown && ! hasRoot);
+    if (! hasRoot)
+    {
+        const auto folder = processor.getStackerFolder();
+        const juce::String expected ("Choose the folder of your Stacker installation. It contains AudioFiles and Presets.");
+        const auto problem = rejectedFolder != juce::File() ? rejectedFolder : folder;
+        stackerFolderHint.setText (problem == juce::File() ? expected
+                                       : "No Presets folder in " + problem.getFullPathName() + "\n\n" + expected,
+                                   juce::dontSendNotification);
+    }
+}
+
+// A folder without presets is not saved: it must not replace a folder that is only not available now,
+// for example on another drive.
+void DrumStaplerEditor::useStackerFolder (const juce::File& folder)
+{
+    if (folder == juce::File())
+        return;                                 // cancelled
+
+    const bool hasPresets = folder.getChildFile ("Presets").isDirectory();
+    rejectedFolder = hasPresets ? juce::File() : folder;
+    if (hasPresets)
+        processor.setStackerFolder (folder);
+    updatePresetPanel();
 }
 
 void DrumStaplerEditor::timerCallback()
@@ -1432,8 +1493,12 @@ void DrumStaplerEditor::fileDoubleClicked (const juce::File& file)
 
 void DrumStaplerEditor::stepPreset (int direction)
 {
+    const auto root = currentPresetRoot();
+    if (root == juce::File())
+        return;
+
     juce::Array<juce::File> presets;
-    for (const auto& entry : juce::RangedDirectoryIterator (currentPresetRoot(), true, "*.dspreset;*.sk"))
+    for (const auto& entry : juce::RangedDirectoryIterator (root, true, "*.dspreset;*.sk"))
         presets.add (entry.getFile());
     if (presets.isEmpty())
         return;

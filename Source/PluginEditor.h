@@ -262,6 +262,11 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
 
+    // Asks for the Stacker folder and calls the function with the result. The result is an empty file
+    // if the user cancels. The test program replaces 'askForStackerFolder'.
+    using FolderCallback = std::function<void (const juce::File&)>;
+    std::function<void (FolderCallback)> askForStackerFolder;
+
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
@@ -277,8 +282,11 @@ private:
     void changeView (const std::function<void (ds::EditorViewState&)>& change);
     void applyView();               // shows what the view state says; does not change any parameter
     void updateHeading();
-    void updatePresetRoot();
-    juce::File currentPresetRoot() const;
+    void createPresetPanel();
+    void updatePresetPanel();       // folder of the tree, or the button that asks for the Stacker folder
+    bool showsStackerPresets() const;
+    juce::File currentPresetRoot() const;      // empty file: no Stacker folder with presets
+    void useStackerFolder (const juce::File& folder);
     void savePreset();
     void stepPreset (int direction);
     void exportWav();
@@ -305,7 +313,8 @@ private:
     std::unique_ptr<ds::ui::KnobPage> scatterPage;
     std::unique_ptr<ds::ui::GlobalPage> globalPage;
     std::unique_ptr<ds::ui::EnvelopePage> envelopePage;
-    std::unique_ptr<ds::ui::MacroPage> macroPage;
+    std::unique_ptr<ds::ui::MacroPanel> macroPanel;             // visible in each view
+    std::unique_ptr<ds::ui::AssignmentList> assignmentList;
 
     // Master and presets
     ds::ui::ChannelNameButton masterButton;
@@ -318,6 +327,9 @@ private:
                      playButton { "PLAY" }, exportButton { "EXPORT" };
     juce::Label presetLabel, importInfo;
     juce::ComboBox presetSource;
+    juce::TextButton stackerFolderButton { juce::String::fromUTF8 ("Choose Stacker folder\xe2\x80\xa6") };
+    juce::Label stackerFolderHint;
+    juce::File rejectedFolder;                  // last chosen folder if it has no presets
     ds::ui::DragHitBox dragHit;
 
     juce::TimeSliceThread directoryThread { "DrumStapler preset scan" };
