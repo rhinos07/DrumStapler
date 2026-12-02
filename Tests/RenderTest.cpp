@@ -3677,13 +3677,15 @@ void testFinalScreenshots (const juce::File& outDir, const juce::File& sample, c
 //   double: note 60 (velocity 110), then note 67 (velocity 70) after 0.25 s, 3 s
 // renders.csv has a hash of the samples (exact comparison), the peak and the RMS level. The WAV files
 // have 32-bit float samples without any change.
-int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, const juce::File& outDir, bool writeWav)
+// 'withVelocity' adds a third pattern: velocity 127, 64 and 1 (for the calibration of the velocity curve).
+int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, const juce::File& outDir, bool writeWav, bool withVelocity = false)
 {
     const double sr = 48000.0;
     const int blockSize = 512;
     outDir.createDirectory();
 
-    auto renderOne = [&] (const juce::File& file, bool twoNotes, juce::AudioBuffer<float>& out)
+    enum class Pattern { single, twoNotes, velocity };
+    auto renderOne = [&] (const juce::File& file, Pattern pattern, juce::AudioBuffer<float>& out)
     {
         auto p = std::make_unique<DrumStaplerProcessor>();
         p->setPlayConfigDetails (0, 2, sr, blockSize);
@@ -3703,7 +3705,23 @@ int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, 
             }
 
         p->setTestSeed (12345);
-        if (! twoNotes)
+        if (pattern == Pattern::velocity)
+        {
+            // Velocity 127, 64 and 1, one second apart. Without key tracking all notes give the same sound.
+            const auto a = renderNotes (*p, sr, blockSize, 1.0, { 0.0 }, 127, 60);
+            const auto b = renderNotes (*p, sr, blockSize, 1.0, { 0.0 }, 64, 60);
+            const auto c = renderNotes (*p, sr, blockSize, 2.0, { 0.0 }, 1, 60);
+            out.setSize (2, a.getNumSamples() + b.getNumSamples() + c.getNumSamples());
+            int pos = 0;
+            for (const auto* part : { &a, &b, &c })
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    out.copyFrom (ch, pos, *part, ch, 0, part->getNumSamples());
+                pos += part->getNumSamples();
+            }
+            return true;
+        }
+        if (pattern == Pattern::single)
         {
             out = renderNotes (*p, sr, blockSize, 8.0, { 0.0 }, 110, 60);
             return true;
@@ -3731,11 +3749,14 @@ int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, 
     {
         const juce::File file (line);
         ++number;
-        for (const bool twoNotes : { false, true })
+        std::vector<Pattern> patterns { Pattern::single, Pattern::twoNotes };
+        if (withVelocity)
+            patterns.push_back (Pattern::velocity);
+        for (const auto patternKind : patterns)
         {
             juce::AudioBuffer<float> out (2, 1);
             out.clear();
-            const bool ok = renderOne (file, twoNotes, out);
+            const bool ok = renderOne (file, patternKind, out);
             const auto stats = analyse (out);
 
             // FNV-1a hash of the exact sample values
@@ -3751,7 +3772,7 @@ int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, 
                         hash = (hash ^ bytes[b]) * 1099511628211ull;
                 }
             const auto rms = (float) std::sqrt (sum / (2.0 * out.getNumSamples()));
-            const juce::String pattern (twoNotes ? "double" : "single");
+            const juce::String pattern (patternKind == Pattern::single ? "single" : patternKind == Pattern::twoNotes ? "double" : "velocity");
             failed += ok && stats.finite ? 0 : 1;
             csv << line.replaceCharacter (';', ',') << ";" << pattern << ";" << (ok ? 1 : 0) << ";" << (stats.finite ? 1 : 0) << ";"
                 << juce::String::toHexString ((juce::int64) hash) << ";" << juce::String (juce::Decibels::gainToDecibels (stats.peak, -120.0f), 3)
@@ -3776,7 +3797,7 @@ int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, 
     }
     if (! outDir.getChildFile ("renders.csv").replaceWithText (csv))
         ++failed;
-    std::cout << "presets " << lines.size() << ", renders " << 2 * lines.size() << ", failed " << failed << std::endl;
+    std::cout << "presets " << lines.size() << ", renders " << (withVelocity ? 3 : 2) * lines.size() << ", failed " << failed << std::endl;
     return failed == 0 && ! lines.isEmpty() ? 0 : 1;
 }
 
@@ -3922,6 +3943,26 @@ int makeComparisonPresets (const juce::File& folder)
     save ("19 no choke, key tracking", three, plus (synth, { { ids::choke, 0.0f }, { c (0, ids::channelKeyTrack), 1.0f },
                                                              { c (sy, ids::channelKeyTrack), 1.0f }, { ids::rootNote, 57.0f } }), nullptr);
     save ("20 mute and solo", three, plus (synth, { { c (0, ids::mute), 1.0f }, { c (1, ids::solo), 1.0f }, { c (sy, ids::solo), 1.0f } }), nullptr);
+    // For the calibration (KALIBRIERUNG-AUFTRAG-MAC.md, step 0): a macro pushes the EQ gain above +12 dB,
+    // a macro on the low cut, and EQ Q at both ends of its range.
+    save ("21 macros over 12 dB and on low cut", three,
+          plus (synth, { { macroId (0), 1.0f }, { macroId (1), 0.6f }, { c (0, ids::eqOn), 1.0f }, { c (0, ids::eq1Gain), 10.0f },
+                         { c (1, ids::filterOn), 1.0f }, { c (1, ids::lowCut), 200.0f }, { c (sy, ids::filterOn), 1.0f },
+                         { c (sy, ids::lowCut), 120.0f } }),
+          [] (DrumStaplerProcessor& p)
+          {
+              ModSlots slots;
+              slots.add ({ 0, 0, ModTarget::eq1Gain, 0.5f, false });
+              slots.add ({ 1, 1, ModTarget::lowCut, 0.6f, false });
+              slots.add ({ 1, synthChannel, ModTarget::lowCut, -0.4f, true });
+              slots.add ({ 0, 2, ModTarget::tune, 0.3f, false });
+              p.setModSlots (slots);
+          });
+    save ("22 eq q range", three,
+          { { c (0, ids::eqOn), 1.0f }, { c (0, ids::eq1Mode), 2.0f }, { c (0, ids::eq1Freq), 400.0f }, { c (0, ids::eq1Gain), 9.0f },
+            { c (0, ids::eq1Q), 0.25f }, { c (0, ids::eq2Mode), 2.0f }, { c (0, ids::eq2Freq), 3000.0f }, { c (0, ids::eq2Gain), -9.0f },
+            { c (0, ids::eq2Q), 8.0f }, { c (1, ids::eqOn), 1.0f }, { c (1, ids::eq1Mode), 2.0f }, { c (1, ids::eq1Gain), 12.0f },
+            { c (1, ids::eq1Q), 8.0f } }, nullptr);
     save ("90 random scatter", three, plus (synth, { { ids::scTime, 30.0f }, { ids::scSpread, 0.5f }, { ids::scGain, 6.0f }, { ids::scPitch, 50.0f } }), nullptr);
 
     std::cout << "presets saved, errors: " << failed << std::endl;
@@ -3935,7 +3976,16 @@ int main (int argc, char* argv[])
 
     auto fileArg = [&] (int i) { return juce::File (juce::String::fromUTF8 (argv[i])); };
     if (argc > 4 && juce::String (argv[1]) == "--render")
-        return renderPresets (fileArg (2), fileArg (3), fileArg (4), ! (argc > 5 && juce::String (argv[5]) == "--no-wav"));
+    {
+        // Options after the folder: --no-wav (no WAV files), --velocity (third pattern with velocity 127, 64 and 1)
+        bool writeWav = true, withVelocity = false;
+        for (int i = 5; i < argc; ++i)
+        {
+            writeWav = writeWav && juce::String (argv[i]) != "--no-wav";
+            withVelocity = withVelocity || juce::String (argv[i]) == "--velocity";
+        }
+        return renderPresets (fileArg (2), fileArg (3), fileArg (4), writeWav, withVelocity);
+    }
     if (argc > 2 && juce::String (argv[1]) == "--make-presets")
         return makeComparisonPresets (fileArg (2));
 
