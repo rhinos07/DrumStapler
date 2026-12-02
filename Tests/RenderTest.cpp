@@ -3669,6 +3669,146 @@ void testFinalScreenshots (const juce::File& outDir, const juce::File& sample, c
     check (ok, "final screenshots: " + juce::String ((int) shots.size() + 1) + " views with synthetic content, import status visible");
 }
 
+// Calibration, step 1: the measured conversions of the import. The expected values are copied from
+// KALIBRIERUNG-AUFTRAG-MAC.md (tolerance 0.1 %, dB values 0.01 dB); they do not come from the code.
+void testCalibrationImport (const juce::File& outDir)
+{
+    namespace sc = ds::stacker;
+    auto near = [] (double got, double want, bool db)
+    {
+        return db ? std::abs (got - want) <= 0.01 : std::abs (got - want) <= std::abs (want) * 0.001 + 1.0e-6;
+    };
+    juce::StringArray wrong;
+    auto expect = [&] (const char* what, double x, double got, double want, bool db = false)
+    {
+        if (! near (got, want, db))
+            wrong.add (juce::String (what) + " (" + juce::String (x, 6) + ") = " + juce::String (got, 4) + " instead of " + juce::String (want, 4));
+    };
+    for (const auto& [u, k, want] : std::vector<std::tuple<double, double, double>> { { 0.25, 6, 0.008652 }, { 0.5, 6, 0.047426 }, { 0.5, 4, 0.119203 }, { 0.5, -4, 0.880797 } })
+        if (std::abs (ds::expShape (u, k) - want) > 2.0e-6)
+            wrong.add ("S(" + juce::String (u) + ", " + juce::String (k) + ") = " + juce::String (ds::expShape (u, k), 6));
+    for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.0f, 20.0 }, { 0.25f, 192.86 }, { 0.5f, 967.57 }, { 0.75f, 4439.57 }, { 1.0f, 20000.0 } })
+        expect ("filterFrequencyHz", x, sc::filterFrequencyHz (x), want);
+    for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.0f, 20.0 }, { 0.25f, 210.16 }, { 0.5f, 1062.42 }, { 0.75f, 4881.97 }, { 1.0f, 22000.0 } })
+        expect ("eqFrequencyHz", x, sc::eqFrequencyHz (x), want);
+    for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.0f, 0.7071 }, { 0.25f, 1.1336 }, { 0.5f, 3.0449 }, { 0.75f, 11.611 }, { 1.0f, 50.0 } })
+        expect ("filterResonanceQ", x, sc::filterResonanceQ (x), want);
+    for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.0f, -60.0 }, { 0.04f, -60.0 }, { 0.25f, -32.5 }, { 0.5f, -11.667 }, { 0.687f, -3.042 }, { 0.76f, 0.0 }, { 1.0f, 10.0 } })
+        expect ("channelFaderDb", x, sc::channelFaderDb (x), want, true);
+    for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.25f, -29.881 }, { 0.5f, -18.474 }, { 0.76f, -8.604 }, { 1.0f, 0.0 } })
+        expect ("masterFaderDb", x, sc::masterFaderDb (x), want, true);
+    for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.0f, 10.0 }, { 0.25f, 33.14 }, { 0.378664f, 60.0 }, { 0.5f, 104.4 }, { 1.0f, 1000.0 } })
+        expect ("scatterRangeMs", x, sc::scatterRangeMs (x), want);
+    for (const auto& [x, want] : std::vector<std::pair<float, int>> { { 0.4f, 0 }, { 0.5f, 1 }, { 0.6f, 2 }, { 0.7f, 3 }, { 0.0f, -1 }, { 1.0f / 6.0f, -1 },
+                                                                    { 1.0f / 3.0f, -1 }, { 0.8f, -1 }, { 0.9f, -1 }, { 1.0f, -1 } })
+        if (sc::modMacroIndex (x) != want)
+            wrong.add ("modMacroIndex (" + juce::String (x, 4) + ") = " + juce::String (sc::modMacroIndex (x)));
+    check (wrong.isEmpty(), "calibration: the measured conversions give the values of the work order" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
+
+    //--- Import of synthetic presets
+    const auto folder = outDir.getChildFile ("calibration");
+    folder.createDirectory();
+    auto import = [&] (const juce::String& name, const juce::String& attributes, std::vector<ds::ImportNote>& notes)
+    {
+        const auto file = folder.getChildFile (name + ".sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker " + attributes + "/>\n");
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        if (! p->importStackerPreset (file, notes))
+            return std::unique_ptr<DrumStaplerProcessor>();
+        return p;
+    };
+    auto value = [] (DrumStaplerProcessor& p, const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+    auto hasNote = [] (const std::vector<ds::ImportNote>& notes, const juce::String& text)
+    {
+        for (const auto& n : notes)
+            if (n.text == text)
+                return true;
+        return false;
+    };
+    const juce::String sample1 = "SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" MixerFader1=\"0.76\" ";
+
+    // Tune macro on S1: depth +50 %, UNI, macro 1 gives +12 semitones (Stacker: 24 x depth x macro).
+    {
+        std::vector<ds::ImportNote> notes;
+        auto p = import ("tune macro", sample1 + "Mod1Switch=\"1\" Mod1Source=\"0.4\" Mod1Layer=\"0\" Mod1Target=\"0\" Mod1Depth=\"0.75\" Mod1Polarity=\"0\" "
+                                       "Mod2Switch=\"1\" Mod2Source=\"0.5\" Mod2Layer=\"0.2\" Mod2Target=\"0.888889\" Mod2Depth=\"0.75\" Mod2Polarity=\"0\"", notes);
+        const auto slots = p != nullptr ? p->getModSlots() : ModSlots();
+        ds::ModValues mv;
+        if (slots.num > 0)
+            mv.v[0][(size_t) ModTarget::tune] = slots.slots[0].amount * 1.0f;      // macro 1 at 1, UNI
+        check (p != nullptr && slots.num == 2 && slots.slots[0].target == ModTarget::tune && std::abs (mv.semitones (0, 0.0f) - 12.0f) < 1.0e-4f
+                   && slots.slots[1].target == ModTarget::eq2Gain && std::abs (slots.slots[1].amount - 0.5f) < 1.0e-6f,
+               "calibration: a tune macro with depth +50 % gives +12 semitones; other targets keep their amount");
+    }
+
+    // Noise filter: Off, LP, HP, BP
+    {
+        bool ok = true;
+        const std::array<int, 4> mode { 0, 0, 2, 1 };       // index of noiseModeNames(): LP, BP, HP
+        for (int step = 0; step < 4; ++step)
+        {
+            std::vector<ds::ImportNote> notes;
+            auto p = import ("noise " + juce::String (step), "SynthActive=\"0\" SynthNoiseActive=\"1\" SynthNoiseAmp=\"0.8\" MixerFader4=\"0.76\" "
+                                                             "SynthNoiseFilterFreq=\"0.5\" SynthNoiseFilterMode=\"" + juce::String (step / 3.0, 6) + "\"", notes);
+            ok = ok && p != nullptr && (int) value (*p, ids::synNoiseMode) == mode[(size_t) step]
+                 && hasNote (notes, "Synth: noise filter off is approximated") == (step == 0)
+                 && std::abs (value (*p, ids::synNoiseTone) - (step == 0 ? 16000.0f : sc::frequencyHz (0.5f))) < 1.0f;
+        }
+        // Off on a muted synth: the same setting, but no note.
+        std::vector<ds::ImportNote> muted;
+        auto m = import ("noise off muted", "SynthActive=\"0\" SynthNoiseActive=\"1\" SynthNoiseAmp=\"0.8\" MixerMute4=\"1\" SynthNoiseFilterMode=\"0\"", muted);
+        ok = ok && m != nullptr && (int) value (*m, ids::synNoiseMode) == 0 && ! hasNote (muted, "Synth: noise filter off is approximated");
+        check (ok, "calibration: noise filter Off (low pass at 16 kHz, with a note when the synth sounds), LP, HP and BP");
+    }
+
+    // Limits of the controls, with notes only when the setting is audible
+    {
+        std::vector<ds::ImportNote> notes, quiet;
+        auto p = import ("limits", sample1 + "FilterBandSwitch1=\"1\" FilterBandLoQ1=\"1\" EQSwitch1=\"1\" EQFrequency11=\"1\" EQGain11=\"0.75\" "
+                                   "ScatterTimeRange=\"1\" ScatterPos1=\"0.2\" MixerMasterFader=\"0\"", notes);
+        auto q = import ("limits not audible", "SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" MixerMute1=\"1\" FilterBandSwitch1=\"1\" FilterBandLoQ1=\"1\" "
+                                               "EQSwitch1=\"1\" EQFrequency11=\"1\" EQGain11=\"0.5\" ScatterTimeRange=\"1\" ScatterPos1=\"0.2\"", quiet);
+        check (p != nullptr && q != nullptr && std::abs (value (*p, channelId (0, ids::lowRes)) - 10.0f) < 0.01f
+                   && std::abs (value (*p, channelId (0, ids::eq1Freq)) - 20000.0f) < 1.0f && std::abs (value (*p, channelId (0, ids::offset)) - 100.0f) < 0.01f
+                   && std::abs (value (*p, ids::outGain) + 36.0f) < 0.01f
+                   && hasNote (notes, "Layer 1: filter resonance above Q 10 is limited") && hasNote (notes, "Layer 1: EQ frequency above 20 kHz is limited")
+                   && hasNote (notes, "Scatter: offsets above 100 ms are limited") && hasNote (notes, "Master fader below -36 dB is limited")
+                   && ! hasNote (quiet, "Layer 1: filter resonance above Q 10 is limited") && ! hasNote (quiet, "Layer 1: EQ frequency above 20 kHz is limited")
+                   && ! hasNote (quiet, "Scatter: offsets above 100 ms are limited") && ! hasNote (quiet, "Master fader below -36 dB is limited"),
+               "calibration: resonance, EQ frequency, scatter offset and master are limited to their controls, with a note only when audible");
+    }
+
+    // Faders, scatter within the range, and the conversions that stay as they were
+    {
+        std::vector<ds::ImportNote> notes;
+        auto p = import ("faders", sample1 + "MixerFader2=\"0.5\" SampleLayerPath2=\"C:\\Nowhere\\Snare.wav\" MixerMasterFader=\"0.76\" "
+                                   "ScatterTimeRange=\"0.378664\" ScatterPos1=\"0.5\" DistSwitch1=\"1\" DistFilter1=\"0.4\" DistBandwidth1=\"0.3\" "
+                                   "SynthNoiseActive=\"1\" SynthNoiseAmp=\"0.5\" SynthNoiseFilterMode=\"0.3333\" SynthNoiseFilterFreq=\"0.7\" "
+                                   "MixerFader4=\"0.76\" MixerSendA1=\"0.5\" MixerFader5=\"0.6\" DelayLowPass=\"0.8\"", notes);
+        check (p != nullptr && std::abs (value (*p, channelId (0, ids::gain))) < 0.01f && std::abs (value (*p, channelId (1, ids::gain)) + 11.667f) < 0.05f
+                   && std::abs (value (*p, ids::outGain) + 8.6f) < 0.051f && std::abs (value (*p, channelId (0, ids::offset)) - 30.0f) < 0.05f
+                   && std::abs (value (*p, channelId (0, ids::clipCutoff)) - sc::frequencyHz (0.4f)) < 1.0f
+                   && std::abs (value (*p, channelId (0, ids::clipRes)) - sc::resonanceQ (0.3f)) < 0.01f
+                   && std::abs (value (*p, ids::synNoiseTone) - sc::frequencyHz (0.7f)) < 1.0f
+                   && std::abs (value (*p, ids::pDelayTone) - sc::frequencyHz (0.8f)) < 2.0f
+                   && std::abs (value (*p, ids::pDelayMix) - 0.5f * juce::Decibels::decibelsToGain (sc::faderDb (0.6f))) < 0.01f,
+               "calibration: channel and master fader as measured, scatter range 60 ms; Clip Filter, noise frequency, delay and returns as before");
+    }
+
+    // Pump notes: 2 = delay, 3 = impulse; 1 is the noise envelope
+    {
+        std::vector<ds::ImportNote> env1, env2, env3;
+        const juce::String sends = sample1 + "MixerSendA1=\"0.5\" MixerSendB1=\"0.5\" MixerFader5=\"0.76\" MixerFader6=\"0.76\" ";
+        import ("pump 1", sends + "FXBPMEnv1Switch=\"1\"", env1);
+        import ("pump 2", sends + "FXBPMEnv2Switch=\"1\"", env2);
+        import ("pump 3", sends + "FXBPMEnv3Switch=\"1\"", env3);
+        const juce::String delayNote ("Delay return: EQ, filter and pump are not converted"), impulseNote ("Impulse return: EQ, filter and pump are not converted");
+        check (! hasNote (env1, delayNote) && ! hasNote (env1, impulseNote) && hasNote (env2, delayNote) && ! hasNote (env2, impulseNote)
+                   && ! hasNote (env3, delayNote) && hasNote (env3, impulseNote),
+               "calibration: the pump notes use FXBPMEnv2 for the delay and FXBPMEnv3 for the impulse");
+    }
+}
+
 // Renders presets in a repeatable way, to compare two versions of the plugin.
 // Usage: DrumStaplerTest --render <stacker folder> <list.txt> <output folder> [--no-wav]
 // The list has one preset path per line (.dspreset or .sk). Each render uses a new processor, 48 kHz,
@@ -4216,7 +4356,8 @@ int main (int argc, char* argv[])
         check (q.getLayerSample (2) != nullptr, "Stacker layer 3 sample found");
         check (q.getImpulseFile().getFileName() == "IR Test 01.wav", "Stacker impulse response found");
         check (value (channelId (1, ids::filterOn)) > 0.5f
-                   && std::abs (value (channelId (1, ids::lowCut)) - 20.0f * std::pow (1000.0f, 0.692f)) < 30.0f,
+                   // measured curve of Stacker 1.0.1: 20 + 19980 (e^(6 x) - 1) / (e^6 - 1) Hz
+                   && std::abs (value (channelId (1, ids::lowCut)) - (20.0f + 19980.0f * std::expm1 (6.0f * 0.692f) / std::expm1 (6.0f))) < 2.0f,
                "Stacker filter of layer 2 (" + juce::String (value (channelId (1, ids::lowCut)), 0) + " Hz)");
         check (std::abs (value (layerId (2, ids::tune)) - 3.0f) < 0.01f, "Stacker transpose of layer 3 = +3 st");
         check (std::abs (value (layerId (2, ids::pan)) + 0.5f) < 0.01f, "Stacker pan of layer 3");
@@ -4241,7 +4382,7 @@ int main (int argc, char* argv[])
                    && std::abs (value (channelId (1, ids::eq1Gain)) - 6.0f) < 0.01f
                    && std::abs (value (channelId (1, ids::eq2Gain)) + 6.0f) < 0.01f
                    && (int) value (channelId (1, ids::eq1Mode)) == 0
-                   && std::abs (value (channelId (1, ids::eq1Freq)) - 632.5f) < 2.0f,
+                   && std::abs (value (channelId (1, ids::eq1Freq)) - 1062.42f) < 2.0f,      // measured: 20 + 21980 S(0.5, 6)
                "Stacker EQ of layer 2 (+6 dB low shelf at " + juce::String (value (channelId (1, ids::eq1Freq)), 0) + " Hz, -6 dB)");
         {
             const auto slots = q.getModSlots();
@@ -4769,6 +4910,9 @@ int main (int argc, char* argv[])
 
     // 9l. Screenshots of all views for the end of stage A
     testFinalScreenshots (outDir, kick, snare);
+
+    // 9m. Calibration: measured conversions of the import
+    testCalibrationImport (outDir);
 
     // 10. Editor screenshot
     {
