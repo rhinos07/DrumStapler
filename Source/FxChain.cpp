@@ -105,7 +105,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
     auto* right = buffer.getWritePointer (1);
 
     // 1. Drive (tanh saturation with dry/wet)
-    if (s.drive > 0.001f && s.driveMix > 0.0f)
+    if (driveRuns (s))
     {
         const float k = 1.0f + s.drive * 15.0f;
         const float norm = 1.0f / std::tanh (k);
@@ -121,12 +121,12 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
 
     // 2. EQ
     updateEq (s);
-    if (std::abs (s.lowDb) > 0.01f)  lowShelf.process (ctx);
-    if (std::abs (s.midDb) > 0.01f)  midPeak.process (ctx);
-    if (std::abs (s.highDb) > 0.01f) highShelf.process (ctx);
+    if (eqBandRuns (s.lowDb))  lowShelf.process (ctx);
+    if (eqBandRuns (s.midDb))  midPeak.process (ctx);
+    if (eqBandRuns (s.highDb)) highShelf.process (ctx);
 
     // 3. Compressor (parallel mix)
-    if (s.compThreshold < -0.05f || s.compMakeupDb > 0.05f)
+    if (compressorRuns (s))
     {
         for (int ch = 0; ch < 2; ++ch)
             dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);

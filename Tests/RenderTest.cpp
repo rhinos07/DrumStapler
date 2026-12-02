@@ -4,6 +4,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "StackerCalibration.h"
+#include "FxChain.h"
+#include <map>
 #include <iostream>
 
 using namespace ds;
@@ -1049,10 +1051,10 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
         auto* l = dynamic_cast<juce::Label*> (findById (*editor, "heading"));
         return l != nullptr ? l->getText() : juce::String();
     };
-    auto* pages = dynamic_cast<juce::TabbedComponent*> (findById (*editor, "middle-pages"));
+    auto* pages = findById (*editor, "master-page");
     const juce::StringArray tabIds { "tab-scatter", "tab-global", "tab-amp", "tab-pitch" };
     const juce::StringArray allIds { "channel-S1", "channel-S2", "channel-S3", "channel-SY", "channel-MASTER", "tab-scatter", "tab-global",
-                                     "tab-amp", "tab-pitch", "page-edit", "page-fx", "right-assignments", "right-presets", "middle-pages",
+                                     "tab-amp", "tab-pitch", "page-edit", "page-fx", "right-assignments", "right-presets", "master-page",
                                      "lower-scatter", "lower-global", "lower-envelope", "macros", "right-assignment-list", "filter-S1", "filter-S2",
                                      "filter-S3", "filter-SY", "edit-S1", "edit-S2", "edit-S3", "edit-SY",
                                      "fx-S1", "fx-S2", "fx-S3", "fx-SY", "channel-menu-S1", "channel-menu-S2", "channel-menu-S3", "heading" };
@@ -1188,7 +1190,7 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
     const View closed = view;
     editor.reset();
     editor.reset (p->createEditor());
-    pages = dynamic_cast<juce::TabbedComponent*> (findById (*editor, "middle-pages"));
+    pages = findById (*editor, "master-page");
     check (is (closed, 2, 2, Page::fx, Tab::scatter) && is (view, 2, 2, Page::fx, Tab::scatter)
                && view.right == View::RightPanel::assignments && pages != nullptr && matches(),
            "editor: the view stays the same when the window closes and opens again");
@@ -1200,20 +1202,11 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
            "the view is not saved, and loading a state does not change it");
     p->removeListener (&counter);
 
-    // Every parameter moves at least one control, and every control page can be opened.
-    juce::StringArray names;
-    for (const auto& name : { "MASTER FX", "SPACE" })
-        names.add (name);
+    // Every parameter moves at least one control. MASTER shows its page in the middle.
     view = {};
-    bool pagesOpen = pages->getTabNames() == names;
     clickWithMouse (*nameButton (master), left);
-    for (int i = 0; i < pages->getNumTabs(); ++i)
-    {
-        pages->setCurrentTabIndex (i);
-        pagesOpen = pagesOpen && pages->isVisible() && pages->getCurrentContentComponent() != nullptr
-                    && pages->getCurrentContentComponent()->getHeight() > 150;
-    }
-    check (pagesOpen, "MASTER has the pages MASTER FX and SPACE");
+    check (pages->isVisible() && pages->getHeight() > 150 && findById (*editor, "middle-pages") == nullptr,
+           "MASTER shows the master page, the former tabs are gone");
 
     std::function<void (juce::Component&, juce::StringArray&)> readControls = [&] (juce::Component& c, juce::StringArray& values)
     {
@@ -1456,9 +1449,9 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
     {
         if (ch == 3)
             return sorted ({ "S_on", "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone",
-                             "S_pan", "S_tune", "S_keytrack", "S_vel", "S_offset" });
+                             "S_pan", "S_tune", "S_keytrack", "S_vel" });
         juce::StringArray list;
-        for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine", "offset" })
+        for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine" })
             list.add ("L" + juce::String (ch + 1) + "_" + name);
         return sorted (list);
     };
@@ -2618,7 +2611,7 @@ void testMacrosAndPresets (const juce::File& outDir, const juce::File& sample)
 
     int asked = 0;
     juce::File answer;
-    own->askForStackerFolder = [&] (DrumStaplerEditor::FolderCallback callback) { ++asked; callback (answer); };
+    own->askForFolder = [&] (const juce::String&, const juce::File&, DrumStaplerEditor::FolderCallback callback) { ++asked; callback (answer); };
     // Either the tree or the button with its text is visible.
     auto shows = [&] (bool needsFolder)
     {
@@ -2700,6 +2693,350 @@ void testMacrosAndPresets (const juce::File& outDir, const juce::File& sample)
     shots = shots && writeScreenshot (*editor, outDir.getChildFile ("step5_rename.png"));
     name (0)->hideEditor (true);
     check (shots, "macros and presets: screenshots");
+}
+
+// MASTER, SCATTER and GLOBAL (stage A, step 6). The expected places are written here again on purpose;
+// they do not come from the code of the editor.
+void testMasterScatterGlobal (const juce::File& outDir, const juce::File& sample, const juce::File& ir)
+{
+    using View = EditorViewState;
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+
+    //--- FX ACTIVE uses the thresholds of FxChain. The signal has parts at full scale (for the compressor)
+    // and at half scale (Drive keeps +/-1 exactly, because its curve is normalised).
+    {
+        auto changes = [] (const ds::FxSettings& s)
+        {
+            auto run = [] (const ds::FxSettings& settings)
+            {
+                ds::FxChain chain;
+                chain.prepare (48000.0, 512);
+                juce::AudioBuffer<float> b (2, 4800);
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    for (int ch = 0; ch < 2; ++ch)
+                        b.setSample (ch, i, ((i / 40) % 2 == 0 ? 1.0f : -1.0f) * ((i / 400) % 2 == 0 ? 1.0f : 0.5f));
+                chain.process (b, b.getNumSamples(), settings);
+                return b;
+            };
+            const auto a = run ({}), b = run (s);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < a.getNumSamples(); ++i)
+                    if (! juce::exactlyEqual (a.getSample (ch, i), b.getSample (ch, i)))
+                        return true;
+            return false;
+        };
+        struct Case { const char* name; std::function<void (ds::FxSettings&)> set; bool expected; };
+        const std::vector<Case> cases {
+            { "neutral",                  [] (ds::FxSettings&) {}, false },
+            { "drive 0.001",              [] (ds::FxSettings& s) { s.drive = 0.001f; }, false },
+            { "drive 0.0011",             [] (ds::FxSettings& s) { s.drive = 0.0011f; }, true },
+            { "drive 0.5, mix 0",         [] (ds::FxSettings& s) { s.drive = 0.5f; s.driveMix = 0.0f; }, false },
+            { "drive 0.5, mix 0.001",     [] (ds::FxSettings& s) { s.drive = 0.5f; s.driveMix = 0.001f; }, true },
+            { "low 0.01 dB",              [] (ds::FxSettings& s) { s.lowDb = 0.01f; }, false },
+            { "low 0.011 dB",             [] (ds::FxSettings& s) { s.lowDb = 0.011f; }, true },
+            { "mid -0.011 dB",            [] (ds::FxSettings& s) { s.midDb = -0.011f; }, true },
+            { "high 0.011 dB",            [] (ds::FxSettings& s) { s.highDb = 0.011f; }, true },
+            { "threshold -0.05 dB",       [] (ds::FxSettings& s) { s.compThreshold = -0.05f; }, false },
+            { "threshold -0.06 dB",       [] (ds::FxSettings& s) { s.compThreshold = -0.06f; }, true },
+            { "threshold -20 dB, mix 0",  [] (ds::FxSettings& s) { s.compThreshold = -20.0f; s.compMix = 0.0f; }, false },
+            { "makeup 0.05 dB",           [] (ds::FxSettings& s) { s.compMakeupDb = 0.05f; }, false },
+            { "makeup 0.06 dB",           [] (ds::FxSettings& s) { s.compMakeupDb = 0.06f; }, true },
+            { "makeup 6 dB, mix 0",       [] (ds::FxSettings& s) { s.compMakeupDb = 6.0f; s.compMix = 0.0f; }, false },
+            { "delay and room",           [] (ds::FxSettings& s) { s.delayMix = 0.5f; s.roomMix = 0.5f; s.duck = 0.0f; }, false },
+        };
+        juce::StringArray wrong;
+        for (const auto& c : cases)
+        {
+            ds::FxSettings settings;
+            c.set (settings);
+            const bool sound = juce::String (c.name) == "delay and room" ? c.expected : changes (settings);
+            if (ds::masterFxChangesSound (settings) != c.expected || sound != c.expected)
+                wrong.add (juce::String (c.name) + (sound != c.expected ? " (sound)" : " (display)"));
+        }
+        check (wrong.isEmpty(), "FX ACTIVE: just below and above each threshold, the display and the sound of FxChain agree ("
+                                    + juce::String ((int) cases.size()) + " cases)" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
+    }
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+    p->loadSampleIntoLayer (0, sample);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto* own = dynamic_cast<DrumStaplerEditor*> (editor.get());
+    auto& view = p->getEditorViewState();
+    auto refresh = [&] { p->sendChangeMessage(); p->dispatchPendingMessages(); };
+    auto resetAll = [&]
+    {
+        for (auto* q : p->getParameters())
+            q->setValueNotifyingHost (q->getDefaultValue());
+    };
+    auto shownIn = [&] (const juce::Component* c)
+    {
+        for (; c != nullptr && c != editor.get(); c = c->getParentComponent())
+            if (! c->isVisible())
+                return false;
+        return c != nullptr;
+    };
+    auto visible = [&] (const juce::String& id) { return shownIn (findById (*editor, id)); };
+    auto* masterPage = dynamic_cast<ds::ui::MasterPage*> (findById (*editor, "master-page"));
+    check (own != nullptr && masterPage != nullptr && findById (*editor, "lower-scatter") != nullptr && findById (*editor, "gear") != nullptr,
+           "MASTER, SCATTER, GLOBAL and the gear menu exist");
+    if (own == nullptr || masterPage == nullptr)
+        return;
+
+    //--- Each control has exactly the planned places (table "Wohin jede heutige Funktion kommt")
+    {
+        std::map<juce::String, juce::StringArray> places;
+        std::function<void (juce::Component&, const juce::String&)> collect = [&] (juce::Component& c, const juce::String& page)
+        {
+            if (c.getComponentID().startsWith ("ctl-"))
+                places[c.getComponentID().substring (4)].addIfNotAlreadyThere (page);
+            for (auto* child : c.getChildren())
+                collect (*child, page);
+        };
+        for (auto* child : editor->getChildren())
+            collect (*child, child->getComponentID());
+
+        std::map<juce::String, juce::StringArray> expected;
+        for (const auto& id : { ids::fxDrive, ids::fxDriveMix, ids::fxLow, ids::fxMid, ids::fxMidFreq, ids::fxHigh, ids::fxCompThr,
+                                ids::fxCompRatio, ids::fxCompAtk, ids::fxCompRel, ids::fxCompMakeup, ids::fxCompMix, ids::pDelaySync,
+                                ids::pDelayFb, ids::pDelayTone, ids::pDelayMix, ids::pDuck, ids::pDuckRel, ids::pRoomSize,
+                                ids::pRoomDamp, ids::pRoomMix })
+            expected[id] = { "master-page" };
+        for (const auto& id : { ids::scTime, ids::scSpread, ids::scGain, ids::scPitch, ids::synOffset })
+            expected[id] = { "lower-scatter" };
+        for (const auto& id : { ids::choke, ids::keyTrack, ids::rootNote })
+            expected[id] = { "lower-global" };
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            const auto name = ds::ui::channelShortName (ch);
+            if (ch != synthChannel)
+                expected[layerId (ch, ids::offset)] = { "lower-scatter" };
+            expected[ch == synthChannel ? ids::synVelSens : layerId (ch, ids::velSens)] = { "edit-" + name, "lower-global" };
+            expected[channelId (ch, ids::channelKeyTrack)] = { "edit-" + name, "lower-global" };
+        }
+        juce::StringArray wrong;
+        for (auto& [id, pages] : expected)
+        {
+            auto found = places[id];
+            found.sort (false);
+            pages.sort (false);
+            if (found != pages)
+                wrong.add (id + " in " + found.joinIntoString ("/") + " instead of " + pages.joinIntoString ("/"));
+        }
+        check (wrong.isEmpty(), "places: " + juce::String ((int) expected.size()) + " controls are exactly at their planned places"
+                                    + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
+    }
+
+    //--- The controls of the new pages fit and do not cover each other
+    {
+        juce::StringArray bad;
+        int controls = 0;
+        for (const auto& [pageId, tab, channel] : std::vector<std::tuple<juce::String, juce::String, int>> {
+                 { "master-page", "tab-scatter", View::master }, { "lower-scatter", "tab-scatter", 0 }, { "lower-global", "tab-global", 0 } })
+        {
+            view = {};
+            clickWithMouse (*findById (*editor, "channel-" + ds::ui::channelShortName (channel)), left);
+            clickButton (*editor, tab);
+            auto* page = findById (*editor, pageId);
+            std::vector<juce::Component*> shown;
+            std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+            {
+                for (auto* child : c.getChildren())
+                {
+                    if (! child->isVisible())
+                        continue;
+                    if (child->getComponentID().startsWith ("ctl-") || child->getComponentID().startsWith ("master-"))
+                        shown.push_back (child);
+                    else
+                        walk (*child);
+                }
+            };
+            walk (*page);
+            for (size_t i = 0; i < shown.size(); ++i)
+            {
+                const auto r = page->getLocalArea (shown[i], shown[i]->getLocalBounds());
+                ++controls;
+                if (! visible (pageId) || ! page->getLocalBounds().contains (r) || r.getWidth() < 40 || r.getHeight() < 20)
+                    bad.add (shown[i]->getComponentID() + " " + r.toString());
+                for (size_t j = i + 1; j < shown.size(); ++j)
+                    if (r.intersects (page->getLocalArea (shown[j], shown[j]->getLocalBounds())))
+                        bad.add (shown[i]->getComponentID() + " / " + shown[j]->getComponentID());
+            }
+        }
+        check (bad.isEmpty() && controls > 40, "MASTER, SCATTER and GLOBAL: " + juce::String (controls) + " controls are inside their page and do not overlap"
+                                                   + (bad.isEmpty() ? juce::String() : ": " + bad.joinIntoString (", ")));
+    }
+
+    //--- FX ACTIVE in the window: the smallest step above neutral of each control, and back
+    {
+        auto shows = [&] { refresh(); return visible ("master-fx-active"); };
+        struct Step { juce::String id; float value; bool active; float second = 0.0f; juce::String secondId; };
+        const std::vector<Step> steps {
+            { ids::fxDrive, 0.01f, true }, { ids::fxDrive, 0.01f, false, 0.0f, ids::fxDriveMix },
+            { ids::fxLow, 0.1f, true }, { ids::fxMid, -0.1f, true }, { ids::fxHigh, 0.1f, true },
+            { ids::fxCompThr, -0.1f, true }, { ids::fxCompThr, -0.1f, false, 0.0f, ids::fxCompMix },
+            { ids::fxCompMakeup, 0.1f, true }, { ids::fxCompMakeup, 0.1f, false, 0.0f, ids::fxCompMix },
+            { ids::pDelayMix, 0.5f, false }, { ids::pRoomMix, 0.5f, false }, { ids::pDuck, 0.0f, false },
+            { ids::scTime, 50.0f, false }, { ids::fxMidFreq, 300.0f, false }, { ids::fxCompRatio, 10.0f, false } };
+        juce::StringArray wrong;
+        const bool startHidden = ! shows();
+        for (const auto& st : steps)
+        {
+            resetAll();
+            setParam (*p, st.id, st.value);
+            if (st.secondId.isNotEmpty())
+                setParam (*p, st.secondId, st.second);
+            if (shows() != st.active)
+                wrong.add (st.id + (st.secondId.isNotEmpty() ? " with " + st.secondId + " 0" : juce::String()));
+            resetAll();
+            if (shows())
+                wrong.add (st.id + " (not hidden again)");
+        }
+        check (startHidden && wrong.isEmpty(), "FX ACTIVE: appears for Drive, EQ and Compressor, not for Mix 0, SPACE or HUMANIZE ("
+                                                   + juce::String ((int) steps.size()) + " cases)" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
+
+        setParam (*p, ids::fxLow, 3.0f);
+        view = {};
+        refresh();
+        clickButton (*editor, "master-fx-active");
+        check (view.isMaster() && visible ("master-page"), "FX ACTIVE: a click opens MASTER");
+        check (writeScreenshot (*editor, outDir.getChildFile ("step6_master.png")), "MASTER screenshot");
+        resetAll();
+        refresh();
+    }
+
+    //--- Impulse response and export on the master page
+    {
+        int asked = 0, exported = 0;
+        juce::File answer;
+        masterPage->chooseImpulse = [&] (ds::ui::MasterPage::FileCallback callback) { ++asked; callback (answer); };
+        masterPage->onExport = [&] { ++exported; };
+        auto label = [&] { auto* l = dynamic_cast<juce::Label*> (findById (*editor, "master-ir-name")); return l != nullptr ? l->getText() : juce::String(); };
+        auto removeEnabled = [&] { auto* b = dynamic_cast<juce::Button*> (findById (*editor, "master-ir-remove")); return b != nullptr && b->isEnabled(); };
+
+        clickButton (*editor, "master-ir-load");
+        refresh();
+        const bool cancelled = asked == 1 && p->getImpulseFile() == juce::File() && ! removeEnabled() && label().startsWith ("No IR");
+        answer = ir;
+        clickButton (*editor, "master-ir-load");
+        refresh();
+        const bool loaded = asked == 2 && p->getImpulseFile() == ir && removeEnabled() && label() == ir.getFileNameWithoutExtension();
+        clickButton (*editor, "master-ir-remove");
+        refresh();
+        const bool removed = p->getImpulseFile() == juce::File() && ! removeEnabled() && label().startsWith ("No IR");
+        check (cancelled && loaded && removed, "MASTER: load an impulse response, cancel and remove it");
+        clickButton (*editor, "master-export");
+        check (exported == 1, "MASTER: the button Export WAV calls the export");
+    }
+
+    //--- Gear menu with the folders
+    {
+        auto folder = outDir.getChildFile ("gear-folders");
+        folder.deleteRecursively();
+        const auto library = folder.getChildFile ("Library"), stacker = folder.getChildFile ("Stacker"), wrongFolder = folder.getChildFile ("Wrong");
+        library.createDirectory();
+        stacker.getChildFile ("Presets").createDirectory();
+        wrongFolder.createDirectory();
+        p->setStackerFolder ({});
+        p->setLibraryFolder ({});
+        refresh();
+
+        juce::PopupMenu shown;
+        int opened = 0, asked = 0, messages = 0;
+        juce::File answer;
+        juce::String message;
+        own->showGearMenu = [&] (juce::PopupMenu m) { shown = m; ++opened; };
+        own->askForFolder = [&] (const juce::String&, const juce::File&, DrumStaplerEditor::FolderCallback callback) { ++asked; callback (answer); };
+        own->showMessage = [&] (const juce::String& text) { ++messages; message = text; };
+        auto items = [&]
+        {
+            clickButton (*editor, "gear");
+            juce::StringArray texts;
+            for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
+                texts.add ((it.getItem().isSectionHeader ? "# " : it.getItem().isEnabled ? "+ " : "- ") + it.getItem().text);
+            return texts;
+        };
+        auto run = [&] (const juce::String& text)
+        {
+            for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
+                if (it.getItem().text == text && it.getItem().action != nullptr)
+                    it.getItem().action();
+            refresh();
+        };
+        const juce::StringArray empty { "# Sample library", "- No folder set", "+ Choose Sample Library...",
+                                        "# Stacker installation", "- No folder set", "+ Choose Stacker Folder..." };
+        const bool emptyOk = items() == empty;
+
+        answer = library;
+        run ("Choose Sample Library...");
+        answer = wrongFolder;
+        items();
+        run ("Choose Stacker Folder...");
+        const bool wrongOk = p->getStackerFolder() == juce::File() && messages == 1 && message.contains (wrongFolder.getFullPathName());
+        answer = stacker;
+        items();
+        run ("Choose Stacker Folder...");
+        const juce::StringArray set { "# Sample library", "- " + library.getFullPathName(), "+ Choose Sample Library...",
+                                      "# Stacker installation", "- " + stacker.getFullPathName(), "+ Choose Stacker Folder..." };
+        check (emptyOk && wrongOk && p->getLibraryFolder() == library && p->getStackerFolder() == stacker && items() == set
+                   && asked == 3 && messages == 1 && opened == 4,
+               "gear menu: shows both folders and chooses them; a Stacker folder without presets is not saved and gets a message");
+        p->setStackerFolder ({});
+        p->setLibraryFolder ({});
+    }
+
+    //--- Screenshots of SCATTER and GLOBAL
+    {
+        view = {};
+        clickButton (*editor, "tab-scatter");
+        bool shots = writeScreenshot (*editor, outDir.getChildFile ("step6_scatter.png"));
+        clickButton (*editor, "tab-global");
+        shots = shots && writeScreenshot (*editor, outDir.getChildFile ("step6_global.png"));
+        check (shots, "SCATTER and GLOBAL screenshots");
+    }
+
+    //--- After a Stacker import, the master effects and HUMANIZE are neutral, also after they were on before
+    {
+        const auto skFile = outDir.getChildFile ("Neutral Import.sk");
+        skFile.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker SynthActive="1" MixerFader4="0.76" MixerMasterFader="0.76" MixerSendA4="0.3" MixerSendB4="0.3" MixerFader5="0.76" MixerFader6="0.76"/>
+)");
+        DrumStaplerProcessor fresh;
+        const bool freshOk = fresh.loadPresetFile (skFile);
+        auto freshValue = [&fresh] (const juce::String& id) { return fresh.apvts.getRawParameterValue (id)->load(); };
+        bool allOk = freshOk;
+        for (const float duckBefore : { 0.0f, 0.9f })
+        {
+            DrumStaplerProcessor used;
+            for (const auto& [id, v] : std::vector<std::pair<juce::String, float>> {
+                     { ids::fxDrive, 0.8f }, { ids::fxDriveMix, 0.5f }, { ids::fxLow, 6.0f }, { ids::fxMid, -4.0f }, { ids::fxMidFreq, 3000.0f },
+                     { ids::fxHigh, 3.0f }, { ids::fxCompThr, -20.0f }, { ids::fxCompRatio, 10.0f }, { ids::fxCompMakeup, 6.0f }, { ids::fxCompMix, 0.5f },
+                     { ids::scTime, 60.0f }, { ids::scSpread, 0.7f }, { ids::scGain, 6.0f }, { ids::scPitch, 50.0f },
+                     { ids::pDuck, duckBefore }, { ids::pDelayMix, 0.8f }, { ids::pRoomMix, 0.8f } })
+                setParam (used, id, v);
+            const bool wasActive = ds::masterFxChangesSound (used.readFxSettings());
+            const bool usedOk = used.loadPresetFile (skFile);
+
+            juce::StringArray differ;
+            for (int i = 0; i < used.getParameters().size(); ++i)
+                if (! juce::exactlyEqual (used.getParameters()[i]->getValue(), fresh.getParameters()[i]->getValue()))
+                    differ.add (dynamic_cast<juce::RangedAudioParameter*> (used.getParameters()[i])->paramID);
+            auto value = [&used] (const juce::String& id) { return used.apvts.getRawParameterValue (id)->load(); };
+            const bool humanizeOff = juce::exactlyEqual (value (ids::scTime), 0.0f) && juce::exactlyEqual (value (ids::scSpread), 0.0f)
+                                     && juce::exactlyEqual (value (ids::scGain), 0.0f) && juce::exactlyEqual (value (ids::scPitch), 0.0f);
+            const bool ok = usedOk && wasActive && differ.isEmpty() && ! ds::masterFxChangesSound (used.readFxSettings()) && humanizeOff
+                            && juce::exactlyEqual (value (ids::pDuck), freshValue (ids::pDuck));
+            if (! ok)
+                std::cout << "    duck before " << duckBefore << ": differ " << differ.joinIntoString (", ") << std::endl;
+            allOk = allOk && ok;
+        }
+        check (allOk, "import: after a Stacker import, master effects and HUMANIZE are neutral, Duck (0 or 0.9 before) is replaced, and all "
+                      "parameters are the same as after an import into a new plugin");
+        check (freshValue (ids::pDelayMix) > 0.0f || freshValue (ids::pRoomMix) > 0.0f,
+               "import: the import may use delay or room (delay mix " + juce::String (freshValue (ids::pDelayMix), 2) + ", room mix "
+                   + juce::String (freshValue (ids::pRoomMix), 2) + ", duck " + juce::String (freshValue (ids::pDuck), 2) + ")");
+    }
 }
 
 // Renders presets in a repeatable way, to compare two versions of the plugin.
@@ -3740,6 +4077,9 @@ int main (int argc, char* argv[])
 
     // 9h. Macros, assignments and the preset area
     testMacrosAndPresets (outDir, kick);
+
+    // 9i. MASTER, SCATTER and GLOBAL
+    testMasterScatterGlobal (outDir, kick, ir);
 
     // 10. Editor screenshot
     {

@@ -119,11 +119,13 @@ public:
     }
 #endif
 
+    // Settings of the master effects from the current parameters
+    ds::FxSettings readFxSettings() const;
+
 private:
     void timerCallback() override;
     void handleNoteOn (int note, int velocity);
     void buildVoiceSetup (int note, int velocity, ds::VoiceSetup& setup);
-    ds::FxSettings readFxSettings() const;
     void renderVoices (juce::AudioBuffer<float>& buffer, int start, int num);
     void updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples);
     void storeSample (int layer, ds::SampleDataPtr data);

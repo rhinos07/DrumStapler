@@ -23,6 +23,7 @@ public:
     void setUnit (UnitSwitchPtr newUnit) { unit = std::move (newUnit); }
 
     Knob& addKnob (const juce::String& paramId, const juce::String& name);
+    Knob& addKnob (const juce::String& paramId, const juce::String& name, juce::Colour knobColour);
     void addChoice (const juce::String& paramId, const juce::String& name, const juce::StringArray& items);
     void addToggle (const juce::String& paramId, const juce::String& name);
 
@@ -64,7 +65,7 @@ public:
 private:
     DrumStaplerProcessor& processor;
     int channel;
-    ControlSection sample, tuning, timing;
+    ControlSection sample, tuning;
     juce::Label fileLabel;
     juce::TextButton loadButton { "LOAD" }, prevButton { "<" }, nextButton { ">" }, randomButton { "RND" };
 };
@@ -96,5 +97,40 @@ public:
 
 private:
     ControlSection clip, eq;
+};
+// Middle area of MASTER: Drive, EQ, Compressor, SPACE (delay, ducking, room, impulse response) and
+// Export WAV. These effects have no on/off parameter.
+class MasterPage : public juce::Component
+{
+public:
+    explicit MasterPage (DrumStaplerProcessor& p);
+    void resized() override;
+    void refresh();
+
+    std::function<void()> onExport;
+
+    // Asks for an impulse response and calls the function with the file (empty file: cancelled).
+    // The test program replaces it.
+    using FileCallback = std::function<void (const juce::File&)>;
+    std::function<void (FileCallback)> chooseImpulse;
+
+private:
+    DrumStaplerProcessor& processor;
+    ControlSection drive, eq, compressor, exportSection, space, impulse;
+    juce::Label impulseLabel;
+    juce::TextButton loadImpulseButton { "Load IR..." }, removeImpulseButton { "Remove" }, exportButton { "Export WAV..." };
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+// Lower area of SCATTER: the fixed offset of each channel, and HUMANIZE (variation per hit).
+class ScatterPage : public juce::Component
+{
+public:
+    explicit ScatterPage (DrumStaplerProcessor& p);
+    void resized() override;
+
+private:
+    ControlSection offsets, humanize;
+    juce::Label humanizeText;
 };
 } // namespace ds::ui
