@@ -6,18 +6,15 @@ using namespace ds::ui;
 
 namespace
 {
-    const juce::Colour pageBg     { 0xff26282c };
-    const juce::Colour wellColour { 0xff1c1e21 };
-    const juce::Colour textColour { 0xffdfe3ea };
-    const juce::Colour dimText    { 0xff9198a3 };
+    // Colours and sizes: see Theme.h
+    const juce::Colour& wellColour = theme::section;       // background of a section
+    const juce::Colour& textColour = theme::text;
+    const juce::Colour& dimText    = theme::dimText;
 
-    constexpr int titleHeight = 28;
-    constexpr int sectionGap = 6;
+    constexpr int titleHeight = theme::titleHeight;
+    constexpr int sectionGap = theme::sectionGap;
 
-    juce::Font uiFont (float size, bool bold = false)
-    {
-        return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
-    }
+    juce::Font uiFont (float size, bool bold = false) { return theme::font (size, bold); }
 
     juce::String controlId (const juce::String& paramId) { return "ctl-" + paramId; }
 
@@ -34,7 +31,7 @@ namespace
                 box.setTooltip (p->getName (64));
             addAndMakeVisible (box);
             label.setText (name.toUpperCase(), juce::dontSendNotification);
-            label.setFont (uiFont (10.5f, true));
+            label.setFont (uiFont (11.0f, true));
             label.setJustificationType (juce::Justification::centred);
             label.setColour (juce::Label::textColourId, textColour);
             label.setInterceptsMouseClicks (false, false);
@@ -97,7 +94,12 @@ void ControlSection::add (juce::Component* control, const juce::String& paramId)
 
 Knob& ControlSection::addKnob (const juce::String& paramId, const juce::String& name)
 {
-    auto* knob = new Knob (processor.apvts, paramId, name, colour, true, textColour);
+    return addKnob (paramId, name, colour);
+}
+
+Knob& ControlSection::addKnob (const juce::String& paramId, const juce::String& name, juce::Colour knobColour)
+{
+    auto* knob = new Knob (processor.apvts, paramId, name, knobColour, true, textColour);
     knob->setUnit (unit);
     add (knob, paramId);
     return *knob;
@@ -154,7 +156,10 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     : processor (p), channel (ch),
       sample (p, "SAMPLE", channelColour (ch), 4),
       tuning (p, "PAN AND TUNING", channelColour (ch), 3),
-      timing (p, "TIMING", channelColour (ch), 1)
+      menuButton (IconButton::Icon::menu, IconButton::channelMenuTip),
+      prevButton (IconButton::Icon::previous, IconButton::previousSampleTip),
+      nextButton (IconButton::Icon::next, IconButton::nextSampleTip),
+      randomButton (IconButton::Icon::random, IconButton::randomSampleTip)
 {
     sample.addKnob (layerId (ch, ids::start), "Start");
     sample.addKnob (layerId (ch, ids::velSens), "Velocity");
@@ -166,10 +171,7 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     tuning.addKnob (layerId (ch, ids::tune), "Tune");
     tuning.addKnob (layerId (ch, ids::fine), "Fine");
 
-    // Until step 6 moves it to SCATTER
-    timing.addKnob (layerId (ch, ids::offset), "Offset");
-
-    for (auto* s : { &sample, &tuning, &timing })
+    for (auto* s : { &sample, &tuning })
         addAndMakeVisible (s);
 
     fileLabel.setFont (uiFont (12.0f, true));
@@ -177,15 +179,14 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     fileLabel.setMinimumHorizontalScale (0.8f);
     addAndMakeVisible (fileLabel);
 
-    struct Action { juce::TextButton* button; const char* id; const char* tip; std::function<void()> SampleEditPage::* callback; };
-    for (const auto& a : { Action { &loadButton, "sample-load", "Load a sample", &SampleEditPage::onLoad },
-                           Action { &prevButton, "sample-previous", "Previous sample in the folder", &SampleEditPage::onPrevious },
-                           Action { &nextButton, "sample-next", "Next sample in the folder", &SampleEditPage::onNext },
-                           Action { &randomButton, "sample-random", "Random sample from the folder", &SampleEditPage::onRandom } })
+    struct Action { IconButton* button; const char* id; std::function<void()> SampleEditPage::* callback; };
+    for (const auto& a : { Action { &menuButton, "sample-menu", &SampleEditPage::onMenu },
+                           Action { &prevButton, "sample-previous", &SampleEditPage::onPrevious },
+                           Action { &nextButton, "sample-next", &SampleEditPage::onNext },
+                           Action { &randomButton, "sample-random", &SampleEditPage::onRandom } })
     {
         a.button->setComponentID (a.id);
-        a.button->setTooltip (a.tip);
-        a.button->setTitle (a.tip);
+        a.button->setTitle (channelShortName (ch) + ": " + a.button->getTooltip());
         a.button->onClick = [this, callback = a.callback]
         {
             if (this->*callback != nullptr)
@@ -206,18 +207,14 @@ void SampleEditPage::refresh()
 void SampleEditPage::resized()
 {
     auto area = getLocalBounds().reduced (10, 6);
-    const int w = area.getWidth() - 2 * sectionGap;
-    sample.setBounds (area.removeFromLeft (w * 48 / 100));
+    const int w = area.getWidth() - sectionGap;
+    sample.setBounds (area.removeFromLeft (w * 56 / 100));
     area.removeFromLeft (sectionGap);
-    tuning.setBounds (area.removeFromLeft (w * 38 / 100));
-    area.removeFromLeft (sectionGap);
-    timing.setBounds (area);
+    tuning.setBounds (area);
 
     auto bar = sample.getHeaderArea().translated (sample.getX(), sample.getY()).withSizeKeepingCentre (sample.getWidth() - 20, 26);
-    randomButton.setBounds (bar.removeFromRight (46));
-    nextButton.setBounds (bar.removeFromRight (34).reduced (2, 0));
-    prevButton.setBounds (bar.removeFromRight (34).reduced (2, 0));
-    loadButton.setBounds (bar.removeFromRight (56).reduced (2, 0));
+    for (auto* b : { &randomButton, &nextButton, &prevButton, &menuButton })
+        b->setBounds (bar.removeFromRight (34).reduced (2, 0));
     fileLabel.setBounds (bar);
 }
 
@@ -228,7 +225,7 @@ SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
       title (unit, "SYNTH", 13.0f, textColour, dimText),
       osc (p, "OSC", channelColour (synthChannel), 2),
       noise (p, "NOISE", channelColour (synthChannel), 2),
-      tuning (p, "PAN, TUNING AND TIMING", channelColour (synthChannel), 3)
+      tuning (p, "PAN AND TUNING", channelColour (synthChannel), 2)
 {
     auto powerButton = std::make_unique<PowerButton> (p.apvts, ids::synOn, channelColour (synthChannel));
     powerButton->setComponentID (controlId (ids::synOn));
@@ -238,7 +235,7 @@ SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
     power = std::move (powerButton);
     addAndMakeVisible (title);
 
-    // OSC and NOISE switch the synth on. Pan, tuning, velocity, key track and offset do not.
+    // OSC and NOISE switch the synth on. Pan, tuning, velocity and key track do not.
     osc.setUnit (unit);
     noise.setUnit (unit);
 
@@ -257,7 +254,6 @@ SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
     tuning.addKnob (ids::synTune, "Tune");
     tuning.addKnob (ids::synVelSens, "Velocity");
     tuning.addToggle (channelId (synthChannel, ids::channelKeyTrack), "Key Track");
-    tuning.addKnob (ids::synOffset, "Offset");      // until step 6 moves it to SCATTER
 
     for (auto* s : { &osc, &noise, &tuning })
         addAndMakeVisible (s);
@@ -326,4 +322,168 @@ void ChannelFxPage::resized()
     clip.setBounds (area.removeFromLeft ((area.getWidth() - sectionGap) / 2));
     area.removeFromLeft (sectionGap);
     eq.setBounds (area);
+}
+
+//==============================================================================
+namespace
+{
+    const juce::Colour& masterColour = theme::text;
+}
+
+MasterPage::MasterPage (DrumStaplerProcessor& p)
+    : processor (p),
+      drive (p, "DRIVE", masterColour, 2),
+      eq (p, "EQ", masterColour, 4),
+      compressor (p, "COMPRESSOR", masterColour, 6),
+      exportSection (p, "EXPORT", masterColour, 1),
+      space (p, "SPACE", masterColour, 9),
+      impulse (p, "IMPULSE RESPONSE", masterColour, 1)
+{
+    drive.addKnob (ids::fxDrive, "Drive");
+    drive.addKnob (ids::fxDriveMix, "Mix");
+
+    eq.addKnob (ids::fxLow, "Low");
+    eq.addKnob (ids::fxMid, "Mid");
+    eq.addKnob (ids::fxMidFreq, "Mid Freq");
+    eq.addKnob (ids::fxHigh, "High");
+
+    compressor.addKnob (ids::fxCompThr, "Threshold");
+    compressor.addKnob (ids::fxCompRatio, "Ratio");
+    compressor.addKnob (ids::fxCompAtk, "Attack");
+    compressor.addKnob (ids::fxCompRel, "Release");
+    compressor.addKnob (ids::fxCompMakeup, "Makeup");
+    compressor.addKnob (ids::fxCompMix, "Mix");
+
+    // Delay, ducking and room: the Stacker import uses them, so they are not part of FX ACTIVE.
+    space.addChoice (ids::pDelaySync, "Delay Time", delaySyncNames());
+    space.addKnob (ids::pDelayFb, "Feedback");
+    space.addKnob (ids::pDelayTone, "Tone");
+    space.addKnob (ids::pDelayMix, "Delay Mix");
+    space.addKnob (ids::pDuck, "Ducking");
+    space.addKnob (ids::pDuckRel, "Duck Release");
+    space.addKnob (ids::pRoomSize, "Size");
+    space.addKnob (ids::pRoomDamp, "Damp");
+    space.addKnob (ids::pRoomMix, "Room Mix");
+
+    impulse.setHeaderHeight (64);
+    exportSection.setHeaderHeight (40);
+    for (auto* s : { &drive, &eq, &compressor, &exportSection, &space, &impulse })
+        addAndMakeVisible (s);
+
+    exportButton.setComponentID ("master-export");
+    exportButton.setTooltip ("Export the current hit as a WAV file");
+    exportButton.onClick = [this]
+    {
+        if (onExport != nullptr)
+            onExport();
+    };
+    addAndMakeVisible (exportButton);
+
+    chooseImpulse = [this] (FileCallback callback)
+    {
+        const auto current = processor.getImpulseFile();
+        chooser = std::make_unique<juce::FileChooser> ("Choose an impulse response",
+                                                       current.existsAsFile() ? current.getParentDirectory() : processor.getLibraryFolder(),
+                                                       audioWildcard);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [callback] (const juce::FileChooser& fc) { callback (fc.getResult()); });
+    };
+    loadImpulseButton.setComponentID ("master-ir-load");
+    loadImpulseButton.setTooltip ("Load an impulse response for the room");
+    loadImpulseButton.onClick = [this]
+    {
+        chooseImpulse ([this] (const juce::File& file)
+        {
+            if (file.existsAsFile())
+                processor.loadImpulse (file);
+        });
+    };
+    removeImpulseButton.setComponentID ("master-ir-remove");
+    removeImpulseButton.setTooltip ("Remove the impulse response: the algorithmic room is used");
+    removeImpulseButton.onClick = [this] { processor.loadImpulse ({}); };
+    impulseLabel.setComponentID ("master-ir-name");
+    impulseLabel.setFont (uiFont (11.5f));
+    impulseLabel.setColour (juce::Label::textColourId, textColour);
+    impulseLabel.setJustificationType (juce::Justification::topLeft);
+    for (auto* c : { (juce::Component*) &loadImpulseButton, (juce::Component*) &removeImpulseButton, (juce::Component*) &impulseLabel })
+        addAndMakeVisible (c);
+    refresh();
+}
+
+void MasterPage::refresh()
+{
+    const auto f = processor.getImpulseFile();
+    const bool loaded = f.existsAsFile();
+    impulseLabel.setText (loaded ? f.getFileNameWithoutExtension() : juce::String ("No IR: algorithmic room"), juce::dontSendNotification);
+    impulseLabel.setTooltip (loaded ? f.getFullPathName() : juce::String());
+    removeImpulseButton.setEnabled (loaded);
+}
+
+void MasterPage::resized()
+{
+    auto area = getLocalBounds().reduced (10, 6);
+    auto top = area.removeFromTop ((area.getHeight() - sectionGap) / 2);
+    area.removeFromTop (sectionGap);
+
+    // 2 + 4 + 6 knobs and the export button
+    const int unit = (top.getWidth() - 3 * sectionGap - 150) / 12;
+    drive.setBounds (top.removeFromLeft (2 * unit));
+    top.removeFromLeft (sectionGap);
+    eq.setBounds (top.removeFromLeft (4 * unit));
+    top.removeFromLeft (sectionGap);
+    compressor.setBounds (top.removeFromLeft (6 * unit));
+    top.removeFromLeft (sectionGap);
+    exportSection.setBounds (top);
+
+    impulse.setBounds (area.removeFromRight (220));
+    area.removeFromRight (sectionGap);
+    space.setBounds (area);
+
+    exportButton.setBounds (exportSection.getHeaderArea().translated (exportSection.getX(), exportSection.getY())
+                                .withSizeKeepingCentre (exportSection.getWidth() - 24, 28));
+    auto header = impulse.getHeaderArea().translated (impulse.getX(), impulse.getY());
+    auto buttons = header.removeFromTop (28);
+    loadImpulseButton.setBounds (buttons.removeFromLeft (96));
+    buttons.removeFromLeft (6);
+    removeImpulseButton.setBounds (buttons.removeFromLeft (80));
+    header.removeFromTop (6);
+    impulseLabel.setBounds (impulse.getBounds().withTrimmedTop (header.getY() - impulse.getY()).reduced (10, 4));
+}
+
+//==============================================================================
+ScatterPage::ScatterPage (DrumStaplerProcessor& p)
+    : offsets (p, "SCATTER", textColour, 4),
+      humanize (p, "HUMANIZE", masterColour, 4)
+{
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        const auto id = ch == synthChannel ? ids::synOffset : layerId (ch, ids::offset);
+        offsets.addKnob (id, channelShortName (ch), channelColour (ch)).setTooltip (channelShortName (ch) + ": fixed start offset of this channel");
+    }
+
+    // Spread can also give an ordered pattern, so the text must not say that everything is random.
+    const juce::String tip ("HUMANIZE: variation per hit, added to the fixed offsets");
+    humanize.addKnob (ids::scTime, "Time").setTooltip (tip);
+    humanize.addKnob (ids::scSpread, "Spread").setTooltip (tip);
+    humanize.addKnob (ids::scGain, "Level").setTooltip (tip);
+    humanize.addKnob (ids::scPitch, "Pitch").setTooltip (tip);
+    humanize.setHeaderHeight (18);
+
+    humanizeText.setText ("Variation per hit, added to the fixed offsets", juce::dontSendNotification);
+    humanizeText.setFont (uiFont (11.0f));
+    humanizeText.setColour (juce::Label::textColourId, dimText);
+    humanizeText.setInterceptsMouseClicks (false, false);
+
+    addAndMakeVisible (offsets);
+    addAndMakeVisible (humanize);
+    addAndMakeVisible (humanizeText);
+}
+
+void ScatterPage::resized()
+{
+    auto area = getLocalBounds().reduced (10, 8);
+    offsets.setBounds (area.removeFromLeft ((area.getWidth() - sectionGap) / 2));
+    area.removeFromLeft (sectionGap);
+    humanize.setBounds (area);
+    humanizeText.setBounds (humanize.getHeaderArea().translated (humanize.getX(), humanize.getY()));
 }

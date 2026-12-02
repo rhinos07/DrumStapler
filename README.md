@@ -7,42 +7,52 @@ It does not contain any Stacker code or content.
 
 ## Features
 
-The user interface follows the Stacker layout: four channel strips (layer 1–3 and the drum synth),
-a filter section, tabs for the details, and a right panel with output, hit display and presets.
+The user interface follows the places of Stacker, with its own look: the mixer at the top, the selected
+channel in the middle, the time-based editors at the bottom, the macros always visible, and assignments or
+presets at the right. The window can be scaled from 75 to 200 % (resize corner, or the gear menu).
 
 | Area | Function |
 |---|---|
-| **Channel strip** | Fader (gain) with level meter, **M**ute and **S**olo, Pan, Tune. Sample layers: `...` load, `<` / `>` previous / next sample in the folder, `RND` random sample from the folder. Drop files from Explorer / Finder on a strip. Right-click the sample name to remove the sample. Synth strip: power and waveform. |
-| **Filters** | Per channel: power, LOW (low cut / high pass) and HI (high cut / low pass) with resonance (REZ). |
-| **AMP tab** | Per channel: start offset, attack, hold, decay, velocity sensitivity, time offset, reverse. |
-| **PITCH tab** | Fine tune of the layers; start frequency, end frequency and pitch decay of the synth. |
-| **SYNTH tab** | Noise level, decay and tone, click, drive. |
-| **SCATTER tab** | Displaces the channels in time for each hit. *Time* sets the maximum offset; *Spread* blends from random (0) to an ordered roll from layer 1 to the synth (1). *Level* and *Pitch* add random variation per hit. |
-| **FX tab** | Drive with dry/wet, 3-band EQ (low shelf 100 Hz, mid peak, high shelf 8 kHz), compressor with makeup gain and parallel mix. |
-| **PUMP tab** | Tempo-synced delay (feedback, tone) and a room. The dry signal ducks both (*Duck*, *Duck Rel*). **Load IR** loads an impulse response for convolution; *Size* and *Damp* only apply to the built-in algorithmic room (when no IR is loaded). |
-| **GLOBAL tab** | Choke (a new hit fades out the previous hits), Keytrack (pitch follows the MIDI note relative to the root note) for all layers or for single layers and the synth, root note, sample library folder. |
-| **Right panel** | Output fader with meter, display of the last hit, PLAY, DRAG HIT, preset name with `<` / `>`, preset browser (double-click to load), Save, Export WAV. |
+| **Channel strip** (S1, S2, S3, SY) | Fader with level meter, **M**ute and **S**olo, Pan, Tune. Sample layers have a bar with a menu (**Load Sample...**, **Remove Sample**), previous and next sample in the folder, and a dice for a random sample. Drop files from Explorer or Finder on a strip. |
+| **Channel name** | A click opens the channel in the middle, a second click changes between **EDIT** and **FX**. A right-click opens the channel menu. |
+| **EDIT** | Samples: sample bar, start, velocity, reverse, key track, pan, tune, fine. Synth: power, **OSC** (wave, level, drive, click) and **NOISE** (level, decay, filter, tone), pan, tune, velocity, key track. |
+| **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel. |
+| **AMP / PITCH** | The envelopes of the last opened channel: **SIMPLE** (a few knobs), **SHAPE** (up to 8 points with curves and length) or **OFF** (a sample plays to its end; no pitch envelope). The synth has no OFF. |
+| **SCATTER** | The fixed start offset of each channel, and **HUMANIZE**: variation per hit (time, spread, level, pitch), added to the fixed offsets. |
+| **GLOBAL** | The filters of all channels in the middle; below velocity of each channel, key track for all or single layers, choke, root note. |
+| **MASTER** | A click on MASTER shows the master effects: drive, 3-band EQ, compressor, and **SPACE** with the tempo-synced delay, ducking, room and impulse response; Export WAV. **FX ACTIVE** below the preset name shows when drive, EQ or compressor change the sound. |
+| **Macros** | Four knobs, always visible. Rename with a double-click on the name, a right-click or the small menu. **ASSIGNMENTS** at the right lists what each macro moves (read only). |
+| **Presets** | Preset bar with a menu (**Save Preset...**, **Export WAV...**, **Show Preset List**), previous, next and the name. **PRESETS** at the right: source DrumStapler or Stacker, list (double-click to load), Save. |
+| **Gear menu** | Sample library and Stacker folder with their paths; window size. |
+| **?** | The page *Coming from Stacker* with the differences. |
 
-Every MIDI note triggers the full stack. With all *Keytrack* switches off, all notes give the same sound.
+Moving a control of the filter, EQ, Clip Filter or synth switches the unit on, as in Stacker. Automation,
+loading, import, macros and undo do not switch anything on. A click on a unit title switches it on or off.
+
+Every MIDI note triggers the full stack. With all key track switches off, all notes give the same sound.
 
 Other functions:
 
-- **PLAY** plays one hit (velocity 110) at the root note without MIDI input.
+- **PLAY** or a click on the scope plays one hit (velocity 110) at the root note without MIDI input.
 - **DRAG HIT** renders the current sound and lets you drag it as a WAV file into the DAW.
 - **Export WAV** writes the current sound to a WAV file (24 bit, tail trimmed at −80 dB).
-- Presets are `.dspreset` files in `Documents/DrumStapler/Presets`. Sub-folders (for example *Kicks*, *Snares*) appear in the preset browser.
+- Tooltips name the function and the current value. **Shift + drag** moves a control five times more finely;
+  a double-click or Alt-click sets the default value.
+- Presets are `.dspreset` files in `Documents/DrumStapler/Presets`. Sub-folders (for example *Kicks*, *Snares*) appear in the preset list.
 - The sample library folder is kept for all instances.
   When a project is opened on another computer and a sample path does not exist,
   DrumStapler searches the library folder for a file with the same name.
+- In the DAW, the parameters keep their former names, so that existing automation keeps working
+  (for example *Scatter Time* is HUMANIZE Time, *Pump Duck* is Ducking).
 
 ## Stacker presets
 
 DrumStapler can load Sample Magic Stacker presets (`.sk`).
 
 1. On Windows, DrumStapler finds the Stacker installation in `C:\ProgramData\Sample Magic\Stacker` automatically.
-   On other systems, or for another location, set it in the GLOBAL tab with **Stacker Folder...**
-   (the folder that contains `AudioFiles` and `Presets`).
-2. In the preset browser, select **Stacker**. Double-click a preset to load it.
+   On other systems, or for another location, choose it in the gear menu with **Choose Stacker Folder...**,
+   or with **Choose Stacker folder...** in PRESETS (the folder that contains `AudioFiles` and `Presets`).
+2. In PRESETS, select the source **Stacker**. Double-click a preset to load it.
 3. Use **Save** to keep the result as a DrumStapler preset.
 
 The import is an **approximation**. Stacker does not document its value ranges, so the conversion uses estimates:
@@ -63,7 +73,10 @@ The import is an **approximation**. Stacker does not document its value ranges, 
 Most conversions of values (for example frequencies, resonance, levels and tuning) are still estimates.
 A preset without notes can also sound different from Stacker.
 
-After an import, a yellow line below the preset browser shows the number of notes. Hover over it to see the details.
+After an import, the line below the preset name shows the import status: `Stacker import · N notes`, or
+`Stacker import · approximate` without notes. A click lists the notes by channel, each as *not converted*,
+*approximated* or *missing file*; a click on a note opens its channel (or MASTER for the delay and the impulse).
+Master effects and HUMANIZE are off after an import. The notes are not saved with a preset or a project.
 Compare the result with Stacker by ear and adjust it.
 
 ## Download
@@ -111,12 +124,16 @@ To use a local JUCE checkout, add `-DJUCE_DIR=/path/to/JUCE`.
 ### Tests
 
 The target `DrumStaplerTest` is a headless test program. It creates test samples and an impulse response,
-plays notes through the full chain, checks the state and preset round trip and the offline render,
-and writes a screenshot of the editor:
+plays notes through the full chain, checks the state and preset round trip, the offline render and the
+user interface, and writes screenshots of the editor:
 
 ```
 build/DrumStaplerTest_artefacts/Release/DrumStaplerTest test-output
 ```
+
+With a Stacker installation, `--scan <Stacker folder> <csv>` imports and renders every preset, and
+`--render <Stacker folder> <list> <folder> [--no-wav]` renders a list of presets repeatably to compare versions.
+The tests and the scan change the saved DrumStapler folders; keep a copy of the settings file if you need them.
 
 ## Project structure
 
@@ -127,7 +144,12 @@ build/DrumStaplerTest_artefacts/Release/DrumStaplerTest test-output
 | `Source/DrumVoice.*` | One voice: 3 sample layers and the synth layer |
 | `Source/FxChain.*` | Drive, EQ, compressor, pump delay, room / convolution, output |
 | `Source/PluginProcessor.*` | Voice handling, MIDI, scatter, state, presets, offline render |
-| `Source/PluginEditor.*` | User interface |
+| `Source/StackerImport.cpp`, `Source/StackerCalibration.h` | Import of Stacker presets and its value conversions |
+| `Source/Envelope.h`, `Source/Modulation.h`, `Source/LayerFx.*` | Envelopes, macros, insert effects of a layer |
+| `Source/EditorViewState.h` | What the window shows (channel, EDIT or FX, tab, right panel, size); not saved |
+| `Source/PluginEditor.*`, `Source/ChannelPages.*`, `Source/EnvelopeEditor.*`, `Source/MacroPage.*` | User interface |
+| `Source/UnitInput.*`, `Source/IconButton.*`, `Source/Theme.h` | Controls that switch their unit on, symbols, colours and sizes |
+| `Resources/` | Logo and app icon |
 | `Tests/RenderTest.cpp` | Headless tests |
 
 ## Licence

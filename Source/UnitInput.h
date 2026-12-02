@@ -68,6 +68,10 @@ public:
     UnitSlider();
     void setUnit (UnitSwitchPtr unit) { input.setUnit (std::move (unit)); }
 
+    // Text of the tooltip, made when it appears (for example with the current value)
+    std::function<juce::String()> tooltipText;
+    juce::String getTooltip() override { return tooltipText != nullptr ? tooltipText() : juce::Slider::getTooltip(); }
+
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -75,9 +79,18 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void lookAndFeelChanged() override;
 
+    // Shift + drag moves the value this many times more finely.
+    static constexpr double fineFactor = 5.0;
+
 private:
     void watchTextBox();
     DirectInput input;
+
+    // Shift + drag. Once Shift is pressed during a drag, the fine mode stays until the button is
+    // released: JUCE measures a normal drag from its start, so a change back would make the value jump.
+    bool fineAllowed = false, fineDrag = false;
+    double fineProportion = 0.0;
+    juce::Point<float> lastDragPosition;
 };
 
 class UnitComboBox : public juce::ComboBox

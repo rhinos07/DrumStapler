@@ -10,6 +10,21 @@
 #include <juce_events/juce_events.h>
 #include <map>
 
+namespace ds
+{
+// One note of a Stacker import: what the import does not convert or only approximates.
+// 'channel' is set where the note is made; it is never read from the text.
+struct ImportNote
+{
+    enum class Kind { notConverted, approximated, missingFile };
+    static constexpr int general = -1, delay = 4, impulse = 5;     // other values: channels 0..3
+
+    int channel = general;
+    Kind kind = Kind::notConverted;
+    juce::String text;
+};
+} // namespace ds
+
 class DrumStaplerProcessor : public juce::AudioProcessor,
                             public juce::ChangeBroadcaster,
                             private juce::Timer
@@ -83,8 +98,14 @@ public:
 
     // Sample Magic Stacker presets (.sk). The import is an approximation; 'notes' lists what was
     // not converted. loadPresetFile() calls this for files with the extension .sk.
+    bool importStackerPreset (const juce::File& file, std::vector<ds::ImportNote>& notes);
     bool importStackerPreset (const juce::File& file, juce::StringArray& notes);
-    const juce::StringArray& getLastImportNotes() const { return lastImportNotes; }
+
+    // Notes of the last Stacker import. They are cleared when a DrumStapler preset or a project
+    // (setStateInformation) is loaded; then hasImportStatus() is false. The notes are not saved.
+    juce::StringArray getLastImportNotes() const;
+    std::vector<ds::ImportNote> getLastImportNoteRecords() const;
+    bool hasImportStatus() const;
 
     // Root folder of the Stacker installation (contains "AudioFiles" and "Presets").
     juce::File getStackerFolder() const { return stackerFolder; }
@@ -119,11 +140,13 @@ public:
     }
 #endif
 
+    // Settings of the master effects from the current parameters
+    ds::FxSettings readFxSettings() const;
+
 private:
     void timerCallback() override;
     void handleNoteOn (int note, int velocity);
     void buildVoiceSetup (int note, int velocity, ds::VoiceSetup& setup);
-    ds::FxSettings readFxSettings() const;
     void renderVoices (juce::AudioBuffer<float>& buffer, int start, int num);
     void updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples);
     void storeSample (int layer, ds::SampleDataPtr data);
@@ -180,7 +203,10 @@ private:
 
     ds::EditorViewState editorViewState;
     juce::String presetName { "Default" };
-    juce::StringArray lastImportNotes;
+    juce::CriticalSection importNotesLock;
+    std::vector<ds::ImportNote> lastImportNotes;
+    bool importStatus = false;          // true after a Stacker import
+    void clearImportStatus();
 
     std::unique_ptr<juce::PropertiesFile> settings;
 

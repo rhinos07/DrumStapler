@@ -31,17 +31,48 @@ void UnitSwitch::set (bool on)
 //==============================================================================
 UnitSlider::UnitSlider() { watchTextBox(); }
 
-// mouseDown() itself never switches the unit on. With Alt, it sets the default value. A double-click
-// sets it too. JUCE then ignores movements until the button is released, so they cannot switch the
-// unit on (testAutoSwitchOn() checks this).
+// mouseDown() itself never switches the unit on. With Alt, it sets the default value; JUCE then ignores
+// the movement until the button is released. A double-click sets the default value too: JUCE sends it
+// after the release of the second press (testAutoSwitchOn() checks both).
 void UnitSlider::mouseDown (const juce::MouseEvent& e)
 {
     input.beginGesture();
+    // The second press of a double-click: JUCE treats a small movement as a drag and sets the default
+    // value only after the release. This movement must not switch the unit on.
+    if (e.getNumberOfClicks() > 1)
+        input.cancelGesture();
+    // No fine mode for the second press of a double-click or an Alt-click: both set the default value.
+    fineAllowed = isEnabled() && e.mods.isLeftButtonDown() && ! e.mods.isAltDown() && e.getNumberOfClicks() == 1;
+    fineDrag = false;
+    lastDragPosition = e.position;
     juce::Slider::mouseDown (e);
 }
 
+// Shift + drag: fine adjustment, fineFactor times finer than a normal drag. JUCE does not use Shift for
+// sliders with one value; Alt-click and double-click (default value) stay as they are.
 void UnitSlider::mouseDrag (const juce::MouseEvent& e)
 {
+    if (fineAllowed && (fineDrag || e.mods.isShiftDown()))
+    {
+        if (! fineDrag)
+            fineProportion = valueToProportionOfLength (getValue());
+        fineDrag = true;
+
+        const auto d = e.position - lastDragPosition;
+        lastDragPosition = e.position;
+        const auto style = getSliderStyle();
+        const float pixels = isHorizontal() || style == RotaryHorizontalDrag ? d.x
+                             : isVertical() || style == RotaryVerticalDrag   ? -d.y
+                                                                            : d.x - d.y;
+        const double extent = isRotary() ? (double) getMouseDragSensitivity()
+                                         : (double) juce::jmax (1, isHorizontal() ? getWidth() : getHeight());
+        // The sum is kept, so that steps smaller than the interval of the parameter add up.
+        fineProportion = juce::jlimit (0.0, 1.0, fineProportion + pixels / (extent * fineFactor));
+        input.run ([this] { return getValue(); },
+                   [this] { setValue (proportionOfLengthToValue (fineProportion), juce::sendNotificationSync); });
+        return;
+    }
+    lastDragPosition = e.position;
     input.run ([this] { return getValue(); }, [&] { juce::Slider::mouseDrag (e); });
 }
 
@@ -177,7 +208,8 @@ UnitTitle::UnitTitle (UnitSwitchPtr u, const juce::String& text, float fontSize,
 
 int UnitTitle::getIdealWidth() const
 {
-    return (int) std::ceil (juce::GlyphArrangement::getStringWidth (font, getButtonText())) + 8;
+    // At least 24 px: the smallest size of a part that can be clicked
+    return juce::jmax (24, (int) std::ceil (juce::GlyphArrangement::getStringWidth (font, getButtonText())) + 8);
 }
 
 void UnitTitle::mouseDown (const juce::MouseEvent& e)

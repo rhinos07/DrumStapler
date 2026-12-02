@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ChannelPages.h"
+#include "IconButton.h"
+#include "Theme.h"
 #include "EnvelopeEditor.h"
 #include "MacroPage.h"
 #include "PluginProcessor.h"
@@ -15,6 +17,9 @@ using ComboAttachment  = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
 
 // Colours of the channels: layer 1-3 and synth.
 juce::Colour channelColour (int channel);
+
+// Audio files that DrumStapler can load
+inline constexpr const char* audioWildcard = "*.wav;*.aif;*.aiff;*.flac;*.ogg";
 
 // Draws knobs, faders, filter sliders, value pills and power buttons.
 class DrumLookAndFeel : public juce::LookAndFeel_V4
@@ -31,6 +36,7 @@ public:
                                bool highlighted, bool down) override;
     juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
+    std::unique_ptr<juce::FocusOutline> createFocusOutlineForComponent (juce::Component&) override;
 };
 
 // Rotary knob with a name label below. Bound to one parameter.
@@ -47,8 +53,11 @@ public:
     // Direct input at this knob switches the unit on.
     void setUnit (UnitSwitchPtr unit) { slider.setUnit (std::move (unit)); }
 
+    // Text of the tooltip; the current value is added to it.
+    void setTooltip (const juce::String& text);
+
 private:
-    juce::String tooltip;
+    juce::String knobName, tooltip, reasonUnavailable;
     UnitSlider slider;
     juce::Label label;
     bool showValue;
@@ -123,9 +132,11 @@ public:
 
     std::function<void()> onSelect;                  // left click on the name
 
-    // Menu of a sample channel. The test program replaces 'showMenu'.
+    // Menu of a sample channel: Load Sample... and Remove Sample. The test program replaces 'showMenu'
+    // and 'askForSample'. 'askForSample' calls the function with the chosen file (empty file: cancelled).
     juce::PopupMenu createChannelMenu();
     std::function<void (juce::PopupMenu)> showMenu;
+    std::function<void (std::function<void (const juce::File&)>)> askForSample;
 
     // Sample bar; the EDIT page uses it too.
     void step (int direction);
@@ -146,11 +157,11 @@ private:
     bool dragOver = false;
     float meterLevel = 0.0f;
 
-    juce::Slider fader;
+    UnitSlider fader;
     std::unique_ptr<SliderAttachment> faderAttachment;
     ParamButton muteButton, soloButton;
     Knob panKnob, tuneKnob;
-    juce::TextButton menuButton { "MENU" }, browseButton { "..." }, prevButton { "<" }, nextButton { ">" }, randomButton { "RND" };
+    IconButton menuButton, prevButton, nextButton, randomButton;
     ChannelNameButton nameButton;
     bool selected = false;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -175,63 +186,53 @@ private:
 };
 
 //==============================================================================
-// Tab page with a row of knobs and optional extra controls at the left.
-class KnobPage : public juce::Component
-{
-public:
-    KnobPage (DrumStaplerProcessor& p, std::vector<std::pair<juce::String, juce::String>> knobs, int columns);
-    void paint (juce::Graphics&) override;
-    void resized() override;
-
-protected:
-    juce::Rectangle<int> extraArea;   // area for controls of derived pages
-    int leftWidth = 0;
-
-private:
-    juce::OwnedArray<Knob> knobs;
-    int columns;
-};
-
-class PumpPage : public KnobPage
-{
-public:
-    explicit PumpPage (DrumStaplerProcessor& p);
-    void resized() override;
-    void refresh();
-private:
-    DrumStaplerProcessor& processor;
-    Choice syncChoice;
-    juce::Label syncLabel, impulseLabel;
-    juce::TextButton impulseButton { "Load IR" }, impulseClear { "X" };
-    std::unique_ptr<juce::FileChooser> chooser;
-};
-
+// Lower area of GLOBAL: velocity of the four channels, key tracking, choke and root note.
+// The folders are in the gear menu.
 class GlobalPage : public juce::Component
 {
 public:
     explicit GlobalPage (DrumStaplerProcessor& p);
     void paint (juce::Graphics&) override;
     void resized() override;
-    void refresh();
 private:
-    DrumStaplerProcessor& processor;
     void updateKeyTrackButtons();
     ParamButton chokeButton, keyTrackButton;
     juce::OwnedArray<ParamButton> channelKeyTrackButtons;
+    juce::OwnedArray<Knob> velocityKnobs;
     juce::Slider rootSlider;
-    juce::Label rootLabel, keyTrackLabel, libraryLabel, stackerLabel;
-    juce::TextButton libraryButton { "Sample Library..." }, stackerButton { "Stacker Folder..." };
+    juce::Label rootLabel, keyTrackLabel, velocityLabel;
     std::unique_ptr<SliderAttachment> rootAttachment;
-    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+// Holds the whole interface at its base size of 1200 x 800. The editor scales it as one piece.
+class ScaledRoot : public juce::Component
+{
+public:
+    std::function<void (juce::Graphics&)> onPaint, onPaintOver;
+    std::function<void()> onResize;
+    void paint (juce::Graphics& g) override             { if (onPaint != nullptr) onPaint (g); }
+    void paintOverChildren (juce::Graphics& g) override { if (onPaintOver != nullptr) onPaintOver (g); }
+    void resized() override                             { if (onResize != nullptr) onResize(); }
+};
+
+// Small button with a gear: opens the menu with the folders.
+class GearButton : public juce::Button
+{
+public:
+    GearButton() : juce::Button ("Settings") {}
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 };
 
 //==============================================================================
-// Envelope of the last hit.
-class ScopeView : public juce::Component
+// Envelope of the last hit. A click plays the sound, like PLAY.
+class ScopeView : public juce::Component,
+                  public juce::SettableTooltipClient
 {
 public:
-    explicit ScopeView (DrumStaplerProcessor& p) : processor (p) {}
+    explicit ScopeView (DrumStaplerProcessor& p);
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    std::function<void()> onClick;
 private:
     DrumStaplerProcessor& processor;
 };
@@ -247,6 +248,28 @@ private:
     DrumStaplerProcessor& processor;
     bool dragging = false;
 };
+// Page "Coming from Stacker" over the whole window
+class HelpPage : public juce::Component
+{
+public:
+    HelpPage();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    static juce::String helpText();
+private:
+    juce::Label title;
+    juce::TextEditor text;
+    juce::TextButton closeButton { "Close" };
+};
+
+// Import status below the preset name. A click opens the list of the notes.
+class StatusButton : public juce::Button
+{
+public:
+    StatusButton() : juce::Button ("Import status") {}
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+};
 } // namespace ds::ui
 
 class DrumStaplerEditor : public juce::AudioProcessorEditor,
@@ -259,8 +282,31 @@ public:
     ~DrumStaplerEditor() override;
 
     void paint (juce::Graphics&) override;
-    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+
+    static constexpr int baseWidth = 1200, baseHeight = 800;
+    static constexpr float minScale = 0.75f, maxScale = 2.0f;
+    void setScale (float scale);            // 0.75 to 2; the size stays only in memory
+
+    // The logo, loaded once from the embedded SVG (empty if it cannot be read)
+    const juce::Drawable* getLogo() const noexcept { return logo.get(); }
+
+    // Asks for a folder and calls the function with the result. The result is an empty file if the user
+    // cancels. The test program replaces 'askForFolder', 'showGearMenu' and 'showMessage'.
+    using FolderCallback = std::function<void (const juce::File&)>;
+    std::function<void (const juce::String& title, const juce::File& start, FolderCallback)> askForFolder;
+
+    // Gear menu: the sample library and the Stacker folder with their paths
+    juce::PopupMenu createGearMenu();
+    std::function<void (juce::PopupMenu)> showGearMenu;
+    std::function<void (const juce::String&)> showMessage;
+
+    // Preset menu (Save Preset..., Export WAV..., Show Preset List) and the list of the import notes.
+    // The test program replaces the 'show' functions and the actions.
+    juce::PopupMenu createPresetMenu();
+    juce::PopupMenu createImportMenu();
+    std::function<void (juce::PopupMenu)> showPresetMenu, showImportMenu;
+    std::function<void()> saveAction, exportAction;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -272,52 +318,74 @@ private:
     void fileDoubleClicked (const juce::File& file) override;
     void browserRootChanged (const juce::File&) override {}
 
+    void paintContent (juce::Graphics&);
+    void paintContentOver (juce::Graphics&);
+    void layoutContent();
+    void showFocusOutlines (juce::Component&);
+
     void refreshAll();
     void createNavigation();
     void changeView (const std::function<void (ds::EditorViewState&)>& change);
     void applyView();               // shows what the view state says; does not change any parameter
     void updateHeading();
-    void updatePresetRoot();
-    juce::File currentPresetRoot() const;
+    void createPresetPanel();
+    void updatePresetPanel();       // folder of the tree, or the button that asks for the Stacker folder
+    bool showsStackerPresets() const;
+    juce::File currentPresetRoot() const;      // empty file: no Stacker folder with presets
+    void chooseStackerFolder (bool fromMenu);
+    void useStackerFolder (const juce::File& folder, bool fromMenu);
+    void updateFxActive();
+    void updateImportStatus();
     void savePreset();
     void stepPreset (int direction);
     void exportWav();
 
     DrumStaplerProcessor& processor;
     ds::ui::DrumLookAndFeel lookAndFeel;
+    ds::ui::ScaledRoot root;                    // parent of all parts; declared first, so it is deleted last
+    std::unique_ptr<juce::Drawable> logo;
+    juce::Rectangle<int> logoArea;
 
     juce::OwnedArray<ds::ui::ChannelStrip> strips;
     juce::OwnedArray<ds::ui::FilterStrip> filters;
 
-    // Middle area: EDIT and FX of the selected channel. MASTER uses 'pages' until step 6 of stage A.
+    // Middle area: EDIT and FX of the selected channel, or the master effects
     juce::Label heading;
     juce::OwnedArray<juce::Component> editPages, fxPages;      // one for each sound channel
     juce::Array<ds::ui::SampleEditPage*> sampleEditPages;
     ds::ui::SynthEditPage* synthEditPage = nullptr;
-    juce::TabbedComponent pages { juce::TabbedButtonBar::TabsAtTop };
-    ds::ui::PumpPage* pumpPage = nullptr;
+    std::unique_ptr<ds::ui::MasterPage> masterPage;
     juce::Rectangle<int> middleArea;
 
     // Lower area: tabs, EDIT / FX and the content of the tab
     juce::OwnedArray<juce::TextButton> tabButtons;      // in the order of EditorViewState::Tab
     juce::OwnedArray<juce::TextButton> pageButtons;     // in the order of EditorViewState::Page
     juce::OwnedArray<juce::TextButton> rightButtons;    // in the order of EditorViewState::RightPanel
-    std::unique_ptr<ds::ui::KnobPage> scatterPage;
+    std::unique_ptr<ds::ui::ScatterPage> scatterPage;
     std::unique_ptr<ds::ui::GlobalPage> globalPage;
     std::unique_ptr<ds::ui::EnvelopePage> envelopePage;
-    std::unique_ptr<ds::ui::MacroPage> macroPage;
+    std::unique_ptr<ds::ui::MacroPanel> macroPanel;             // visible in each view
+    std::unique_ptr<ds::ui::AssignmentList> assignmentList;
 
     // Master and presets
     ds::ui::ChannelNameButton masterButton;
-    juce::Slider masterFader;
+    ds::ui::UnitSlider masterFader;
     std::unique_ptr<ds::ui::SliderAttachment> masterAttachment;
     float masterLevel[2] { 0.0f, 0.0f };
     std::array<float, ds::numChannels> channelLevels {};
     ds::ui::ScopeView scopeView;
-    juce::TextButton prevPreset { "<" }, nextPreset { ">" }, savePresetButton { "Save" },
-                     playButton { "PLAY" }, exportButton { "EXPORT" };
-    juce::Label presetLabel, importInfo;
+    ds::ui::IconButton presetMenuButton, prevPreset, nextPreset;
+    juce::TextButton savePresetButton { "Save" }, playButton { "PLAY" };
+    juce::Label presetLabel;
+    ds::ui::StatusButton importStatus;
+    ds::ui::IconButton helpButton;
+    ds::ui::HelpPage helpPage;
+    juce::TextButton fxActiveButton { "FX ACTIVE" };     // Drive, EQ or Compressor of the master change the sound
+    ds::ui::GearButton gearButton;
     juce::ComboBox presetSource;
+    juce::TextButton stackerFolderButton { juce::String::fromUTF8 ("Choose Stacker folder\xe2\x80\xa6") };
+    juce::Label stackerFolderHint;
+    juce::File rejectedFolder;                  // last chosen folder if it has no presets
     ds::ui::DragHitBox dragHit;
 
     juce::TimeSliceThread directoryThread { "DrumStapler preset scan" };

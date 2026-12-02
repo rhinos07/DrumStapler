@@ -2,6 +2,7 @@
 
 #include <juce_dsp/juce_dsp.h>
 #include <atomic>
+#include <cmath>
 
 namespace ds
 {
@@ -19,6 +20,19 @@ struct FxSettings
 
     float outputDb = 0.0f;
 };
+
+// When the master effects run. The chain and the display FX ACTIVE use the same thresholds.
+inline bool driveRuns (const FxSettings& s) noexcept      { return s.drive > 0.001f && s.driveMix > 0.0f; }
+inline bool eqBandRuns (float gainDb) noexcept            { return std::abs (gainDb) > 0.01f; }
+inline bool compressorRuns (const FxSettings& s) noexcept { return s.compThreshold < -0.05f || s.compMakeupDb > 0.05f; }
+
+// True if Drive, EQ or Compressor change the sound. The compressor runs without Mix, but then it
+// does not change the sound. Delay and room (SPACE) do not count: the Stacker import uses them.
+inline bool masterFxChangesSound (const FxSettings& s) noexcept
+{
+    return driveRuns (s) || eqBandRuns (s.lowDb) || eqBandRuns (s.midDb) || eqBandRuns (s.highDb)
+           || (compressorRuns (s) && s.compMix > 0.0f);
+}
 
 // Master effect chain: Drive -> EQ -> Compressor -> Pump (ducked delay + room) -> Output.
 class FxChain
