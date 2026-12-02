@@ -31,14 +31,17 @@ void UnitSwitch::set (bool on)
 //==============================================================================
 UnitSlider::UnitSlider() { watchTextBox(); }
 
-// mouseDown() itself never switches the unit on. With Alt, it sets the default value. A double-click
-// sets it too. JUCE then ignores movements until the button is released, so they cannot switch the
-// unit on (testAutoSwitchOn() checks this).
+// mouseDown() itself never switches the unit on. With Alt, it sets the default value; JUCE then ignores
+// the movement until the button is released. A double-click sets the default value too: JUCE sends it
+// after the release of the second press (testAutoSwitchOn() checks both).
 void UnitSlider::mouseDown (const juce::MouseEvent& e)
 {
     input.beginGesture();
-    // No fine mode after a double-click or an Alt-click: both set the default value, and JUCE then
-    // ignores the movement until the button is released.
+    // The second press of a double-click: JUCE treats a small movement as a drag and sets the default
+    // value only after the release. This movement must not switch the unit on.
+    if (e.getNumberOfClicks() > 1)
+        input.cancelGesture();
+    // No fine mode for the second press of a double-click or an Alt-click: both set the default value.
     fineAllowed = isEnabled() && e.mods.isLeftButtonDown() && ! e.mods.isAltDown() && e.getNumberOfClicks() == 1;
     fineDrag = false;
     lastDragPosition = e.position;

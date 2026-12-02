@@ -2003,17 +2003,18 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
                     stayOff.add (id + ": a click changes the value");
                 expectOff ("click");
 
-                // Double-click, with a small movement before the button is released. JUCE ignores this movement;
-                // this check shows when that changes.
+                // Double-click in the order of JUCE (juce_Component.cpp: the double-click comes after the
+                // release of the second press), with a small movement during the second press. The movement
+                // is a drag for JUCE, but it must not switch the unit on.
                 moveAway();
                 slider->mouseDown (event (*slider, 0.0f, left, 1));
                 slider->mouseUp (event (*slider, 0.0f, left, 1));
                 slider->mouseDown (event (*slider, 0.0f, left, 2));
-                static_cast<juce::Component*> (slider)->mouseDoubleClick (event (*slider, 0.0f, left, 2));
-                defaults += isDefault() ? 1 : 0;
                 slider->mouseDrag (event (*slider, -2.0f, left, 2));
                 slider->mouseDrag (event (*slider, -4.0f, left, 2));
                 slider->mouseUp (event (*slider, -4.0f, left, 2));
+                static_cast<juce::Component*> (slider)->mouseDoubleClick (event (*slider, -4.0f, left, 2));
+                defaults += isDefault() ? 1 : 0;
                 expectOff ("double-click");
 
                 // Alt-click sets the default value too.
@@ -3296,6 +3297,10 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
         clickButton (*editor, "master-export");
         check (items == juce::StringArray { "Save Preset...", "Export WAV...", "Show Preset List" } && saves == 1 && exports == 2 && panel,
                "preset menu: Save Preset..., Export WAV..., Show Preset List; MASTER exports the same way; no random preset");
+        // The functions refer to variables of this block: remove them before the block ends.
+        own->showPresetMenu = [] (juce::PopupMenu) {};
+        own->saveAction = [] {};
+        own->exportAction = [] {};
     }
 
     //--- A click on the scope plays the sound, like PLAY
@@ -3309,8 +3314,6 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
         const float afterRight = peakAfter();
         clickWithMouse (*scope, left);
         const float afterLeft = peakAfter();
-        clickButton (*editor, "preset-menu");              // nothing else plays
-        juce::ignoreUnused (left);
         check (silent < 1.0e-4f && afterRight < 1.0e-4f && afterLeft > 0.05f && scope->getMouseCursor() == juce::MouseCursor::PointingHandCursor
                    && dynamic_cast<juce::TooltipClient*> (scope) != nullptr && dynamic_cast<juce::TooltipClient*> (scope)->getTooltip().isNotEmpty(),
                "scope: a left click plays the sound (peak " + juce::String (afterLeft, 3) + "), a right click does not; hand cursor and tooltip");
@@ -3575,6 +3578,95 @@ void testLookAndScale (const juce::File& outDir, const juce::File& sample)
                "the size stays while the plugin is open, a new plugin starts with 100 %");
         p->getEditorViewState().scale = 1.0f;
     }
+}
+
+// Screenshots for the end of stage A (step 9): every view with synthetic content.
+void testFinalScreenshots (const juce::File& outDir, const juce::File& sample, const juce::File& otherSample)
+{
+    using View = EditorViewState;
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+    const auto folder = outDir.getChildFile ("final");
+    folder.createDirectory();
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+
+    // A synthetic Stacker preset gives an import status with notes; afterwards the test sets its own content.
+    const auto sk = folder.getChildFile ("Final Import.sk");
+    sk.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker SampleLayerPath1="C:\Nowhere\Missing Kick 01.wav" MixerFader1="0.76" SynthActive="1" SynthWaveform="0.3"
+  MixerFader4="0.76" GlobalGate="1" MixerSendA4="0.5" MixerFader5="0.76" EQSwitch5="1"/>
+)");
+    const bool imported = p->loadPresetFile (sk);
+    p->loadSampleIntoLayer (0, sample);
+    p->loadSampleIntoLayer (1, otherSample);
+    p->loadSampleIntoLayer (2, sample);
+    p->setMacroName (0, "PUNCH");
+    p->setMacroName (1, "BODY");
+    ModSlots slots;
+    slots.add ({ 0, 0, ModTarget::tune, 0.25f, false });
+    slots.add ({ 0, 3, ModTarget::clipMix, 0.5f, false });
+    slots.add ({ 1, 1, ModTarget::highCut, -0.4f, true });
+    p->setModSlots (slots);
+
+    EnvelopeSet envelopes;
+    auto shape = [] (EnvelopeMode mode)
+    {
+        LayerEnvelope e;
+        e.mode = mode;
+        e.lengthMs = 800.0f;
+        e.shape.numPoints = 4;
+        e.shape.level = { 1.0f, 0.55f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        e.shape.pos   = { 0.0f, 0.15f, 0.45f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        e.shape.curve = { 0.3f, 0.6f, 0.7f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        return e;
+    };
+    envelopes.amp[0].mode = EnvelopeMode::simple;
+    envelopes.amp[1] = shape (EnvelopeMode::shape);
+    envelopes.amp[2].mode = EnvelopeMode::off;
+    envelopes.pitch[0].mode = EnvelopeMode::off;
+    envelopes.pitch[1] = shape (EnvelopeMode::shape);
+    envelopes.pitch[1].shape.level = { 6.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    envelopes.pitch[3].mode = EnvelopeMode::simple;
+    p->setEnvelopes (envelopes);
+    setParam (*p, ids::fxLow, 2.0f);                 // so that FX ACTIVE is visible on MASTER
+    p->dispatchPendingMessages();
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto& view = p->getEditorViewState();
+    struct Shot { const char* name; int channel; const char* tab; const char* page; const char* panel; };
+    const std::vector<Shot> shots {
+        { "final_s1_edit",         0, "tab-amp",     "page-edit", "right-presets" },
+        { "final_s1_fx",           0, "tab-amp",     "page-fx",   "right-assignments" },
+        { "final_sy_edit",         3, "tab-amp",     "page-edit", "right-assignments" },
+        { "final_sy_fx",           3, "tab-pitch",   "page-fx",   "right-assignments" },
+        { "final_amp_simple_s1",   0, "tab-amp",     "page-edit", "right-assignments" },
+        { "final_amp_shape_s2",    1, "tab-amp",     "page-edit", "right-assignments" },
+        { "final_amp_off_s3",      2, "tab-amp",     "page-edit", "right-assignments" },
+        { "final_pitch_off_s1",    0, "tab-pitch",   "page-edit", "right-assignments" },
+        { "final_pitch_shape_s2",  1, "tab-pitch",   "page-edit", "right-assignments" },
+        { "final_pitch_simple_sy", 3, "tab-pitch",   "page-edit", "right-assignments" },
+        { "final_master",          View::master, "tab-scatter", "page-edit", "right-assignments" },
+        { "final_scatter",         0, "tab-scatter", "page-edit", "right-assignments" },
+        { "final_global",          0, "tab-global",  "page-edit", "right-presets" },
+        { "final_assignments",     1, "tab-amp",     "page-fx",   "right-assignments" },
+        { "final_presets",         0, "tab-amp",     "page-edit", "right-presets" } };
+    bool ok = imported && p->hasImportStatus();
+    for (const auto& shot : shots)
+    {
+        view = {};
+        view.selected = view.lastSound = shot.channel == 0 ? 1 : 0;
+        clickWithMouse (*findById (*editor, "channel-" + ds::ui::channelShortName (shot.channel)), left);
+        clickButton (*editor, shot.tab);
+        clickButton (*editor, shot.page);
+        clickButton (*editor, shot.panel);
+        p->dispatchPendingMessages();
+        ok = ok && writeScreenshot (*editor, folder.getChildFile (juce::String (shot.name) + ".png"));
+    }
+    clickButton (*editor, "help-button");
+    ok = ok && writeScreenshot (*editor, folder.getChildFile ("final_help.png"));
+    check (ok, "final screenshots: " + juce::String ((int) shots.size() + 1) + " views with synthetic content, import status visible");
 }
 
 // Renders presets in a repeatable way, to compare two versions of the plugin.
@@ -4624,6 +4716,9 @@ int main (int argc, char* argv[])
 
     // 9k. Look, logo, sizes and scaling
     testLookAndScale (outDir, kick);
+
+    // 9l. Screenshots of all views for the end of stage A
+    testFinalScreenshots (outDir, kick, snare);
 
     // 10. Editor screenshot
     {
