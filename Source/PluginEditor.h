@@ -1,8 +1,10 @@
 #pragma once
 
+#include "ChannelPages.h"
 #include "EnvelopeEditor.h"
 #include "MacroPage.h"
 #include "PluginProcessor.h"
+#include "UnitInput.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 
 namespace ds::ui
@@ -39,15 +41,22 @@ public:
           juce::Colour colour, bool showValue, juce::Colour labelColour);
     void resized() override;
 
+    // A knob without effect is disabled and dimmed, and its tooltip tells why. Its value stays the same.
+    void setAvailable (bool available, const juce::String& reason);
+
+    // Direct input at this knob switches the unit on.
+    void setUnit (UnitSwitchPtr unit) { slider.setUnit (std::move (unit)); }
+
 private:
-    juce::Slider slider;
+    juce::String tooltip;
+    UnitSlider slider;
     juce::Label label;
     bool showValue;
     std::unique_ptr<SliderAttachment> attachment;   // declared last: destroyed first
 };
 
 // Small toggle button bound to a bool parameter (M, S, power).
-class ParamButton : public juce::TextButton
+class ParamButton : public UnitToggle
 {
 public:
     ParamButton (juce::AudioProcessorValueTreeState& state, const juce::String& paramId,
@@ -64,12 +73,38 @@ private:
     std::unique_ptr<ButtonAttachment> attachment;
 };
 
-class Choice : public juce::ComboBox
+class Choice : public UnitComboBox
 {
 public:
     Choice (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::StringArray& items);
 private:
     std::unique_ptr<ComboAttachment> attachment;
+};
+
+//==============================================================================
+// Short names of the channels: S1, S2, S3, SY and MASTER.
+juce::String channelShortName (int channel);
+
+// Name of a channel. A left click selects the channel, a right click (or Ctrl-click on macOS) opens the
+// channel menu. Other mouse buttons do nothing.
+class ChannelNameButton : public juce::Button
+{
+public:
+    ChannelNameButton (int channel, juce::Colour colour);
+    void setSampleName (const juce::String& newName);      // file name of the sample, or empty
+    void setSelected (bool shouldBeSelected);
+    bool isSelected() const noexcept { return selected; }
+
+    std::function<void()> onMenu;
+
+    void mouseDown (const juce::MouseEvent&) override;
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+private:
+    int channel;
+    juce::Colour colour;
+    juce::String name;
+    bool selected = false;
 };
 
 //==============================================================================
@@ -84,7 +119,18 @@ public:
     void resized() override;
     void refresh();
     void setMeterLevel (float level);
-    void mouseDown (const juce::MouseEvent&) override;
+    void setSelected (bool shouldBeSelected);
+
+    std::function<void()> onSelect;                  // left click on the name
+
+    // Menu of a sample channel. The test program replaces 'showMenu'.
+    juce::PopupMenu createChannelMenu();
+    std::function<void (juce::PopupMenu)> showMenu;
+
+    // Sample bar; the EDIT page uses it too.
+    void step (int direction);
+    void randomSample();
+    void chooseFile();
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
@@ -93,9 +139,6 @@ public:
 
 private:
     bool isSynth() const { return channel == synthChannel; }
-    void step (int direction);
-    void randomSample();
-    void chooseFile();
 
     DrumStaplerProcessor& processor;
     int channel;
@@ -107,10 +150,9 @@ private:
     std::unique_ptr<SliderAttachment> faderAttachment;
     ParamButton muteButton, soloButton;
     Knob panKnob, tuneKnob;
-    juce::TextButton browseButton { "..." }, prevButton { "<" }, nextButton { ">" }, randomButton { "RND" };
-    std::unique_ptr<PowerButton> synthPower;
-    std::unique_ptr<Choice> waveChoice;
-    juce::Label nameLabel;
+    juce::TextButton menuButton { "MENU" }, browseButton { "..." }, prevButton { "<" }, nextButton { ">" }, randomButton { "RND" };
+    ChannelNameButton nameButton;
+    bool selected = false;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
@@ -124,37 +166,15 @@ public:
 
 private:
     juce::Colour colour;
+    UnitSwitchPtr unit;
+    UnitTitle title;            // with the short name of the channel: colour must not be the only sign
     PowerButton power;
-    juce::Slider lowSlider, highSlider;
+    UnitSlider lowSlider, highSlider;
     std::unique_ptr<SliderAttachment> lowAttachment, highAttachment;
     Knob lowRes, highRes;
 };
 
 //==============================================================================
-// Tab page with one row per parameter and one value pill per channel.
-class ChannelGridPage : public juce::Component
-{
-public:
-    struct Row
-    {
-        juce::String label;
-        std::array<juce::String, numChannels> paramIds;   // empty = no control in this column
-        bool isToggle = false;
-    };
-
-    ChannelGridPage (DrumStaplerProcessor& p, std::vector<Row> rows);
-    void paint (juce::Graphics&) override;
-    void resized() override;
-
-private:
-    std::vector<Row> rows;
-    juce::OwnedArray<juce::Slider> pills;
-    juce::OwnedArray<juce::TextButton> toggles;
-    juce::OwnedArray<SliderAttachment> sliderAttachments;
-    juce::OwnedArray<ButtonAttachment> buttonAttachments;
-    std::vector<std::pair<juce::Component*, juce::Point<int>>> cells;   // component, (row, column)
-};
-
 // Tab page with a row of knobs and optional extra controls at the left.
 class KnobPage : public juce::Component
 {
@@ -253,6 +273,10 @@ private:
     void browserRootChanged (const juce::File&) override {}
 
     void refreshAll();
+    void createNavigation();
+    void changeView (const std::function<void (ds::EditorViewState&)>& change);
+    void applyView();               // shows what the view state says; does not change any parameter
+    void updateHeading();
     void updatePresetRoot();
     juce::File currentPresetRoot() const;
     void savePreset();
@@ -264,20 +288,34 @@ private:
 
     juce::OwnedArray<ds::ui::ChannelStrip> strips;
     juce::OwnedArray<ds::ui::FilterStrip> filters;
-    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
-    ds::ui::EnvelopePage* envelopePage = nullptr;
-    ds::ui::MacroPage* macroPage = nullptr;
-    ds::ui::PumpPage* pumpPage = nullptr;
-    ds::ui::GlobalPage* globalPage = nullptr;
 
-    // Right panel
+    // Middle area: EDIT and FX of the selected channel. MASTER uses 'pages' until step 6 of stage A.
+    juce::Label heading;
+    juce::OwnedArray<juce::Component> editPages, fxPages;      // one for each sound channel
+    juce::Array<ds::ui::SampleEditPage*> sampleEditPages;
+    ds::ui::SynthEditPage* synthEditPage = nullptr;
+    juce::TabbedComponent pages { juce::TabbedButtonBar::TabsAtTop };
+    ds::ui::PumpPage* pumpPage = nullptr;
+    juce::Rectangle<int> middleArea;
+
+    // Lower area: tabs, EDIT / FX and the content of the tab
+    juce::OwnedArray<juce::TextButton> tabButtons;      // in the order of EditorViewState::Tab
+    juce::OwnedArray<juce::TextButton> pageButtons;     // in the order of EditorViewState::Page
+    juce::OwnedArray<juce::TextButton> rightButtons;    // in the order of EditorViewState::RightPanel
+    std::unique_ptr<ds::ui::KnobPage> scatterPage;
+    std::unique_ptr<ds::ui::GlobalPage> globalPage;
+    std::unique_ptr<ds::ui::EnvelopePage> envelopePage;
+    std::unique_ptr<ds::ui::MacroPage> macroPage;
+
+    // Master and presets
+    ds::ui::ChannelNameButton masterButton;
     juce::Slider masterFader;
     std::unique_ptr<ds::ui::SliderAttachment> masterAttachment;
     float masterLevel[2] { 0.0f, 0.0f };
     std::array<float, ds::numChannels> channelLevels {};
     ds::ui::ScopeView scopeView;
     juce::TextButton prevPreset { "<" }, nextPreset { ">" }, savePresetButton { "Save" },
-                     playButton { "PLAY" }, exportButton { "Export WAV" };
+                     playButton { "PLAY" }, exportButton { "EXPORT" };
     juce::Label presetLabel, importInfo;
     juce::ComboBox presetSource;
     ds::ui::DragHitBox dragHit;
@@ -288,6 +326,9 @@ private:
     juce::FileTreeComponent presetTree { presetList };
 
     std::unique_ptr<juce::FileChooser> chooser;
+
+    // Without this window, no tooltip appears.
+    juce::TooltipWindow tooltipWindow { this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DrumStaplerEditor)
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DrumVoice.h"
+#include "EditorViewState.h"
 #include "FxChain.h"
 #include "Modulation.h"
 #include "Parameters.h"
@@ -57,6 +58,13 @@ public:
     juce::String getMacroName (int macro) const;
     void setMacroName (int macro, const juce::String& name);
 
+    // What the editor shows. Only in memory, not part of the state (message thread only).
+    ds::EditorViewState& getEditorViewState() noexcept
+    {
+        JUCE_ASSERT_MESSAGE_THREAD
+        return editorViewState;
+    }
+
     // Impulse response for the room (call from the message thread)
     bool loadImpulse (const juce::File& file);
     juce::File getImpulseFile() const { return impulseFile; }
@@ -98,6 +106,18 @@ public:
     static bool writeWavFile (const juce::AudioBuffer<float>& buffer, double sampleRate, const juce::File& file);
 
     juce::AudioProcessorValueTreeState apvts;
+
+#if DRUMSTAPLER_HEADLESS_TEST
+    // Only in the test program: fixed random values, so that two renders are equal sample by sample.
+    // Each note gets the same noise seed. It does not depend on how many random values the rest
+    // of the code uses.
+    void setTestSeed (juce::int64 seed)
+    {
+        random.setSeed (seed);
+        testVoiceSeed = (juce::uint32) seed;
+        useTestSeed = true;
+    }
+#endif
 
 private:
     void timerCallback() override;
@@ -141,6 +161,10 @@ private:
     std::array<ds::DrumVoice, ds::maxVoices> voices;
     juce::uint64 voiceCounter = 0;
     juce::Random random;
+#if DRUMSTAPLER_HEADLESS_TEST
+    juce::uint32 testVoiceSeed = 0;
+    bool useTestSeed = false;
+#endif
     ds::FxChain fx;
     double currentSampleRate = 44100.0;
     int preparedBlockSize = 512;
@@ -154,6 +178,7 @@ private:
     int scopePos = -1;          // samples since the last hit; -1 = not recording
     bool scopeRestart = false;
 
+    ds::EditorViewState editorViewState;
     juce::String presetName { "Default" };
     juce::StringArray lastImportNotes;
 

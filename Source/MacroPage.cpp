@@ -101,13 +101,19 @@ void MacroPage::paint (juce::Graphics& g)
 
 void MacroPage::resized()
 {
-    auto area = getLocalBounds().reduced (14, 10);
-    auto knobArea = area.removeFromLeft (4 * 84);
-    area.removeFromLeft (12);
+    // In a narrow panel, the list is below the knobs.
+    const bool narrow = getWidth() < 500;
+    auto area = getLocalBounds().reduced (narrow ? 8 : 14, narrow ? 6 : 10);
+    auto knobArea = narrow ? area.removeFromTop (96) : area.removeFromLeft (4 * 84);
+    if (narrow)
+        area.removeFromTop (4);
+    else
+        area.removeFromLeft (12);
+    const int cellWidth = knobArea.getWidth() / numMacros;
 
     for (int m = 0; m < numMacros; ++m)
     {
-        auto cell = knobArea.removeFromLeft (84).reduced (4, 0);
+        auto cell = knobArea.removeFromLeft (cellWidth).reduced (narrow ? 2 : 4, 0);
         names[(size_t) m].setBounds (cell.removeFromBottom (18));
         knobs[(size_t) m].setBounds (cell.withSizeKeepingCentre (cell.getWidth(), juce::jmin (cell.getHeight(), 96)));
     }

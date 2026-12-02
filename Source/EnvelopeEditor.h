@@ -51,30 +51,52 @@ private:
     float dragStartCurve = 0.5f;
 };
 
-// Tab page: choice of layer and envelope type, on/off, length, and the graph.
+class Knob;
+
+// AMP or PITCH of one channel. The editor selects the channel and the envelope. The page shows the
+// allowed modes and only what belongs to the mode:
+//   SIMPLE: simple controls. SHAPE: graph, length and reset (and End Freq for the pitch of the synth).
+//   OFF: a short text.
+// A change of the mode keeps the shape and the simple values.
+// The mode buttons have the component IDs "env-mode-simple", "env-mode-shape" and "env-mode-off".
 class EnvelopePage : public juce::Component
 {
 public:
     explicit EnvelopePage (DrumStaplerProcessor& p);
+    ~EnvelopePage() override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void refresh();
 
     void select (int channel, bool pitchEnvelope);
+    int getChannel() const noexcept { return channel; }
+    bool isPitch() const noexcept { return pitch; }
     EnvelopeGraph& getGraph() noexcept { return graph; }
 
 private:
-    LayerEnvelope& current (EnvelopeSet& set) const;
+    // Simple control. It belongs to one channel and one envelope for its whole life.
+    struct SimpleControl
+    {
+        int channel;
+        bool pitch;
+        bool alsoInShape;
+        std::unique_ptr<Knob> knob;
+    };
+
+    void addSimple (int channel, bool pitch, const juce::String& paramId, const juce::String& name, bool alsoInShape = false);
+    const LayerEnvelope& current (const EnvelopeSet& set) const;
     void store (const std::function<void (LayerEnvelope&)>& edit);
 
     DrumStaplerProcessor& processor;
     int channel = 0;
     bool pitch = false;
+    EnvelopeMode shownMode = EnvelopeMode::simple;
 
-    juce::OwnedArray<juce::TextButton> channelButtons;
-    juce::TextButton ampButton { "AMP" }, pitchButton { "PITCH" }, onButton { "ON" }, resetButton { "RESET" };
+    std::vector<SimpleControl> simpleControls;
+    juce::TextButton resetButton { "RESET" };
+    juce::OwnedArray<juce::TextButton> modeButtons;     // in the order of EnvelopeMode
     juce::Slider lengthSlider { juce::Slider::LinearBar, juce::Slider::TextBoxAbove };
-    juce::Label hintLabel;
+    juce::Label hintLabel, offLabel;
     EnvelopeGraph graph;
 };
 } // namespace ds::ui

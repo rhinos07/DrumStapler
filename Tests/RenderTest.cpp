@@ -559,11 +559,2001 @@ int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
               << ", silent (< -40 dB) " << silent << ", peak above +6 dB " << loud << ", missing files " << missing << std::endl;
     return failed + notFinite;
 }
+// Envelope modes SIMPLE, SHAPE and OFF: allowed modes, saved and older states, sound, import, ENV page.
+void testEnvelopeModes (const juce::File& outDir, const juce::File& stackerFolder, const juce::String& samplePath)
+{
+    using Mode = EnvelopeMode;
+    const double sr = 44100.0;
+    const int blockSize = 512;
+    const auto modes = { Mode::simple, Mode::shape, Mode::off };
+    auto newProcessor = [&]
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        return p;
+    };
+    auto modeOf = [] (DrumStaplerProcessor& p, bool pitch, int ch)
+    {
+        const auto e = p.getEnvelopes();
+        return (pitch ? e.pitch : e.amp)[(size_t) ch].mode;
+    };
+    auto setMode = [] (DrumStaplerProcessor& p, bool pitch, int ch, Mode mode)
+    {
+        auto e = p.getEnvelopes();
+        (pitch ? e.pitch : e.amp)[(size_t) ch].mode = mode;
+        p.setEnvelopes (e);
+    };
+    auto defaultMode = [] (bool pitch, int ch) { return pitch && ch < numSampleLayers ? Mode::off : Mode::simple; };
+    // The table of the allowed modes, written again here on purpose
+    auto allowed = [] (bool pitch, int ch, Mode m)
+    {
+        const bool synth = ch == synthChannel;
+        if (pitch)
+            return m == Mode::shape || m == (synth ? Mode::simple : Mode::off);
+        return m != Mode::off || ! synth;
+    };
+
+    // Data model, state round trip and the 'on' flag for older versions
+    bool defaultsOk = true, modelOk = true, roundTripOk = true, flagOk = true;
+    auto p = newProcessor();
+    auto q = newProcessor();
+    for (const bool pitch : { false, true })
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            defaultsOk = defaultsOk && modeOf (*newProcessor(), pitch, ch) == defaultMode (pitch, ch);
+            for (const auto m : modes)
+            {
+                const auto expected = allowed (pitch, ch, m) ? m : defaultMode (pitch, ch);
+                setMode (*p, pitch, ch, m);
+                modelOk = modelOk && modeOf (*p, pitch, ch) == expected;
+
+                juce::MemoryBlock state;
+                p->getStateInformation (state);
+                setMode (*q, pitch, ch, expected == Mode::shape ? defaultMode (pitch, ch) : Mode::shape);
+                q->setStateInformation (state.getData(), (int) state.getSize());
+                roundTripOk = roundTripOk && modeOf (*q, pitch, ch) == expected;
+
+                const auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+                const auto* envs = xml != nullptr ? xml->getChildByName ("Envelopes") : nullptr;
+                const auto* e = envs != nullptr ? envs->getChildByName ((pitch ? "Pitch" : "Amp") + juce::String (ch + 1)) : nullptr;
+                flagOk = flagOk && e != nullptr && e->getBoolAttribute ("on") == (expected == Mode::shape)
+                         && e->getStringAttribute ("mode") == (expected == Mode::shape ? "shape" : expected == Mode::off ? "off" : "simple");
+            }
+        }
+    check (defaultsOk, "envelope modes: defaults of a new processor");
+    check (modelOk, "envelope modes: modes that are not allowed are replaced by the default mode");
+    check (roundTripOk, "envelope modes: state round trip of all modes");
+    check (flagOk, "envelope modes: 'mode' is saved as text, and 'on' is true only for SHAPE");
+
+    // Older, incomplete and invalid states: loads a state whose envelopes were changed by 'edit', after
+    // a sound with other modes, and compares all modes.
+    auto loadsAs = [&] (const std::function<void (juce::XmlElement& root, juce::XmlElement& envs)>& edit,
+                        const std::function<Mode (bool pitch, int ch)>& expected)
+    {
+        auto source = newProcessor();
+        juce::MemoryBlock state, changed;
+        source->getStateInformation (state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        auto* envs = xml != nullptr ? xml->getChildByName ("Envelopes") : nullptr;
+        if (envs == nullptr)
+            return false;
+        edit (*xml, *envs);
+        juce::AudioProcessor::copyXmlToBinary (*xml, changed);
+
+        bool ok = true;
+        for (const bool shapesBefore : { false, true })
+        {
+            auto target = newProcessor();
+            for (const bool pitch : { false, true })
+                for (int ch = 0; ch < numChannels; ++ch)
+                    setMode (*target, pitch, ch, shapesBefore ? Mode::shape : Mode::off);
+            target->setStateInformation (changed.getData(), (int) changed.getSize());
+            for (const bool pitch : { false, true })
+                for (int ch = 0; ch < numChannels; ++ch)
+                    ok = ok && modeOf (*target, pitch, ch) == expected (pitch, ch);
+        }
+        return ok;
+    };
+    auto setAll = [] (const juce::String& mode, bool on)
+    {
+        return [mode, on] (juce::XmlElement&, juce::XmlElement& envs)
+        {
+            for (auto* e : envs.getChildIterator())
+            {
+                if (mode.isEmpty())
+                    e->removeAttribute ("mode");
+                else
+                    e->setAttribute ("mode", mode);
+                e->setAttribute ("on", on ? 1 : 0);
+            }
+        };
+    };
+    auto allShape = [] (bool, int) { return Mode::shape; };
+    check (loadsAs (setAll ({}, true), allShape), "older state with 'on' = true: SHAPE");
+    check (loadsAs (setAll ({}, false), defaultMode), "older state with 'on' = false: SIMPLE, or OFF for the pitch of the sample layers");
+    check (loadsAs ([] (juce::XmlElement& root, juce::XmlElement& envs) { root.removeChildElement (&envs, true); }, defaultMode),
+           "older state without envelopes: default modes");
+    check (loadsAs ([] (juce::XmlElement&, juce::XmlElement& envs) { envs.deleteAllChildElements(); }, defaultMode),
+           "state with an empty list of envelopes: default modes");
+    check (loadsAs (setAll ("other", true), allShape) && loadsAs (setAll ("other", false), defaultMode),
+           "unknown mode: same rule as for older states");
+    check (loadsAs (setAll ("off", false), [&] (bool pitch, int ch) { return allowed (pitch, ch, Mode::off) ? Mode::off : defaultMode (pitch, ch); })
+               && loadsAs (setAll ("off", true), [&] (bool pitch, int ch) { return allowed (pitch, ch, Mode::off) ? Mode::off : Mode::shape; })
+               && loadsAs (setAll ("simple", true), [&] (bool pitch, int ch) { return allowed (pitch, ch, Mode::simple) ? Mode::simple : Mode::shape; }),
+           "mode that is not allowed: same rule as for older states");
+
+    // Sound of OFF: a sample of 6 s. The left side has its level in steps of 1 s (0.1 to 0.6).
+    const auto longFile = outDir.getChildFile ("off_6s.wav");
+    {
+        juce::AudioBuffer<float> b (1, (int) (6.0 * sr));
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            b.setSample (0, i, 0.1f * (float) (1 + i / (int) sr) * std::sin (juce::MathConstants<float>::twoPi * 441.0f * (float) i / (float) sr));
+        check (DrumStaplerProcessor::writeWavFile (b, sr, longFile), "write the 6 s test sample");
+    }
+    auto peakBetween = [&] (const juce::AudioBuffer<float>& b, double from, double to)
+    {
+        float peak = 0.0f;
+        for (int i = (int) (from * sr); i < juce::jmin (b.getNumSamples(), (int) (to * sr)); ++i)
+            peak = juce::jmax (peak, std::abs (b.getSample (0, i)));
+        return peak;
+    };
+    auto longSound = [&] (Mode mode)
+    {
+        auto s = newProcessor();
+        s->loadSampleIntoLayer (0, longFile);
+        // Values that would end the sound early in the mode SIMPLE
+        setParam (*s, layerId (0, ids::attack), 50.0f);
+        setParam (*s, layerId (0, ids::hold), 100.0f);
+        setParam (*s, layerId (0, ids::decay), 100.0f);
+        setParam (*s, layerId (0, ids::gain), -12.0f);
+        setParam (*s, layerId (0, ids::velSens), 0.0f);
+        setMode (*s, false, 0, mode);
+        return s;
+    };
+    const float gain = juce::Decibels::decibelsToGain (-12.0f);
+    {
+        auto s = longSound (Mode::off);
+        const auto out = renderNotes (*s, sr, blockSize, 7.0, { 0.0 });
+        bool levels = true;
+        for (int second = 0; second < 6; ++second)
+            levels = levels && std::abs (peakBetween (out, second + 0.2, second + 0.8) / (0.1f * (float) (second + 1) * gain) - 1.0f) < 0.02f;
+        check (levels && peakBetween (out, 5.9, 5.99) > 0.5f * gain && peakBetween (out, 6.01, 7.0) == 0.0f,
+               "OFF: the 6 s sample keeps its level and stops at its end");
+        check (peakBetween (out, 0.0, 0.002) > 0.08f * gain, "OFF: attack, hold and decay have no effect");
+
+        auto simple = longSound (Mode::simple);
+        check (peakBetween (renderNotes (*simple, sr, blockSize, 1.0, { 0.0 }), 0.3, 1.0) == 0.0f, "SIMPLE: the same controls end the sound early");
+    }
+    {
+        // Start at 0.4006 s: 5.5994 s remain. Here the wave is at 84 % of its peak, so a missing fade shows up.
+        auto s = longSound (Mode::off);
+        setParam (*s, layerId (0, ids::start), 400.6f);
+        const auto out = renderNotes (*s, sr, blockSize, 7.0, { 0.0 });
+        check (std::abs (out.getSample (0, 0)) < 0.1f * 0.1f * gain && peakBetween (out, 0.001, 0.01) > 0.09f * gain
+                   && peakBetween (out, 5.3, 5.58) > 0.5f * gain && peakBetween (out, 5.61, 7.0) == 0.0f,
+               "OFF with a start position: short fade at the start, plays to the sample end");
+    }
+    {
+        auto s = longSound (Mode::off);
+        setParam (*s, layerId (0, ids::reverse), 1.0f);
+        const auto out = renderNotes (*s, sr, blockSize, 7.0, { 0.0 });
+        check (std::abs (peakBetween (out, 0.2, 0.8) / (0.6f * gain) - 1.0f) < 0.02f
+                   && std::abs (peakBetween (out, 5.2, 5.8) / (0.1f * gain) - 1.0f) < 0.02f && peakBetween (out, 6.01, 7.0) == 0.0f,
+               "OFF with reverse: plays backwards over the full length");
+    }
+    {
+        // Choke: the second hit plays another layer alone, so only the fade of the first hit remains.
+        auto s = longSound (Mode::off);
+        renderNotes (*s, sr, blockSize, 1.0, { 0.0 });
+        setParam (*s, layerId (0, ids::mute), 1.0f);
+        const auto out = renderNotes (*s, sr, blockSize, 1.0, { 0.1 });
+        check (peakBetween (out, 0.0, 0.09) > 0.1f * gain && peakBetween (out, 0.12, 1.0) == 0.0f, "OFF: choke stops the sound");
+
+        // Without choke: more hits than voices (voice stealing)
+        auto many = longSound (Mode::off);
+        setParam (*many, ids::choke, 0.0f);
+        std::vector<double> times;
+        for (int i = 0; i < 3 * maxVoices; ++i)
+            times.push_back (0.02 * i);
+        const auto stolen = analyse (renderNotes (*many, sr, blockSize, 2.0, times));
+        check (stolen.finite && stolen.peak > 0.0f && stolen.peak < 2.0f * (float) maxVoices, "OFF: voice stealing works");
+    }
+
+    // Import: switches on and off, sample layer and synth
+    auto r = newProcessor();
+    if (r->getStackerFolder() != stackerFolder)
+        r->setStackerFolder (stackerFolder);
+    const auto preset = outDir.getChildFile ("Test Modes.sk");
+    auto import = [&] (bool ampOn, bool pitchOn, const juce::String& synth, const juce::String& mute)
+    {
+        juce::XmlElement xml ("Stacker");
+        xml.setAttribute ("SampleLayerPath2", samplePath);
+        xml.setAttribute ("SynthActive", synth);
+        xml.setAttribute ("MixerMute4", mute);
+        for (const auto* n : { "2", "4" })
+        {
+            xml.setAttribute ("AmpEnv" + juce::String (n) + "Switch", ampOn ? "1" : "0");
+            xml.setAttribute ("PitchEnv" + juce::String (n) + "Switch", pitchOn ? "1" : "0");
+            xml.setAttribute ("PitchEnv" + juce::String (n) + "Level1", "0.9");
+        }
+        return xml.writeTo (preset) && r->loadPresetFile (preset);
+    };
+    auto hasNote = [&r] { return r->getLastImportNotes().joinIntoString ("|").contains ("Synth: amp envelope is off; its length is approximated"); };
+    auto value = [&r] (const juce::String& id) { return r->apvts.getRawParameterValue (id)->load(); };
+    auto modesAre = [&] (Mode amp2, Mode pitch2, Mode amp4, Mode pitch4)
+    {
+        return modeOf (*r, false, 1) == amp2 && modeOf (*r, true, 1) == pitch2 && modeOf (*r, false, 3) == amp4 && modeOf (*r, true, 3) == pitch4;
+    };
+    check (import (true, true, "1", "0") && modesAre (Mode::shape, Mode::shape, Mode::shape, Mode::shape) && ! hasNote(),
+           "import with all envelopes on: SHAPE, no note");
+    check (import (false, true, "1", "0") && modesAre (Mode::off, Mode::shape, Mode::simple, Mode::shape) && hasNote()
+               && std::abs (value (layerId (1, ids::hold)) - 3000.0f) < 1.0f && std::abs (value (layerId (1, ids::decay)) - 1000.0f) < 1.0f
+               && std::abs (value (ids::synDecay) - 1000.0f) < 1.0f,
+           "import with amp off: OFF for the sample, SIMPLE with a note for the synth; the old values stay for older versions");
+    check (import (true, false, "1", "0") && modesAre (Mode::shape, Mode::off, Mode::shape, Mode::simple) && ! hasNote()
+               && std::abs (value (ids::synStartFreq) - value (ids::synEndFreq)) < 0.01f,
+           "import with pitch off: OFF for the sample, SIMPLE without a sweep for the synth");
+    check (import (false, false, "0", "0") && ! hasNote() && import (false, false, "1", "1") && ! hasNote(),
+           "import with amp off: no note when the synth is off or muted");
+
+    // ENV page: only the allowed modes are visible, and a click changes the mode of this envelope alone.
+    auto u = newProcessor();
+    ds::ui::EnvelopePage page (*u);
+    page.setBounds (0, 0, 740, 200);
+    const std::array<juce::String, 3> buttonIds { "env-mode-simple", "env-mode-shape", "env-mode-off" };
+    auto button = [&] (Mode m) { return dynamic_cast<juce::TextButton*> (page.findChildWithID (buttonIds[(size_t) m])); };
+    bool visibleOk = true, clickOk = true, layoutOk = true;
+    for (const bool pitch : { false, true })
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            page.select (ch, pitch);
+            for (const auto m : modes)
+            {
+                auto* b = button (m);
+                visibleOk = visibleOk && b != nullptr && b->isVisible() == allowed (pitch, ch, m);
+                if (b == nullptr || ! b->isVisible())
+                    continue;
+                layoutOk = layoutOk && b->getWidth() >= 40 && page.getLocalBounds().contains (b->getBounds());
+                for (const auto other : modes)
+                    if (other != m && button (other)->isVisible())
+                        layoutOk = layoutOk && ! b->getBounds().intersects (button (other)->getBounds());
+
+                const auto before = u->getEnvelopes();
+                b->onClick();
+                clickOk = clickOk && modeOf (*u, pitch, ch) == m && b->getToggleState();
+                for (const bool pitch2 : { false, true })
+                    for (int ch2 = 0; ch2 < numChannels; ++ch2)
+                        if (pitch2 != pitch || ch2 != ch)
+                            clickOk = clickOk && modeOf (*u, pitch2, ch2) == (pitch2 ? before.pitch : before.amp)[(size_t) ch2].mode;
+            }
+        }
+    check (visibleOk, "ENV page: only the allowed modes are visible");
+    check (layoutOk, "ENV page: the mode buttons have enough space and do not overlap");
+    check (clickOk, "ENV page: a click changes only the mode of the selected envelope");
+
+    // Screenshots of the three modes of a sample layer
+    ds::ui::DrumLookAndFeel lookAndFeel;
+    page.setLookAndFeel (&lookAndFeel);
+    page.select (0, false);
+    bool shotsOk = true;
+    for (const auto m : modes)
+    {
+        button (m)->onClick();
+        const auto file = outDir.getChildFile (buttonIds[(size_t) m] + ".png");
+        file.deleteFile();
+        juce::FileOutputStream stream (file);
+        juce::PNGImageFormat png;
+        shotsOk = shotsOk && stream.openedOk()
+                  && png.writeImageToStream (page.createComponentSnapshot (page.getLocalBounds(), true, 2.0f), stream);
+    }
+    page.setLookAndFeel (nullptr);
+    check (shotsOk, "ENV page: screenshots of the three modes");
+}
+
+// Finds a component by its ID, also inside other components.
+juce::Component* findById (juce::Component& parent, const juce::String& id)
+{
+    if (auto* c = parent.findChildWithID (id))
+        return c;
+    for (auto* child : parent.getChildren())
+        if (auto* c = findById (*child, id))
+            return c;
+    return nullptr;
+}
+
+void clickButton (juce::Component& parent, const juce::String& id)
+{
+    auto* b = dynamic_cast<juce::Button*> (findById (parent, id));
+    if (b != nullptr && b->isEnabled() && b->onClick != nullptr)
+        b->onClick();
+}
+
+// Presses and releases a mouse button in the middle of a component.
+void clickWithMouse (juce::Component& c, juce::ModifierKeys mods)
+{
+    const auto pos = c.getLocalBounds().getCentre().toFloat();
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), pos, mods, juce::MouseInputSource::defaultPressure,
+                              juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                              juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &c, &c, now, pos, now, 1, false);
+    c.mouseDown (e);
+    c.mouseUp (e);
+}
+
+bool writeScreenshot (juce::Component& c, const juce::File& file)
+{
+    file.deleteFile();
+    juce::FileOutputStream stream (file);
+    juce::PNGImageFormat png;
+    return stream.openedOk() && png.writeImageToStream (c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f), stream);
+}
+
+// Navigation of the editor (stage A, step 2): rules, clicks, window closed and opened again, channel
+// menu, dropping files, and that no function is lost and no change of the view changes the sound.
+void testNavigation (const juce::File& outDir, const juce::File& sample)
+{
+    using View = EditorViewState;
+    using Page = View::Page;
+    using Tab = View::Tab;
+    const int master = View::master;
+
+    //--- Rules without a window. Each line is one row of the table in the work order.
+    auto is = [] (const View& v, int selected, int lastSound, Page page, Tab tab)
+    {
+        return v.selected == selected && v.lastSound == lastSound && v.page == page && v.tab == tab;
+    };
+    {
+        View v;
+        check (is (v, 0, 0, Page::edit, Tab::amp) && v.right == View::RightPanel::presets, "view: starts with S1, EDIT, AMP and PRESETS");
+
+        v.clickPage (Page::fx);
+        v.clickChannel (1);
+        check (is (v, 1, 1, Page::edit, Tab::amp), "view: another channel opens in EDIT");
+        v.clickChannel (1);
+        const bool toFx = is (v, 1, 1, Page::fx, Tab::amp);
+        v.clickChannel (1);
+        check (toFx && is (v, 1, 1, Page::edit, Tab::amp), "view: the same channel changes between EDIT and FX");
+        v.clickPage (Page::fx);
+        const bool fx = v.page == Page::fx;
+        v.clickPage (Page::fx);
+        const bool stays = v.page == Page::fx;
+        v.clickPage (Page::edit);
+        check (fx && stays && v.page == Page::edit, "view: EDIT and FX open their page");
+
+        v.clickTab (Tab::scatter);
+        v.clickChannel (2);
+        check (is (v, 2, 2, Page::edit, Tab::scatter), "view: a channel keeps the SCATTER tab");
+    }
+    for (const auto tab : { Tab::scatter, Tab::amp, Tab::pitch })
+    {
+        View v;
+        v.clickChannel (3);
+        v.clickPage (Page::fx);
+        v.clickTab (tab);
+        v.clickChannel (master);
+        const bool opened = is (v, master, 3, Page::fx, Tab::scatter) && v.isMaster();
+        v.clickChannel (master);
+        check (opened && is (v, master, 3, Page::fx, Tab::scatter), "view: MASTER opens with SCATTER; a second click changes nothing (tab "
+                                                                        + juce::String ((int) tab) + ")");
+        v.clickPage (Page::edit);
+        v.clickTab (Tab::amp);
+        v.clickTab (Tab::pitch);
+        check (is (v, master, 3, Page::fx, Tab::scatter) && ! v.isTabEnabled (Tab::amp) && ! v.isTabEnabled (Tab::pitch)
+                   && v.isTabEnabled (Tab::scatter) && v.isTabEnabled (Tab::global) && ! v.isPageEnabled (Page::fx)
+                   && v.isPageActive (Page::edit) && ! v.isPageActive (Page::fx),
+               "view: MASTER has no AMP, PITCH and FX, and EDIT is active");
+        v.clickChannel (3);
+        check (is (v, 3, 3, Page::edit, Tab::scatter), "view: a channel name leads back from MASTER");
+    }
+    for (const bool fromMaster : { false, true })
+        for (const auto page : { Page::edit, Page::fx })
+        {
+            auto global = [&]
+            {
+                View v;
+                v.clickChannel (2);
+                v.clickPage (page);
+                if (fromMaster)
+                    v.clickChannel (master);
+                v.clickTab (Tab::global);
+                return v;
+            };
+            auto v = global();
+            bool none = true;
+            for (int ch = 0; ch <= master; ++ch)
+                none = none && ! v.isSelected (ch);
+            v.clickPage (page == Page::edit ? Page::fx : Page::edit);
+            bool ok = none && v.isGlobal() && ! v.isMaster() && v.page == page && ! v.isPageEnabled (Page::edit) && ! v.isPageEnabled (Page::fx)
+                      && ! v.isPageActive (Page::edit) && ! v.isPageActive (Page::fx) && v.isTabEnabled (Tab::amp) && v.isTabEnabled (Tab::pitch);
+            v.clickTab (Tab::global);
+            ok = ok && v.isGlobal();
+            for (int ch = 0; ch < View::numSoundChannels; ++ch)
+            {
+                auto c = global();
+                c.clickChannel (ch);
+                ok = ok && is (c, ch, ch, Page::edit, Tab::amp);
+            }
+            for (const auto tab : { Tab::scatter, Tab::amp, Tab::pitch })
+            {
+                auto t = global();
+                t.clickTab (tab);
+                ok = ok && is (t, 2, 2, page, tab);
+            }
+            auto m = global();
+            m.clickChannel (master);
+            ok = ok && is (m, master, 2, page, Tab::scatter);
+            check (ok, "view: all rules of GLOBAL (from " + juce::String (fromMaster ? "MASTER" : "S3") + ", " + (page == Page::fx ? "FX)" : "EDIT)"));
+        }
+    {
+        // All sequences of up to four clicks: the state is always valid.
+        std::vector<std::function<void (View&)>> clicks;
+        for (int ch = -1; ch <= master + 1; ++ch)
+            clicks.push_back ([ch] (View& v) { v.clickChannel (ch); });
+        for (const auto tab : { Tab::scatter, Tab::global, Tab::amp, Tab::pitch })
+            clicks.push_back ([tab] (View& v) { v.clickTab (tab); });
+        clicks.push_back ([] (View& v) { v.clickPage (Page::edit); });
+        clicks.push_back ([] (View& v) { v.clickPage (Page::fx); });
+        int sequences = 0;
+        bool valid = true;
+        std::function<void (View, int)> walk = [&] (View v, int depth)
+        {
+            ++sequences;
+            valid = valid && v.selected >= 0 && v.selected <= master && v.lastSound >= 0 && v.lastSound < View::numSoundChannels
+                    && (v.selected == master || v.selected == v.lastSound) && v.isTabEnabled (v.tab);
+            if (depth < 4)
+                for (const auto& click : clicks)
+                {
+                    auto next = v;
+                    click (next);
+                    walk (next, depth + 1);
+                }
+        };
+        walk ({}, 0);
+        check (valid && sequences > 10000, "view: " + juce::String (sequences) + " click sequences give valid states");
+    }
+
+    //--- The editor
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+    for (int i = 0; i < numSampleLayers; ++i)
+        p->loadSampleIntoLayer (i, sample);
+    EnvelopeSet envelopes;
+    envelopes.amp[1].mode = EnvelopeMode::off;
+    envelopes.pitch[3].mode = EnvelopeMode::shape;
+    p->setEnvelopes (envelopes);
+
+    struct ChangeCounter : juce::AudioProcessorListener
+    {
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { ++changes; }
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override { ++changes; }
+        void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override { ++changes; }
+        int changes = 0;
+    } counter;
+    juce::MemoryBlock before, after;
+    p->getStateInformation (before);
+    p->addListener (&counter);
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto& view = p->getEditorViewState();
+    auto visible = [&] (const juce::String& id)
+    {
+        auto* c = findById (*editor, id);
+        return c != nullptr && c->isVisible();
+    };
+    auto button = [&] (const juce::String& id) { return dynamic_cast<juce::Button*> (findById (*editor, id)); };
+    auto nameButton = [&] (int ch) { return dynamic_cast<ds::ui::ChannelNameButton*> (findById (*editor, "channel-" + ds::ui::channelShortName (ch))); };
+    auto headingText = [&]
+    {
+        auto* l = dynamic_cast<juce::Label*> (findById (*editor, "heading"));
+        return l != nullptr ? l->getText() : juce::String();
+    };
+    auto* pages = dynamic_cast<juce::TabbedComponent*> (findById (*editor, "middle-pages"));
+    const juce::StringArray tabIds { "tab-scatter", "tab-global", "tab-amp", "tab-pitch" };
+    const juce::StringArray allIds { "channel-S1", "channel-S2", "channel-S3", "channel-SY", "channel-MASTER", "tab-scatter", "tab-global",
+                                     "tab-amp", "tab-pitch", "page-edit", "page-fx", "right-assignments", "right-presets", "middle-pages",
+                                     "lower-scatter", "lower-global", "lower-envelope", "right-macros", "filter-S1", "filter-S2",
+                                     "filter-S3", "filter-SY", "edit-S1", "edit-S2", "edit-S3", "edit-SY",
+                                     "fx-S1", "fx-S2", "fx-S3", "fx-SY", "channel-menu-S1", "channel-menu-S2", "channel-menu-S3", "heading" };
+    juce::StringArray missing;
+    for (const auto& id : allIds)
+        if (findById (*editor, id) == nullptr)
+            missing.add (id);
+    check (missing.isEmpty() && pages != nullptr, "editor has all parts of the navigation" + (missing.isEmpty() ? juce::String() : ": missing " + missing.joinIntoString (", ")));
+    if (! missing.isEmpty() || pages == nullptr)
+        return;
+
+    // The window shows exactly what the view state says.
+    auto matches = [&]
+    {
+        bool ok = true;
+        for (int ch = 0; ch <= master; ++ch)
+            ok = ok && nameButton (ch)->isSelected() == (ch == master ? view.isMaster() : view.isSelected (ch));
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            const auto name = ds::ui::channelShortName (ch);
+            ok = ok && visible ("filter-" + name) == (view.isGlobal() || view.isSelected (ch))
+                 && visible ("edit-" + name) == (view.isSelected (ch) && view.page == Page::edit)
+                 && visible ("fx-" + name) == (view.isSelected (ch) && view.page == Page::fx);
+        }
+        for (int i = 0; i < tabIds.size(); ++i)
+        {
+            auto* b = button (tabIds[i]);
+            ok = ok && b->getToggleState() == (i == (int) view.tab) && b->isEnabled() == view.isTabEnabled ((Tab) i)
+                 && b->getTooltip().isEmpty() == b->isEnabled();
+        }
+        for (const auto page : { Page::edit, Page::fx })
+        {
+            auto* b = button (page == Page::edit ? "page-edit" : "page-fx");
+            ok = ok && b->getToggleState() == view.isPageActive (page) && b->isEnabled() == view.isPageEnabled (page)
+                 && b->getTooltip().isEmpty() == b->isEnabled();
+        }
+        const bool envelope = view.tab == Tab::amp || view.tab == Tab::pitch;
+        const bool presets = view.right == View::RightPanel::presets;
+        const auto shortName = ds::ui::channelShortName (view.lastSound);
+        ok = ok && pages->isVisible() == view.isMaster() && visible ("lower-scatter") == (view.tab == Tab::scatter)
+             && visible ("lower-global") == view.isGlobal() && visible ("lower-envelope") == envelope
+             && visible ("right-macros") == ! presets && visible ("right-preset-tree") == presets
+             && button ("tab-amp")->getButtonText().endsWith (shortName) && button ("tab-pitch")->getButtonText().endsWith (shortName);
+        if (envelope)
+        {
+            auto* page = dynamic_cast<ds::ui::EnvelopePage*> (findById (*editor, "lower-envelope"));
+            ok = ok && page != nullptr && page->getChannel() == view.lastSound && page->isPitch() == (view.tab == Tab::pitch);
+        }
+        const auto heading = headingText();
+        if (view.isGlobal())      ok = ok && heading.startsWith ("GLOBAL");
+        else if (view.isMaster()) ok = ok && heading.startsWith ("MASTER");
+        else                      ok = ok && heading.startsWith (ds::ui::channelShortName (view.selected) + " ") && heading.endsWith (view.page == Page::fx ? "FX" : "EDIT");
+        return ok;
+    };
+    // Visible parts are inside the window and do not cover each other.
+    auto layoutIsClean = [&]
+    {
+        std::vector<juce::Component*> shown;
+        for (auto* c : editor->getChildren())
+            if (c->isVisible() && dynamic_cast<juce::TooltipWindow*> (c) == nullptr)
+                shown.push_back (c);
+        for (size_t i = 0; i < shown.size(); ++i)
+        {
+            if (shown[i]->getBounds().isEmpty() || ! editor->getLocalBounds().contains (shown[i]->getBounds()))
+                return false;
+            for (size_t j = i + 1; j < shown.size(); ++j)
+                if (shown[i]->getBounds().intersects (shown[j]->getBounds()))
+                {
+                    std::cout << "    overlap: '" << shown[i]->getComponentID() << "' " << shown[i]->getBounds().toString() << " and '"
+                              << shown[j]->getComponentID() << "' " << shown[j]->getBounds().toString() << std::endl;
+                    return false;
+                }
+        }
+        return true;
+    };
+    check (editor->getWidth() == 1200 && editor->getHeight() == 800 && matches() && layoutIsClean(), "editor opens with 1200 x 800 and the start view");
+
+    // Clicks in the window, with real mouse events for the channel names
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier), right (juce::ModifierKeys::rightButtonModifier),
+                             middle (juce::ModifierKeys::middleButtonModifier);
+    bool windowOk = true, cleanOk = true;
+    int steps = 0;
+    for (int first = 0; first <= master; ++first)
+        for (const auto& tab : tabIds)
+            for (int second = 0; second <= master; ++second)
+                for (const auto& then : { juce::String ("page-fx"), juce::String ("page-edit"), juce::String ("right-assignments"), juce::String ("right-presets") })
+                {
+                    clickWithMouse (*nameButton (first), left);
+                    windowOk = windowOk && matches();
+                    cleanOk = cleanOk && layoutIsClean();
+                    clickButton (*editor, tab);
+                    windowOk = windowOk && matches();
+                    cleanOk = cleanOk && layoutIsClean();
+                    clickWithMouse (*nameButton (second), left);
+                    clickButton (*editor, then);
+                    windowOk = windowOk && matches();
+                    cleanOk = cleanOk && layoutIsClean();
+                    ++steps;
+                }
+    check (windowOk, "editor: the window matches the view state after " + juce::String (steps) + " click sequences");
+    check (cleanOk, "editor: the visible parts are inside the window and do not overlap");
+
+    // Only the left mouse button changes the selection.
+    view = {};
+    clickWithMouse (*nameButton (3), left);
+    clickButton (*editor, "tab-pitch");
+    const View start = view;
+    bool onlyLeft = true;
+    for (int ch = 0; ch <= master; ++ch)
+    {
+        if (auto* strip = dynamic_cast<ds::ui::ChannelStrip*> (nameButton (ch)->getParentComponent()))
+            strip->showMenu = [] (juce::PopupMenu) {};
+        for (const auto mods : { right, middle, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::popupMenuClickModifier) })
+            clickWithMouse (*nameButton (ch), mods);
+        onlyLeft = onlyLeft && view.selected == start.selected && view.page == start.page && view.tab == start.tab;
+    }
+    bool samplesKept = true;
+    for (int i = 0; i < numSampleLayers; ++i)
+        samplesKept = samplesKept && p->getLayerSample (i) != nullptr;
+    check (onlyLeft, "channel names: only the left mouse button changes the selection");
+    check (samplesKept, "channel names: a right-click does not remove the sample");
+
+    // Nothing above may change the sound.
+    p->getStateInformation (after);
+    check (before == after && counter.changes == 0,
+           "navigation changes no parameter and no envelope (" + juce::String (counter.changes) + " changes reported)");
+
+    // Closed and opened again: the same view. The view is not in the saved state, and a new plugin starts with the start view.
+    clickWithMouse (*nameButton (2), left);
+    clickButton (*editor, "page-fx");
+    clickButton (*editor, "tab-scatter");
+    clickButton (*editor, "right-assignments");
+    const View closed = view;
+    editor.reset();
+    editor.reset (p->createEditor());
+    pages = dynamic_cast<juce::TabbedComponent*> (findById (*editor, "middle-pages"));
+    check (is (closed, 2, 2, Page::fx, Tab::scatter) && is (view, 2, 2, Page::fx, Tab::scatter)
+               && view.right == View::RightPanel::assignments && pages != nullptr && matches(),
+           "editor: the view stays the same when the window closes and opens again");
+    p->getStateInformation (after);
+    auto fresh = std::make_unique<DrumStaplerProcessor>();
+    fresh->setStateInformation (after.getData(), (int) after.getSize());
+    p->setStateInformation (after.getData(), (int) after.getSize());
+    check (before == after && is (fresh->getEditorViewState(), 0, 0, Page::edit, Tab::amp) && is (view, 2, 2, Page::fx, Tab::scatter),
+           "the view is not saved, and loading a state does not change it");
+    p->removeListener (&counter);
+
+    // Every parameter moves at least one control, and every control page can be opened.
+    juce::StringArray names;
+    for (const auto& name : { "MASTER FX", "SPACE" })
+        names.add (name);
+    view = {};
+    bool pagesOpen = pages->getTabNames() == names;
+    clickWithMouse (*nameButton (master), left);
+    for (int i = 0; i < pages->getNumTabs(); ++i)
+    {
+        pages->setCurrentTabIndex (i);
+        pagesOpen = pagesOpen && pages->isVisible() && pages->getCurrentContentComponent() != nullptr
+                    && pages->getCurrentContentComponent()->getHeight() > 150;
+    }
+    check (pagesOpen, "MASTER has the pages MASTER FX and SPACE");
+
+    std::function<void (juce::Component&, juce::StringArray&)> readControls = [&] (juce::Component& c, juce::StringArray& values)
+    {
+        if (auto* slider = dynamic_cast<juce::Slider*> (&c))      values.add (juce::String (slider->getValue(), 6));
+        else if (auto* box = dynamic_cast<juce::ComboBox*> (&c))  values.add (juce::String (box->getSelectedId()));
+        else if (auto* b = dynamic_cast<juce::Button*> (&c))      values.add (b->getToggleState() ? "1" : "0");
+        if (auto* tabbed = dynamic_cast<juce::TabbedComponent*> (&c))
+            for (int i = 0; i < tabbed->getNumTabs(); ++i)        // the hidden pages are not child components
+                if (i != tabbed->getCurrentTabIndex())
+                    readControls (*tabbed->getTabContentComponent (i), values);
+        for (auto* child : c.getChildren())
+            readControls (*child, values);
+    };
+    juce::StringArray withoutControl;
+    for (auto* param : p->getParameters())
+    {
+        juce::StringArray a, b;
+        readControls (*editor, a);
+        const float old = param->getValue();
+        param->setValueNotifyingHost (old < 0.5f ? 1.0f : 0.0f);
+        readControls (*editor, b);
+        param->setValueNotifyingHost (old);
+        if (a == b)
+            withoutControl.add (dynamic_cast<juce::RangedAudioParameter*> (param)->paramID);
+    }
+    check (withoutControl.isEmpty() && p->getParameters().size() > 100,
+           "each of the " + juce::String (p->getParameters().size()) + " parameters has a control"
+               + (withoutControl.isEmpty() ? juce::String() : "; missing: " + withoutControl.joinIntoString (", ")));
+
+    // Channel menu: the same entry with a right-click and with the button, for the right channel.
+    bool menuOk = true;
+    for (int ch = 0; ch < numSampleLayers; ++ch)
+        for (const bool withButton : { false, true })
+        {
+            p->loadSampleIntoLayer (ch, sample);
+            auto* strip = dynamic_cast<ds::ui::ChannelStrip*> (nameButton (ch)->getParentComponent());
+            juce::PopupMenu shown;
+            int opened = 0;
+            strip->showMenu = [&] (juce::PopupMenu m) { shown = m; ++opened; };
+            if (withButton) clickButton (*editor, "channel-menu-" + ds::ui::channelShortName (ch));
+            else            clickWithMouse (*nameButton (ch), right);
+
+            int items = 0;
+            const bool sampleBefore = p->getLayerSample (ch) != nullptr;
+            for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
+            {
+                ++items;
+                menuOk = menuOk && it.getItem().text == "Remove Sample" && it.getItem().isEnabled && it.getItem().action != nullptr;
+                if (it.getItem().action != nullptr)
+                    it.getItem().action();
+            }
+            menuOk = menuOk && opened == 1 && items == 1 && sampleBefore && p->getLayerSample (ch) == nullptr;
+            for (int other = 0; other < numSampleLayers; ++other)
+                menuOk = menuOk && (other == ch || p->getLayerSample (other) != nullptr);
+
+            auto empty = strip->createChannelMenu();
+            for (juce::PopupMenu::MenuItemIterator it (empty); it.next();)
+                menuOk = menuOk && ! it.getItem().isEnabled;
+            p->loadSampleIntoLayer (ch, sample);
+        }
+    check (menuOk, "channel menu: 'Remove Sample' with right-click and button, only for this channel, disabled without a sample");
+
+    // A file that is dropped on the name reaches the strip (JUCE looks for the target in the parents).
+    bool dropOk = true;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        juce::FileDragAndDropTarget* target = nullptr;
+        for (juce::Component* c = nameButton (ch); c != nullptr && target == nullptr; c = c->getParentComponent())
+            target = dynamic_cast<juce::FileDragAndDropTarget*> (c);
+        const juce::StringArray files { sample.getFullPathName() };
+        dropOk = dropOk && target != nullptr && target->isInterestedInFileDrag (files) == (ch != synthChannel);
+        if (ch == synthChannel || target == nullptr)
+            continue;
+        p->clearLayer (ch);
+        target->filesDropped (files, 10, 10);
+        dropOk = dropOk && p->getLayerSample (ch) != nullptr && p->getLayerSample (ch)->file == sample;
+    }
+    check (dropOk, "a sample file can be dropped on the name of S1, S2 and S3");
+
+    bool tooltips = false;
+    for (auto* child : editor->getChildren())
+        tooltips = tooltips || dynamic_cast<juce::TooltipWindow*> (child) != nullptr;
+    check (tooltips, "editor: the window for tooltips exists");
+
+    // Screenshots
+    struct Shot { const char* name; int channel; const char* id1; const char* id2; };
+    bool shots = true;
+    for (const auto& shot : { Shot { "view_s1_edit", 0, "tab-amp", "right-presets" }, Shot { "view_s2_fx", 1, "page-fx", "right-assignments" },
+                              Shot { "view_sy_edit_pitch", 3, "tab-pitch", "right-assignments" }, Shot { "view_master", master, "tab-scatter", "right-presets" },
+                              Shot { "view_global", 0, "tab-global", "right-presets" } })
+    {
+        view = {};
+        view.selected = view.lastSound = shot.channel == 0 ? 1 : 0;
+        clickWithMouse (*nameButton (shot.channel), left);
+        clickButton (*editor, shot.id1);
+        clickButton (*editor, shot.id2);
+        shots = shots && writeScreenshot (*editor, outDir.getChildFile (juce::String (shot.name) + ".png"));
+    }
+    check (shots, "screenshots of the views");
+}
+
+// EDIT, FX, AMP and PITCH (stage A, step 3). The expected controls are written here again on purpose;
+// they do not come from the code of the editor.
+void testChannelPages (const juce::File& outDir, const juce::File& sample, const juce::File& otherSample)
+{
+    using Mode = EnvelopeMode;
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+    p->loadSampleIntoLayer (0, sample);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto& view = p->getEditorViewState();
+    auto& params = p->getParameters();
+    auto idOf = [] (juce::AudioProcessorParameter* q) { return dynamic_cast<juce::RangedAudioParameter*> (q)->paramID; };
+    auto shortName = [] (int ch) { return ds::ui::channelShortName (ch); };
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+    auto clickName = [&] (int ch) { clickWithMouse (*findById (*editor, "channel-" + shortName (ch)), left); };
+    auto show = [&] (int ch, bool fx)
+    {
+        view = {};
+        view.selected = view.lastSound = ch == 0 ? 1 : 0;
+        clickName (ch);
+        clickButton (*editor, fx ? "page-fx" : "page-edit");
+    };
+    auto* envelopePage = dynamic_cast<ds::ui::EnvelopePage*> (findById (*editor, "lower-envelope"));
+    check (envelopePage != nullptr, "channel pages: the envelope page exists");
+    if (envelopePage == nullptr)
+        return;
+
+    // Values of the visible controls inside a component
+    std::function<void (juce::Component&, juce::StringArray&)> readVisible = [&] (juce::Component& c, juce::StringArray& values)
+    {
+        if (! c.isVisible() || dynamic_cast<ds::ui::UnitTitle*> (&c) != nullptr)      // titles have no value
+            return;
+        if (auto* slider = dynamic_cast<juce::Slider*> (&c))      values.add (juce::String (slider->getValue(), 6));
+        else if (auto* box = dynamic_cast<juce::ComboBox*> (&c))  values.add (juce::String (box->getSelectedId()));
+        else if (auto* b = dynamic_cast<juce::Button*> (&c))      values.add (b->getToggleState() ? "1" : "0");
+        for (auto* child : c.getChildren())
+            readVisible (*child, values);
+    };
+    // Parameters that move a visible control inside a component
+    auto reacting = [&] (juce::Component& area)
+    {
+        juce::StringArray result;
+        for (auto* q : params)
+        {
+            juce::StringArray a, b;
+            readVisible (area, a);
+            const float old = q->getValue();
+            q->setValueNotifyingHost (old < 0.5f ? 1.0f : 0.0f);
+            readVisible (area, b);
+            q->setValueNotifyingHost (old);
+            if (a != b)
+                result.add (idOf (q));
+        }
+        result.sort (false);
+        return result;
+    };
+    // Other direction: moves each visible control with an ID ("ctl-...") and returns the parameters that
+    // changed. 'ok' is false if a control changes another parameter than its own, or more than one.
+    std::function<juce::Component* (juce::Component&)> findInput = [&] (juce::Component& c) -> juce::Component*
+    {
+        if (dynamic_cast<juce::Slider*> (&c) != nullptr || dynamic_cast<juce::ComboBox*> (&c) != nullptr
+            || dynamic_cast<juce::Button*> (&c) != nullptr)
+            return &c;
+        for (auto* child : c.getChildren())
+            if (auto* found = findInput (*child))
+                return found;
+        return nullptr;
+    };
+    std::function<void (juce::Component&, juce::StringArray&, bool&)> operate = [&] (juce::Component& c, juce::StringArray& changed, bool& ok)
+    {
+        if (! c.isVisible())
+            return;
+        if (c.getComponentID().startsWith ("ctl-"))
+        {
+            std::vector<float> before;
+            for (auto* q : params)
+                before.push_back (q->getValue());
+            auto* input = findInput (c);
+            if (auto* slider = dynamic_cast<juce::Slider*> (input))
+                slider->setValue (slider->getValue() - slider->getMinimum() > slider->getMaximum() - slider->getValue()
+                                      ? slider->getMinimum() : slider->getMaximum(), juce::sendNotificationSync);
+            else if (auto* box = dynamic_cast<juce::ComboBox*> (input))
+                box->setSelectedId (box->getSelectedId() == 1 ? 2 : 1, juce::sendNotificationSync);
+            else if (auto* b = dynamic_cast<juce::Button*> (input))
+                b->setToggleState (! b->getToggleState(), juce::sendNotificationSync);
+            else
+                ok = false;
+
+            juce::StringArray mine;
+            for (int i = 0; i < params.size(); ++i)
+                if (params[i]->getValue() != before[(size_t) i])
+                {
+                    mine.add (idOf (params[i]));
+                    params[i]->setValueNotifyingHost (before[(size_t) i]);
+                }
+            ok = ok && mine.size() == 1 && "ctl-" + mine[0] == c.getComponentID();
+            changed.addArray (mine);
+            return;
+        }
+        for (auto* child : c.getChildren())
+            operate (*child, changed, ok);
+    };
+    // Visible children are inside their parent and do not cover each other.
+    std::function<bool (juce::Component&)> cleanLayout = [&] (juce::Component& c)
+    {
+        if (dynamic_cast<juce::Slider*> (&c) != nullptr || dynamic_cast<juce::ComboBox*> (&c) != nullptr
+            || dynamic_cast<juce::Button*> (&c) != nullptr || dynamic_cast<juce::Label*> (&c) != nullptr)
+            return true;
+        std::vector<juce::Component*> shown;
+        for (auto* child : c.getChildren())
+            if (child->isVisible())
+                shown.push_back (child);
+        for (size_t i = 0; i < shown.size(); ++i)
+        {
+            const auto r = shown[i]->getBounds();
+            // The sample bar lies on the header area of its section, so labels and buttons may be inside a section.
+            if (r.isEmpty() || ! c.getLocalBounds().contains (r) || ! cleanLayout (*shown[i]))
+            {
+                std::cout << "    layout: '" << shown[i]->getComponentID() << "' " << r.toString() << " in '" << c.getComponentID() << "' "
+                          << c.getLocalBounds().toString() << std::endl;
+                return false;
+            }
+            for (size_t j = i + 1; j < shown.size(); ++j)
+                if (r.intersects (shown[j]->getBounds())
+                    && ! (dynamic_cast<ds::ui::ControlSection*> (shown[i]) != nullptr && dynamic_cast<ds::ui::ControlSection*> (shown[j]) == nullptr))
+                {
+                    std::cout << "    overlap in '" << c.getComponentID() << "': '" << shown[i]->getComponentID() << "' and '"
+                              << shown[j]->getComponentID() << "'" << std::endl;
+                    return false;
+                }
+        }
+        return true;
+    };
+    auto sorted = [] (juce::StringArray list) { list.sort (false); return list; };
+
+    // Expected controls
+    auto expectedEdit = [&] (int ch)
+    {
+        if (ch == 3)
+            return sorted ({ "S_on", "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone",
+                             "S_pan", "S_tune", "S_keytrack", "S_vel", "S_offset" });
+        juce::StringArray list;
+        for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine", "offset" })
+            list.add ("L" + juce::String (ch + 1) + "_" + name);
+        return sorted (list);
+    };
+    auto expectedFx = [&] (int ch)
+    {
+        juce::StringArray list;
+        for (const auto* name : { "clon", "cldrive", "clmodel", "clfmode", "clf", "clres", "clpost", "clmix",
+                                  "eqon", "eq1mode", "eq1f", "eq1g", "eq1q", "eq2mode", "eq2f", "eq2g", "eq2q" })
+            list.add ((ch == 3 ? juce::String ("S") : "L" + juce::String (ch + 1)) + "_" + name);
+        return sorted (list);
+    };
+    auto expectedSimple = [&] (bool pitch, int ch)
+    {
+        if (pitch)
+            return ch == 3 ? sorted ({ "S_fstart", "S_fend", "S_pdecay" }) : juce::StringArray();
+        const juce::String l = "L" + juce::String (ch + 1) + "_";
+        return ch == 3 ? sorted ({ "S_attack", "S_decay" }) : sorted ({ l + "attack", l + "hold", l + "decay" });
+    };
+
+    //--- EDIT and FX: exactly the expected controls, in both directions
+    bool editOk = true, fxOk = true, reverseOk = true, layoutOk = true;
+    auto checkPage = [&] (int ch, bool fx)
+    {
+        auto* page = findById (*editor, (fx ? "fx-" : "edit-") + shortName (ch));
+        const auto expected = fx ? expectedFx (ch) : expectedEdit (ch);
+        if (page == nullptr || ! page->isVisible())
+            return false;
+        const auto found = reacting (*page);
+        if (found != expected)
+            std::cout << "    " << page->getComponentID() << " has " << found.joinIntoString (",") << std::endl;
+        juce::StringArray changed;
+        bool ok = true;
+        operate (*page, changed, ok);
+        reverseOk = reverseOk && ok && sorted (changed) == expected;
+        layoutOk = layoutOk && cleanLayout (*page);
+        return found == expected;
+    };
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        show (ch, false);
+        editOk = checkPage (ch, false) && editOk;
+        show (ch, true);
+        fxOk = checkPage (ch, true) && fxOk;
+    }
+    check (editOk, "EDIT: each channel has exactly the expected controls");
+    check (fxOk, "FX: each channel has exactly the expected controls");
+    check (reverseOk, "EDIT and FX: each control changes only its own parameter");
+
+    // After many fast changes, the visible page still belongs to the selected channel.
+    juce::Random random (99);
+    bool fastOk = true;
+    for (int round = 0; round < 8; ++round)
+    {
+        for (int i = 0; i < 60; ++i)
+        {
+            const int n = random.nextInt (8);
+            if (n < 5)
+                clickName (n);
+            else
+                clickButton (*editor, n == 5 ? "page-edit" : n == 6 ? "page-fx" : "tab-pitch");
+        }
+        clickName (round % numChannels);
+        fastOk = fastOk && view.selected == round % numChannels && checkPage (view.selected, view.page == EditorViewState::Page::fx);
+    }
+    check (fastOk && reverseOk, "EDIT and FX: the right channel after fast changes");
+
+    //--- Filters: the same values in EDIT, FX and GLOBAL
+    bool filtersOk = true;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        auto* filter = findById (*editor, "filter-" + shortName (ch));
+        juce::StringArray filterIds;
+        for (const auto* name : { "fon", "hp", "hpres", "lp", "lpres" })
+            filterIds.add ((ch == 3 ? juce::String ("S") : "L" + juce::String (ch + 1)) + "_" + name);
+        std::vector<juce::StringArray> shown;
+        for (int where = 0; where < 3; ++where)
+        {
+            show (ch, where == 1);
+            if (where == 0)
+                for (const auto& id : filterIds)
+                    p->apvts.getParameter (id)->setValueNotifyingHost (0.7f);
+            if (where == 2)
+                clickButton (*editor, "tab-global");
+            juce::StringArray values;
+            readVisible (*filter, values);
+            shown.push_back (values);
+            filtersOk = filtersOk && filter->isVisible() && reacting (*filter) == sorted (filterIds) && cleanLayout (*filter);
+        }
+        filtersOk = filtersOk && shown[0].size() == 5 && shown[0] == shown[1] && shown[1] == shown[2];
+    }
+    check (filtersOk, "filters: EDIT, FX and GLOBAL show the same values");
+
+    //--- AMP and PITCH: each mode shows only what belongs to it
+    bool modesOk = true, modeReverseOk = true, keepOk = true, textOk = true;
+    EnvelopeSet shapes;
+    for (size_t ch = 0; ch < (size_t) numChannels; ++ch)
+        for (auto* e : { &shapes.amp[ch], &shapes.pitch[ch] })
+        {
+            e->lengthMs = 321.0f + (float) ch;
+            e->shape.numPoints = 4;
+            e->shape.level = { 0.1f, 0.9f, 0.4f, 0.2f, 0.0f, 0.0f, 0.0f, 0.0f };
+            e->shape.pos   = { 0.0f, 0.2f, 0.6f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+            e->shape.curve[1] = 0.3f;
+        }
+    p->setEnvelopes (shapes);
+    for (const bool pitch : { false, true })
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            show (ch, false);
+            clickButton (*editor, pitch ? "tab-pitch" : "tab-amp");
+            for (const auto& id : expectedSimple (pitch, ch))
+                p->apvts.getParameter (id)->setValueNotifyingHost (0.37f);
+            juce::StringArray valuesBefore;
+            for (const auto& id : expectedSimple (pitch, ch))
+                valuesBefore.add (juce::String (p->apvts.getParameter (id)->getValue(), 6));
+
+            for (const auto mode : { Mode::shape, Mode::simple, Mode::off, Mode::shape })
+            {
+                if (! isEnvelopeModeAllowed (pitch, ch, mode))
+                    continue;
+                clickButton (*envelopePage, mode == Mode::shape ? "env-mode-shape" : mode == Mode::off ? "env-mode-off" : "env-mode-simple");
+
+                const auto expected = mode == Mode::simple ? expectedSimple (pitch, ch)
+                                      : mode == Mode::shape && pitch && ch == 3 ? juce::StringArray ("S_fend") : juce::StringArray();
+                auto isShown = [&] (const juce::String& id)
+                {
+                    auto* c = findById (*envelopePage, id);
+                    return c != nullptr && c->isVisible();
+                };
+                bool partsOk = reacting (*envelopePage) == expected && cleanLayout (*envelopePage);
+                for (const auto* id : { "env-graph", "env-length", "env-reset" })
+                    partsOk = partsOk && isShown (id) == (mode == Mode::shape);
+                partsOk = partsOk && isShown ("env-off-text") == (mode == Mode::off);
+                modesOk = modesOk && partsOk;
+                if (! partsOk)
+                    std::cout << "    " << (pitch ? "pitch " : "amp ") << ch << " mode " << (int) mode << ": "
+                              << reacting (*envelopePage).joinIntoString (",") << std::endl;
+
+                juce::StringArray changed;
+                bool ok = true;
+                operate (*envelopePage, changed, ok);
+                modeReverseOk = modeReverseOk && ok && sorted (changed) == expected;
+
+                if (mode == Mode::off)
+                    if (auto* label = dynamic_cast<juce::Label*> (findById (*envelopePage, "env-off-text")))
+                        textOk = textOk && label->getText() == juce::String::fromUTF8 (pitch ? "OFF \xc2\xb7 No pitch envelope"
+                                                                                             : "OFF \xc2\xb7 Sample plays to its end");
+
+                // The shape and the simple values stay the same.
+                const auto set = p->getEnvelopes();
+                const auto& e = (pitch ? set.pitch : set.amp)[(size_t) ch];
+                const auto& original = (pitch ? shapes.pitch : shapes.amp)[(size_t) ch];
+                keepOk = keepOk && e.mode == mode && e.lengthMs == original.lengthMs && e.shape.numPoints == original.shape.numPoints
+                         && e.shape.level == original.shape.level && e.shape.pos == original.shape.pos && e.shape.curve == original.shape.curve;
+                juce::StringArray valuesNow;
+                for (const auto& id : expectedSimple (pitch, ch))
+                    valuesNow.add (juce::String (p->apvts.getParameter (id)->getValue(), 6));
+                keepOk = keepOk && valuesNow == valuesBefore;
+            }
+        }
+    check (modesOk, "AMP and PITCH: each mode shows only its own controls");
+    check (modeReverseOk, "AMP and PITCH: each control changes only its own parameter");
+    check (textOk, "AMP and PITCH: text of the mode OFF");
+    check (keepOk, "AMP and PITCH: a change of the mode keeps the shape, the length and the simple values");
+
+    //--- Every entry of every drop-down list is readable, and no value is shown as "-0.00".
+    juce::StringArray tooNarrow, negativeZero;
+    int numBoxes = 0;
+    std::function<void (juce::Component&, const juce::String&)> checkTexts = [&] (juce::Component& c, const juce::String& where)
+    {
+        if (! c.isVisible())
+            return;
+        if (auto* box = dynamic_cast<juce::ComboBox*> (&c))
+        {
+            ++numBoxes;
+            const auto font = box->getLookAndFeel().getComboBoxFont (*box);
+            for (int i = 0; i < box->getNumItems(); ++i)
+                if (juce::GlyphArrangement::getStringWidth (font, box->getItemText (i)) > (float) (box->getWidth() - 40))     // arrow and borders
+                    tooNarrow.addIfNotAlreadyThere (where + ": " + box->getItemText (i));
+        }
+        if (auto* slider = dynamic_cast<juce::Slider*> (&c))
+            if (slider->getTextFromValue (slider->getValue()).startsWith ("-0.00"))
+                negativeZero.addIfNotAlreadyThere (where + ": " + slider->getTooltip());
+        for (auto* child : c.getChildren())
+            checkTexts (*child, where);
+    };
+    for (int ch = 0; ch < numChannels; ++ch)
+        for (const bool fx : { false, true })
+        {
+            show (ch, fx);
+            p->apvts.getParameter (channelId (ch, ids::pan))->setValueNotifyingHost (0.4999999f);
+            const auto id = (fx ? "fx-" : "edit-") + shortName (ch);
+            checkTexts (*findById (*editor, id), id);
+        }
+    check (tooNarrow.isEmpty() && numBoxes == 2 + 4 * numChannels,
+           "all entries of the drop-down lists are readable" + (tooNarrow.isEmpty() ? juce::String() : ": too narrow for " + tooNarrow.joinIntoString ("; ")));
+    check (negativeZero.isEmpty(), "no value is shown as -0.00" + (negativeZero.isEmpty() ? juce::String() : ": " + negativeZero.joinIntoString ("; ")));
+
+    //--- Noise Decay is disabled only when the amp envelope of the synth is a shape.
+    bool noiseOk = true;
+    show (3, false);
+    auto* decayKnob = findById (*editor, "ctl-S_ndecay");
+    auto* decay = decayKnob != nullptr ? dynamic_cast<juce::Slider*> (findInput (*decayKnob)) : nullptr;
+    const float decayValue = p->apvts.getParameter ("S_ndecay")->getValue();
+    const juce::String reason ("Noise follows the AMP envelope in SHAPE mode");
+    for (const auto synthMode : { Mode::simple, Mode::shape, Mode::simple })
+        for (const auto otherMode : { Mode::shape, Mode::simple })
+        {
+            auto set = p->getEnvelopes();
+            set.amp[3].mode = synthMode;
+            set.pitch[3].mode = otherMode;
+            for (size_t ch = 0; ch < (size_t) numSampleLayers; ++ch)
+                set.amp[ch].mode = otherMode;
+            p->setEnvelopes (set);
+            p->dispatchPendingMessages();       // the editor gets changes later, as a message
+            noiseOk = noiseOk && decay != nullptr && decay->isEnabled() == (synthMode == Mode::simple)
+                      && (decay->getTooltip() == reason) == (synthMode == Mode::shape) && decay->getTooltip().isNotEmpty()
+                      && p->apvts.getParameter ("S_ndecay")->getValue() == decayValue;
+        }
+    check (noiseOk, "Noise Decay is disabled only with the amp mode SHAPE of the synth, and keeps its value");
+
+    //--- Sample bar on the EDIT page
+    bool barOk = true;
+    const auto folder = outDir.getChildFile ("bar");
+    folder.deleteRecursively();
+    folder.createDirectory();
+    const auto first = folder.getChildFile ("a.wav"), second = folder.getChildFile ("b.wav");
+    barOk = sample.copyFileTo (first) && otherSample.copyFileTo (second);
+    for (int ch = 0; ch < numSampleLayers; ++ch)
+    {
+        for (int i = 0; i < numSampleLayers; ++i)
+            p->loadSampleIntoLayer (i, first);
+        show (ch, false);
+        auto* page = dynamic_cast<ds::ui::SampleEditPage*> (findById (*editor, "edit-" + shortName (ch)));
+        auto fileOf = [&] (int i) { return p->getLayerSample (i) != nullptr ? p->getLayerSample (i)->file : juce::File(); };
+        barOk = barOk && page != nullptr && page->onLoad != nullptr;
+        if (page == nullptr)
+            continue;
+        clickButton (*page, "sample-next");
+        barOk = barOk && fileOf (ch) == second;
+        clickButton (*page, "sample-previous");
+        barOk = barOk && fileOf (ch) == first;
+        clickButton (*page, "sample-random");
+        barOk = barOk && fileOf (ch).getParentDirectory() == folder;
+        clickButton (*page, "sample-next");
+        for (int i = 0; i < numSampleLayers; ++i)
+            barOk = barOk && (i == ch || fileOf (i) == first);
+        int loads = 0;
+        const auto realLoad = page->onLoad;
+        page->onLoad = [&loads] { ++loads; };
+        clickButton (*page, "sample-load");
+        page->onLoad = realLoad;
+        barOk = barOk && loads == 1;
+    }
+    check (barOk, "EDIT: previous, next, random and load act on the right layer");
+    check (layoutOk, "EDIT and FX: the controls have enough space and do not overlap");
+
+    //--- Screenshots
+    EnvelopeSet set = shapes;
+    set.amp[0].mode = Mode::simple;
+    set.amp[1].mode = Mode::off;
+    set.amp[3].mode = Mode::shape;
+    set.pitch[3].mode = Mode::shape;
+    for (const auto& id : { "S_on", "L1_clon", "L1_eqon" })
+        p->apvts.getParameter (id)->setValueNotifyingHost (1.0f);
+    p->setEnvelopes (set);
+    p->dispatchPendingMessages();
+    struct Shot { const char* name; int channel; bool fx; bool pitch; };
+    bool shots = true;
+    for (const auto& s : { Shot { "step3_s1_edit_amp_simple", 0, false, false }, Shot { "step3_s1_fx", 0, true, false },
+                           Shot { "step3_s2_edit_amp_off", 1, false, false }, Shot { "step3_sy_edit_pitch_shape", 3, false, true },
+                           Shot { "step3_sy_fx", 3, true, false } })
+    {
+        show (s.channel, s.fx);
+        clickButton (*editor, s.pitch ? "tab-pitch" : "tab-amp");
+        shots = shots && writeScreenshot (*editor, outDir.getChildFile (juce::String (s.name) + ".png"));
+    }
+    set.pitch[3].mode = Mode::simple;
+    set.amp[3].mode = Mode::simple;
+    p->setEnvelopes (set);
+    p->dispatchPendingMessages();
+    show (3, false);
+    clickButton (*editor, "tab-pitch");
+    shots = shots && writeScreenshot (*editor, outDir.getChildFile ("step3_sy_edit_pitch_simple.png"));
+    check (shots, "screenshots of EDIT, FX, AMP and PITCH");
+}
+
+// Moving a control switches its unit on (stage A, step 4), but only with direct input that changes the
+// value. The list of units and controls is written here again on purpose.
+void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
+{
+    struct Unit { juce::String power, page; int channel; bool fx; juce::StringArray controls; };
+    std::vector<Unit> units;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        const juce::String n = (ch == 3 ? juce::String ("S") : "L" + juce::String (ch + 1)) + "_";
+        const juce::String name = ds::ui::channelShortName (ch);
+        auto ids = [&n] (std::initializer_list<const char*> list)
+        {
+            juce::StringArray result;
+            for (const auto* id : list)
+                result.add (n + id);
+            return result;
+        };
+        units.push_back ({ n + "fon", "filter-" + name, ch, false, ids ({ "hp", "hpres", "lp", "lpres" }) });
+        units.push_back ({ n + "eqon", "fx-" + name, ch, true, ids ({ "eq1mode", "eq1f", "eq1g", "eq1q", "eq2mode", "eq2f", "eq2g", "eq2q" }) });
+        units.push_back ({ n + "clon", "fx-" + name, ch, true, ids ({ "cldrive", "clmodel", "clfmode", "clf", "clres", "clpost", "clmix" }) });
+    }
+    units.push_back ({ "S_on", "edit-SY", 3, false, { "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone" } });
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+    p->loadSampleIntoLayer (0, sample);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto& view = p->getEditorViewState();
+    auto param = [&] (const juce::String& id) { return p->apvts.getParameter (id); };
+    auto isOn = [&] (const juce::String& id) { return param (id)->getValue() >= 0.5f; };
+    auto set = [&] (const juce::String& id, float v) { param (id)->setValueNotifyingHost (v); };
+    auto allOff = [&]
+    {
+        for (const auto& u : units)
+            set (u.power, 0.0f);
+    };
+    auto onlyOn = [&] (const juce::String& power)         // "" = all units are off
+    {
+        for (const auto& u : units)
+            if (isOn (u.power) != (u.power == power))
+                return false;
+        return true;
+    };
+    auto show = [&] (const Unit& u)
+    {
+        view = {};
+        view.selected = view.lastSound = u.channel == 0 ? 1 : 0;
+        clickWithMouse (*findById (*editor, "channel-" + ds::ui::channelShortName (u.channel)), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier));
+        clickButton (*editor, u.fx ? "page-fx" : "page-edit");
+    };
+    std::function<juce::Component* (juce::Component&)> findInput = [&] (juce::Component& c) -> juce::Component*
+    {
+        if (dynamic_cast<juce::Slider*> (&c) != nullptr || dynamic_cast<juce::ComboBox*> (&c) != nullptr
+            || dynamic_cast<juce::Button*> (&c) != nullptr)
+            return &c;
+        for (auto* child : c.getChildren())
+            if (auto* found = findInput (*child))
+                return found;
+        return nullptr;
+    };
+    auto inputOf = [&] (const juce::String& page, const juce::String& id) -> juce::Component*
+    {
+        auto* area = findById (*editor, page);
+        auto* c = area != nullptr ? findById (*area, "ctl-" + id) : nullptr;
+        auto* input = c != nullptr ? findInput (*c) : nullptr;
+        if (auto* slider = dynamic_cast<juce::Slider*> (input))
+            slider->setPopupDisplayEnabled (false, false, nullptr);     // the popup would need a window
+        return input;
+    };
+
+    //--- Input as JUCE sends it
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+    juce::int64 clock = 0;                                              // wheel events need different times
+    auto event = [&] (juce::Component& c, float dy, juce::ModifierKeys mods, int clicks)
+    {
+        const auto down = c.getLocalBounds().getCentre().toFloat();
+        const auto time = juce::Time (1000000 + 50 * ++clock);
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), down.translated (0.0f, dy), mods,
+                                 juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                 juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                 juce::MouseInputSource::defaultTiltY, &c, &c, time, down, time, clicks, dy != 0.0f);
+    };
+    auto drag = [&] (juce::Component& c, std::initializer_list<float> path)
+    {
+        c.mouseDown (event (c, 0.0f, left, 1));
+        for (const float dy : path)
+            c.mouseDrag (event (c, dy, left, 1));
+        c.mouseUp (event (c, 0.0f, left, 1));
+    };
+    auto wheel = [&] (juce::Component& c, bool inertial)
+    {
+        juce::MouseWheelDetails w;
+        w.deltaX = 0.0f;
+        w.deltaY = 0.2f;
+        w.isReversed = false;
+        w.isSmooth = true;
+        w.isInertial = inertial;
+        c.mouseWheelMove (event (c, 0.0f, {}, 0), w);
+    };
+    auto textBox = [] (juce::Component& slider)
+    {
+        for (auto* child : slider.getChildren())
+            if (auto* label = dynamic_cast<juce::Label*> (child))
+                return label;
+        return (juce::Label*) nullptr;
+    };
+    // static: a lambda may use it without a capture. MSVC requires a capture for a local constexpr (C3493).
+    static constexpr int clickMessage = 0x2f3f4f99;                     // Button::triggerClick() sends this
+
+    // All kinds of direct input for a control. Each one changes the value.
+    struct Input { juce::String name; std::function<void()> act; };
+    auto directInputs = [&] (juce::Component& c)
+    {
+        std::vector<Input> list;
+        if (auto* slider = dynamic_cast<juce::Slider*> (&c))
+        {
+            list.push_back ({ "drag", [&, slider] { drag (*slider, { -10.0f, -30.0f }); } });
+            list.push_back ({ "wheel", [&, slider] { wheel (*slider, false); } });
+            list.push_back ({ "key", [slider] { slider->keyPressed (juce::KeyPress (juce::KeyPress::upKey)); } });
+            if (auto* label = textBox (*slider))
+                list.push_back ({ "text", [slider, label]
+                {
+                    label->setText (juce::String (slider->getMinimum() + 0.3 * (slider->getMaximum() - slider->getMinimum()), 3), juce::sendNotificationSync);
+                } });
+        }
+        else if (auto* box = dynamic_cast<ds::ui::UnitComboBox*> (&c))
+        {
+            list.push_back ({ "menu", [box] { box->userSelect (box->getSelectedId() == 1 ? 2 : 1); } });
+            list.push_back ({ "key", [box] { box->keyPressed (juce::KeyPress (box->getSelectedId() == 1 ? juce::KeyPress::downKey : juce::KeyPress::upKey)); } });
+        }
+        else if (auto* b = dynamic_cast<juce::Button*> (&c))
+        {
+            list.push_back ({ "click", [b, left] { clickWithMouse (*b, left); } });
+            list.push_back ({ "key", [b] { static_cast<juce::Component*> (b)->handleCommandMessage (clickMessage); } });
+        }
+        return list;
+    };
+    auto shownValue = [] (juce::Component& c)
+    {
+        if (auto* slider = dynamic_cast<juce::Slider*> (&c))  return slider->getValue();
+        if (auto* box = dynamic_cast<juce::ComboBox*> (&c))   return (double) box->getSelectedId();
+        if (auto* b = dynamic_cast<juce::Button*> (&c))       return b->getToggleState() ? 1.0 : 0.0;
+        return -1.0;
+    };
+
+    // Counts the gestures that the host gets for each parameter.
+    struct GestureCounter : juce::AudioProcessorListener
+    {
+        explicit GestureCounter (int n) : begins ((size_t) n), ends ((size_t) n) {}
+        void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int i) override { ++begins[(size_t) i]; }
+        void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int i) override { ++ends[(size_t) i]; }
+        void clear() { std::fill (begins.begin(), begins.end(), 0); std::fill (ends.begin(), ends.end(), 0); }
+        std::vector<int> begins, ends;
+    } gestures (p->getParameters().size());
+    p->addListener (&gestures);
+
+    //--- Every control with every kind of direct input
+    juce::StringArray problems, gestureProblems, stayOff;
+    int numControls = 0;
+    std::map<juce::String, int> kinds;
+    for (const auto& u : units)
+    {
+        show (u);
+        for (const auto& id : u.controls)
+        {
+            ++numControls;
+            auto* c = inputOf (u.page, id);
+            if (c == nullptr)
+            {
+                problems.add (id + " not found");
+                continue;
+            }
+            for (const auto& input : directInputs (*c))
+            {
+                ++kinds[input.name];
+                allOff();
+                set (id, 0.5f);
+                gestures.clear();
+                const double before = shownValue (*c);
+                input.act();
+                if (juce::exactlyEqual (shownValue (*c), before))
+                    problems.add (id + " " + input.name + ": the value did not change");
+                if (! onlyOn (u.power))
+                    problems.add (id + " " + input.name + ": wrong units are on");
+                const auto power = (size_t) param (u.power)->getParameterIndex();
+                for (size_t i = 0; i < gestures.begins.size(); ++i)
+                    if (gestures.begins[i] != gestures.ends[i] || gestures.begins[i] > 1 || (i == power && gestures.begins[i] != 1))
+                        gestureProblems.addIfNotAlreadyThere (id + " " + input.name);
+
+                // A unit that is on stays on, and nothing else changes.
+                set (u.power, 1.0f);
+                set (id, 0.5f);
+                gestures.clear();
+                input.act();
+                if (! onlyOn (u.power) || gestures.begins[power] != 0)
+                    problems.add (id + " " + input.name + ": unit that is on");
+            }
+        }
+    }
+    check (problems.isEmpty() && numControls == 4 * 19 + 8,
+           "direct input: " + juce::String (numControls) + " controls switch on exactly their unit"
+               + (problems.isEmpty() ? juce::String() : "; " + problems.joinIntoString (", ").substring (0, 400)));
+    juce::StringArray kindText;
+    for (const auto& [name, count] : kinds)
+        kindText.add (name + " " + juce::String (count));
+    check (kinds.size() == 6, "direct input: tested kinds: " + kindText.joinIntoString (", "));
+    check (gestureProblems.isEmpty(), "direct input: the host gets one complete gesture for the power parameter, and all gestures end"
+                                          + (gestureProblems.isEmpty() ? juce::String() : "; " + gestureProblems.joinIntoString (", ").substring (0, 300)));
+
+    //--- What must not switch a unit on. 'reached' makes sure that the input really arrives.
+    int defaults = 0, altDefaults = 0, inertialMoves = 0, hostMoves = 0;
+    for (const auto& u : units)
+    {
+        show (u);
+        for (const auto& id : u.controls)
+        {
+            auto* c = inputOf (u.page, id);
+            if (c == nullptr)
+                continue;
+            auto expectOff = [&] (const juce::String& what)
+            {
+                if (! onlyOn ({}))
+                    stayOff.add (id + " " + what);
+                allOff();
+            };
+            allOff();
+            if (auto* slider = dynamic_cast<juce::Slider*> (c))
+            {
+                const double def = slider->getDoubleClickReturnValue();
+                auto moveAway = [&] { set (id, param (id)->getDefaultValue() < 0.5f ? 0.8f : 0.2f); };
+                auto isDefault = [&] { return std::abs (slider->getValue() - def) <= 1.0e-3 * juce::jmax (1.0, std::abs (def)); };
+
+                // Click without a change, also next to the thumb
+                moveAway();
+                const double before = slider->getValue();
+                drag (*slider, {});
+                for (const float y : { 0.1f, 0.9f })
+                {
+                    const auto e = event (*slider, 0.0f, left, 1)
+                                       .withNewPosition (juce::Point<float> ((float) slider->getWidth() * 0.5f, (float) slider->getHeight() * y));
+                    slider->mouseDown (e);
+                    slider->mouseUp (e);
+                }
+                if (! juce::exactlyEqual (slider->getValue(), before))
+                    stayOff.add (id + ": a click changes the value");
+                expectOff ("click");
+
+                // Double-click, with a small movement before the button is released. JUCE ignores this movement;
+                // this check shows when that changes.
+                moveAway();
+                slider->mouseDown (event (*slider, 0.0f, left, 1));
+                slider->mouseUp (event (*slider, 0.0f, left, 1));
+                slider->mouseDown (event (*slider, 0.0f, left, 2));
+                static_cast<juce::Component*> (slider)->mouseDoubleClick (event (*slider, 0.0f, left, 2));
+                defaults += isDefault() ? 1 : 0;
+                slider->mouseDrag (event (*slider, -2.0f, left, 2));
+                slider->mouseDrag (event (*slider, -4.0f, left, 2));
+                slider->mouseUp (event (*slider, -4.0f, left, 2));
+                expectOff ("double-click");
+
+                // Alt-click sets the default value too.
+                moveAway();
+                const juce::ModifierKeys alt (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier);
+                slider->mouseDown (event (*slider, 0.0f, alt, 1));
+                altDefaults += isDefault() ? 1 : 0;
+                slider->mouseUp (event (*slider, 0.0f, alt, 1));
+                expectOff ("alt-click");
+
+                // Events after the fingers left the trackpad
+                set (id, 0.5f);
+                const double beforeWheel = slider->getValue();
+                wheel (*slider, true);
+                inertialMoves += juce::exactlyEqual (slider->getValue(), beforeWheel) ? 0 : 1;
+                expectOff ("inertial wheel");
+
+                // The same text again, and a drag back to the same value
+                if (auto* label = textBox (*slider))
+                {
+                    set (id, param (id)->getDefaultValue());
+                    const auto text = label->getText();
+                    label->setText ("x", juce::dontSendNotification);
+                    label->setText (text, juce::sendNotificationSync);
+                    if (juce::exactlyEqual (slider->getValue(), def) || isDefault())
+                        expectOff ("same text");
+                    allOff();
+                }
+            }
+            if (auto* box = dynamic_cast<ds::ui::UnitComboBox*> (c))
+            {
+                box->userSelect (box->getSelectedId());
+                box->keyPressed (juce::KeyPress (juce::KeyPress::tabKey));
+                expectOff ("same entry");
+            }
+            if (auto* b = dynamic_cast<juce::Button*> (c))
+            {
+                static_cast<juce::Component*> (b)->handleCommandMessage (1);
+                expectOff ("other message");
+            }
+
+            // Automation, also while the mouse button is down
+            for (const bool mouseDown : { false, true })
+            {
+                set (id, 0.5f);
+                const double beforeHost = shownValue (*c);
+                if (mouseDown)
+                    c->mouseDown (event (*c, 0.0f, left, 1));
+                set (id, 0.0f);
+                const bool movedDown = ! juce::exactlyEqual (shownValue (*c), beforeHost);
+                set (id, 1.0f);
+                hostMoves += movedDown || ! juce::exactlyEqual (shownValue (*c), beforeHost) ? 1 : 0;
+                if (! onlyOn ({}))
+                    stayOff.add (id + " automation");
+                if (mouseDown && dynamic_cast<juce::Slider*> (c) != nullptr)
+                    c->mouseUp (event (*c, 0.0f, left, 1));
+                expectOff (mouseDown ? "automation with the button down" : "automation");
+            }
+        }
+    }
+    const int numSliders = kinds["drag"];
+    check (stayOff.isEmpty(), "no switch-on: click, double-click, Alt-click, inertial wheel, same value and automation"
+                                  + (stayOff.isEmpty() ? juce::String() : "; " + stayOff.joinIntoString (", ").substring (0, 400)));
+    check (defaults == numSliders && altDefaults == numSliders && inertialMoves == numSliders && hostMoves == 2 * numControls,
+           "no switch-on: the excluded input really arrives (" + juce::String (defaults) + " double-clicks, " + juce::String (altDefaults)
+               + " Alt-clicks, " + juce::String (inertialMoves) + " wheel events, " + juce::String (hostMoves) + " changes by the host)");
+
+    //--- A unit that is switched off during a drag stays off until the next gesture.
+    bool midDragOk = true;
+    int midDrags = 0;
+    for (const auto& u : units)
+    {
+        show (u);
+        for (const auto& id : u.controls)
+            if (auto* slider = dynamic_cast<juce::Slider*> (inputOf (u.page, id)))
+                for (const bool onAtStart : { false, true })
+                {
+                    ++midDrags;
+                    allOff();
+                    set (id, 0.5f);
+                    set (u.power, onAtStart ? 1.0f : 0.0f);
+                    slider->mouseDown (event (*slider, 0.0f, left, 1));
+                    slider->mouseDrag (event (*slider, -10.0f, left, 1));
+                    midDragOk = midDragOk && onlyOn (u.power);
+                    for (int i = 2; i < 8; ++i)
+                    {
+                        set (u.power, 0.0f);                              // for example automation of the power parameter
+                        const double before = slider->getValue();
+                        slider->mouseDrag (event (*slider, -10.0f * (float) i, left, 1));
+                        midDragOk = midDragOk && onlyOn ({}) && ! juce::exactlyEqual (slider->getValue(), before);
+                    }
+                    slider->mouseUp (event (*slider, -70.0f, left, 1));
+                    midDragOk = midDragOk && onlyOn ({});
+                    set (id, 0.5f);
+                    drag (*slider, { -20.0f });
+                    midDragOk = midDragOk && onlyOn (u.power);
+                }
+    }
+    check (midDragOk && midDrags == 2 * numSliders, "a unit that is switched off during a drag stays off; the next drag switches it on ("
+                                                        + juce::String (midDrags) + " drags)");
+
+    //--- Other controls do not switch anything on.
+    allOff();
+    juce::StringArray unitControls;
+    for (const auto& u : units)
+        unitControls.addArray (u.controls);
+    int others = 0;
+    bool othersOk = true;
+    std::function<void (juce::Component&)> moveOthers = [&] (juce::Component& c)
+    {
+        if (! c.isVisible())
+            return;
+        if (c.getComponentID().startsWith ("ctl-"))
+        {
+            const auto id = c.getComponentID().substring (4);
+            bool isPower = false;
+            for (const auto& u : units)
+                isPower = isPower || u.power == id;
+            auto* input = findInput (c);
+            if (! isPower && ! unitControls.contains (id) && input != nullptr)
+            {
+                if (auto* slider = dynamic_cast<juce::Slider*> (input))
+                    slider->setPopupDisplayEnabled (false, false, nullptr);
+                for (const auto& act : directInputs (*input))
+                {
+                    ++others;
+                    set (id, 0.5f);
+                    act.act();
+                    othersOk = othersOk && onlyOn ({});
+                }
+            }
+            return;
+        }
+        for (auto* child : c.getChildren())
+            moveOthers (*child);
+    };
+    for (int ch = 0; ch < numChannels; ++ch)
+        for (const auto* tab : { "tab-amp", "tab-pitch" })
+        {
+            show ({ {}, {}, ch, false, {} });
+            clickButton (*editor, tab);
+            for (auto* child : editor->getChildren())       // the editor itself is not visible in the test
+                moveOthers (*child);
+        }
+    check (othersOk && others > 100, "pan, tuning, velocity, key track, offset, start, reverse and envelopes switch nothing on ("
+                                         + juce::String (others) + " inputs)");
+
+    //--- Macros, loading, projects, import and the view
+    auto changeControls = [&] (DrumStaplerProcessor& proc, float v)
+    {
+        for (const auto& id : unitControls)
+            proc.apvts.getParameter (id)->setValueNotifyingHost (v);
+    };
+    bool otherWaysOk = true;
+    allOff();
+    ModSlots slots;
+    slots.add ({ 0, 0, ModTarget::eq1Gain, 1.0f, false });
+    slots.add ({ 0, 1, ModTarget::clipDrive, 1.0f, false });
+    slots.add ({ 0, 2, ModTarget::lowCut, 1.0f, false });
+    slots.add ({ 0, synthChannel, ModTarget::synthDrive, 1.0f, false });
+    p->setModSlots (slots);
+    set (macroId (0), 1.0f);
+    renderNotes (*p, 44100.0, 512, 0.1, { 0.0 });
+    p->dispatchPendingMessages();
+    otherWaysOk = otherWaysOk && onlyOn ({});
+
+    auto other = std::make_unique<DrumStaplerProcessor>();
+    changeControls (*other, 0.9f);
+    for (const auto& u : units)
+        other->apvts.getParameter (u.power)->setValueNotifyingHost (0.0f);
+    juce::MemoryBlock state, own;
+    other->getStateInformation (state);
+    const auto presetFile = outDir.getChildFile ("Units Off.dspreset");
+    otherWaysOk = otherWaysOk && other->savePresetFile (presetFile);
+    p->getStateInformation (own);
+    bool moved = true;
+    auto controlsAre = [&] (float v) { return std::abs (param ("L1_eq1g")->getValue() - v) < 0.02f && std::abs (param ("S_drive")->getValue() - v) < 0.02f; };
+    for (int round = 0; round < 2; ++round)
+    {
+        changeControls (*p, 0.2f);
+        allOff();
+        if (round == 0) p->setStateInformation (state.getData(), (int) state.getSize());        // project, also undo by the host
+        else            otherWaysOk = otherWaysOk && p->loadPresetFile (presetFile);
+        p->dispatchPendingMessages();
+        moved = moved && controlsAre (0.9f);
+        otherWaysOk = otherWaysOk && onlyOn ({});
+    }
+
+    // Import of a preset with changed controls whose units are off
+    juce::XmlElement sk ("Stacker");
+    for (int ch = 1; ch <= numChannels; ++ch)
+    {
+        const juce::String n (ch);
+        for (const auto* name : { "FilterBandSwitch", "EQSwitch", "DistSwitch" })
+            sk.setAttribute (name + n, "0");
+        for (const auto* name : { "FilterBandLo", "DistDrive", "DistFilter", "DistMode" })
+            sk.setAttribute (name + n, "0.7");
+        sk.setAttribute ("EQGain1" + n, "0.9");
+    }
+    sk.setAttribute ("SynthActive", "0");
+    sk.setAttribute ("SynthDrive", "0.8");
+    const auto skFile = outDir.getChildFile ("Units Off.sk");
+    changeControls (*p, 0.2f);
+    allOff();
+    otherWaysOk = otherWaysOk && sk.writeTo (skFile) && p->loadPresetFile (skFile) && std::abs (param ("L1_eq1g")->getValue() - 0.9f) < 0.02f;
+    p->dispatchPendingMessages();
+    otherWaysOk = otherWaysOk && onlyOn ({});
+
+    for (const auto& u : units)
+    {
+        show (u);
+        clickButton (*editor, "tab-global");
+        clickButton (*editor, "tab-scatter");
+    }
+    editor.reset();
+    editor.reset (p->createEditor());
+    otherWaysOk = otherWaysOk && onlyOn ({});
+    check (otherWaysOk && moved, "macros, project, preset, import, other views and a new window switch nothing on");
+
+    //--- Filters in GLOBAL, titles and power buttons
+    bool globalOk = true, titleOk = true;
+    for (const auto& u : units)
+    {
+        if (! u.page.startsWith ("filter-"))
+            continue;
+        show (u);
+        clickButton (*editor, "tab-global");
+        for (const auto& id : u.controls)
+        {
+            allOff();
+            set (id, 0.5f);
+            auto* c = inputOf (u.page, id);
+            globalOk = globalOk && c != nullptr && view.isGlobal() && findById (*editor, u.page)->isVisible();
+            if (c != nullptr)
+                drag (*c, { -20.0f });
+            globalOk = globalOk && onlyOn (u.power);
+        }
+    }
+    check (globalOk, "the filters in GLOBAL switch on too");
+    for (const auto& u : units)
+    {
+        show (u);
+        allOff();
+        auto* area = findById (*editor, u.page);
+        auto* title = area != nullptr ? findById (*area, "title-" + u.power) : nullptr;
+        auto* power = area != nullptr ? findById (*area, "ctl-" + u.power) : nullptr;
+        if (title == nullptr || power == nullptr || ! title->isVisible())
+        {
+            titleOk = false;
+            continue;
+        }
+        for (auto* b : { title, power })
+        {
+            gestures.clear();
+            clickWithMouse (*b, left);
+            titleOk = titleOk && onlyOn (u.power);
+            clickWithMouse (*b, left);
+            const auto i = (size_t) param (u.power)->getParameterIndex();
+            titleOk = titleOk && onlyOn ({}) && gestures.begins[i] == 2 && gestures.ends[i] == 2;
+        }
+        clickWithMouse (*title, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier));
+        titleOk = titleOk && onlyOn ({}) && title->getWidth() > 10 && title->getHeight() >= 24;
+    }
+    check (titleOk, "a click on the title or the power button switches each unit on and off; a right-click on the title does not");
+    p->removeListener (&gestures);
+
+    // Screenshots: S1 FX with all units off, and after moving one control of the Clip Filter
+    const Unit shot { "L1_clon", "fx-S1", 0, true, {} };
+    allOff();
+    show (shot);
+    bool shots = writeScreenshot (*editor, outDir.getChildFile ("step4_off.png"));
+    set ("L1_cldrive", 0.3f);
+    if (auto* c = inputOf ("fx-S1", "L1_cldrive"))
+        drag (*c, { -60.0f });
+    shots = shots && onlyOn ("L1_clon") && writeScreenshot (*editor, outDir.getChildFile ("step4_clip_on.png"));
+    check (shots, "screenshots before and after switching on");
+}
+
+// Renders presets in a repeatable way, to compare two versions of the plugin.
+// Usage: DrumStaplerTest --render <stacker folder> <list.txt> <output folder> [--no-wav]
+// The list has one preset path per line (.dspreset or .sk). Each render uses a new processor, 48 kHz,
+// blocks of 512 samples and a fixed random seed. There are two renders for each preset:
+//   single: note 60, velocity 110, 8 s
+//   double: note 60 (velocity 110), then note 67 (velocity 70) after 0.25 s, 3 s
+// renders.csv has a hash of the samples (exact comparison), the peak and the RMS level. The WAV files
+// have 32-bit float samples without any change.
+int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, const juce::File& outDir, bool writeWav)
+{
+    const double sr = 48000.0;
+    const int blockSize = 512;
+    outDir.createDirectory();
+
+    auto renderOne = [&] (const juce::File& file, bool twoNotes, juce::AudioBuffer<float>& out)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        if (p->getStackerFolder() != stackerFolder)
+            p->setStackerFolder (stackerFolder);
+        if (! p->loadPresetFile (file))
+            return false;
+
+        // The convolution loads the impulse on a background thread and then fades to it. It takes the
+        // impulse over only while it processes audio, so process silence until this is done.
+        if (p->getImpulseFile().existsAsFile() && p->apvts.getRawParameterValue (ids::pRoomMix)->load() > 0.001f)
+            for (int i = 0; i < 60; ++i)
+            {
+                juce::Thread::sleep (10);
+                renderNotes (*p, sr, blockSize, (double) blockSize / sr, {});
+            }
+
+        p->setTestSeed (12345);
+        if (! twoNotes)
+        {
+            out = renderNotes (*p, sr, blockSize, 8.0, { 0.0 }, 110, 60);
+            return true;
+        }
+        const double first = 12000.0 / sr;      // 0.25 s
+        const auto a = renderNotes (*p, sr, blockSize, first, { 0.0 }, 110, 60);
+        const auto b = renderNotes (*p, sr, blockSize, 3.0 - first, { 0.0 }, 70, 67);
+        out.setSize (2, a.getNumSamples() + b.getNumSamples());
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            out.copyFrom (ch, 0, a, ch, 0, a.getNumSamples());
+            out.copyFrom (ch, a.getNumSamples(), b, ch, 0, b.getNumSamples());
+        }
+        return true;
+    };
+
+    juce::StringArray lines;
+    lines.addLines (listFile.loadFileAsString());
+    lines.trim();
+    lines.removeEmptyStrings();
+
+    juce::String csv = "preset;pattern;loaded;finite;hash;peak_db;rms_db\n";
+    int failed = 0, number = 0;
+    for (const auto& line : lines)
+    {
+        const juce::File file (line);
+        ++number;
+        for (const bool twoNotes : { false, true })
+        {
+            juce::AudioBuffer<float> out (2, 1);
+            out.clear();
+            const bool ok = renderOne (file, twoNotes, out);
+            const auto stats = analyse (out);
+
+            // FNV-1a hash of the exact sample values
+            juce::uint64 hash = 14695981039346656037ull;
+            double sum = 0.0;
+            for (int ch = 0; ch < out.getNumChannels(); ++ch)
+                for (int i = 0; i < out.getNumSamples(); ++i)
+                {
+                    const float v = out.getSample (ch, i);
+                    sum += (double) v * (double) v;
+                    const auto* bytes = reinterpret_cast<const unsigned char*> (&v);
+                    for (size_t b = 0; b < sizeof (v); ++b)
+                        hash = (hash ^ bytes[b]) * 1099511628211ull;
+                }
+            const auto rms = (float) std::sqrt (sum / (2.0 * out.getNumSamples()));
+            const juce::String pattern (twoNotes ? "double" : "single");
+            failed += ok && stats.finite ? 0 : 1;
+            csv << line.replaceCharacter (';', ',') << ";" << pattern << ";" << (ok ? 1 : 0) << ";" << (stats.finite ? 1 : 0) << ";"
+                << juce::String::toHexString ((juce::int64) hash) << ";" << juce::String (juce::Decibels::gainToDecibels (stats.peak, -120.0f), 3)
+                << ";" << juce::String (juce::Decibels::gainToDecibels (rms, -120.0f), 3) << "\n";
+
+            if (writeWav && ok)
+            {
+                const auto name = juce::String (number).paddedLeft ('0', 3) + " " + file.getFileNameWithoutExtension() + " " + pattern + ".wav";
+                const auto wavFile = outDir.getChildFile (juce::File::createLegalFileName (name));
+                wavFile.deleteFile();
+                std::unique_ptr<juce::OutputStream> stream (wavFile.createOutputStream());
+                juce::WavAudioFormat wav;
+                const auto options = juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                         .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+                std::unique_ptr<juce::AudioFormatWriter> writer;
+                if (stream != nullptr)
+                    writer = wav.createWriterFor (stream, options);
+                if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (out, 0, out.getNumSamples()))
+                    ++failed;
+            }
+        }
+    }
+    if (! outDir.getChildFile ("renders.csv").replaceWithText (csv))
+        ++failed;
+    std::cout << "presets " << lines.size() << ", renders " << 2 * lines.size() << ", failed " << failed << std::endl;
+    return failed == 0 && ! lines.isEmpty() ? 0 : 1;
+}
+
+// Saves DrumStapler presets that use the functions which the new user interface moves.
+// Usage: DrumStaplerTest --make-presets <folder>
+int makeComparisonPresets (const juce::File& folder)
+{
+    const auto samples = folder.getChildFile ("samples");
+    samples.createDirectory();
+    const auto kick = writeTestSample (samples, "kick.wav", 60.0f, 0.25f, false);
+    const auto snare = writeTestSample (samples, "snare.wav", 190.0f, 0.12f, true);
+    const auto tone = writeTestSample (samples, "tone.wav", 330.0f, 2.0f, false);
+    const auto impulse = writeTestImpulse (samples);
+
+    // A sample of 6 s that stays loud: it shows where the simple envelope ends.
+    const auto longTone = samples.getChildFile ("long.wav");
+    {
+        juce::AudioBuffer<float> b (1, 6 * 44100);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            b.setSample (0, i, 0.5f * std::sin (juce::MathConstants<float>::twoPi * 220.0f * (float) i / 44100.0f));
+        if (! DrumStaplerProcessor::writeWavFile (b, 44100.0, longTone))
+            return 1;
+    }
+
+    using Values = std::vector<std::pair<juce::String, float>>;
+    int failed = 0;
+    auto save = [&] (const juce::String& name, const std::array<juce::File, numSampleLayers>& files, const Values& values,
+                     const std::function<void (DrumStaplerProcessor&)>& edit)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        for (int i = 0; i < numSampleLayers; ++i)
+            if (files[(size_t) i] != juce::File() && ! p->loadSampleIntoLayer (i, files[(size_t) i]))
+                ++failed;
+        for (const auto& [id, v] : values)
+        {
+            if (p->apvts.getParameter (id) == nullptr)
+            {
+                std::cout << "unknown parameter " << id << std::endl;
+                ++failed;
+                continue;
+            }
+            setParam (*p, id, v);
+        }
+        if (edit != nullptr)
+            edit (*p);
+        if (! p->savePresetFile (folder.getChildFile (name + ".dspreset")))
+            ++failed;
+    };
+    auto c = [] (int ch, const juce::String& id) { return channelId (ch, id); };
+    const int sy = synthChannel;
+
+    // Multi-point envelopes: amp and pitch with curves
+    EnvelopeSet shapes;
+    for (size_t ch = 0; ch < (size_t) numChannels; ++ch)
+    {
+        auto& amp = shapes.amp[ch];
+        amp.mode = EnvelopeMode::shape;
+        amp.lengthMs = 300.0f + 150.0f * (float) ch;
+        amp.shape.numPoints = 4;
+        amp.shape.level = { 0.2f, 1.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        amp.shape.pos   = { 0.0f, 0.05f, 0.4f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        amp.shape.curve[1] = 0.3f;
+        amp.shape.curve[2] = 0.7f;
+        auto& pitch = shapes.pitch[ch];
+        pitch.mode = EnvelopeMode::shape;
+        pitch.lengthMs = 200.0f;
+        pitch.shape.numPoints = 3;
+        pitch.shape.level = { 12.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        pitch.shape.pos   = { 0.0f, 0.3f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        pitch.shape.curve[0] = 0.3f;
+    }
+    auto useShapes = [&shapes] (DrumStaplerProcessor& p) { p.setEnvelopes (shapes); };
+    auto onlyPart = [&shapes] (bool amp, bool pitch)
+    {
+        return [&shapes, amp, pitch] (DrumStaplerProcessor& p)
+        {
+            auto e = shapes;
+            for (size_t ch = 0; ch < (size_t) numChannels; ++ch)
+            {
+                // setEnvelopes() replaces modes that are not allowed.
+                e.amp[ch].mode = amp ? EnvelopeMode::shape : EnvelopeMode::simple;
+                e.pitch[ch].mode = pitch ? EnvelopeMode::shape : EnvelopeMode::simple;
+            }
+            p.setEnvelopes (e);
+        };
+    };
+    const Values synth { { ids::synOn, 1.0f }, { ids::synStartFreq, 400.0f }, { ids::synEndFreq, 52.0f }, { ids::synPitchDecay, 60.0f },
+                         { ids::synAttack, 3.0f }, { ids::synDecay, 700.0f }, { ids::synClick, 0.4f }, { ids::synDrive, 0.3f } };
+    auto plus = [] (Values base, const Values& more) { base.insert (base.end(), more.begin(), more.end()); return base; };
+    const std::array<juce::File, numSampleLayers> three { kick, snare, tone }, none {};
+
+    save ("01 defaults", three, {}, nullptr);
+    save ("02 simple amp", three, { { c (0, ids::attack), 20.0f }, { c (0, ids::hold), 50.0f }, { c (0, ids::decay), 300.0f },
+                                    { c (1, ids::attack), 5.0f }, { c (1, ids::hold), 0.0f }, { c (1, ids::decay), 80.0f },
+                                    { c (2, ids::hold), 400.0f }, { c (2, ids::decay), 900.0f } }, nullptr);
+    save ("03 simple amp long sample", { longTone, juce::File(), juce::File() },
+          { { c (0, ids::hold), 3000.0f }, { c (0, ids::decay), 1000.0f } }, nullptr);
+    save ("04 shape amp and pitch", three, synth, useShapes);
+    save ("05 shape amp only", three, synth, onlyPart (true, false));
+    save ("06 shape pitch only", three, synth, onlyPart (false, true));
+    save ("07 shapes stored but off", three, synth, onlyPart (false, false));
+    save ("08 synth sweep", none, synth, nullptr);
+    save ("09 synth triangle and shape", none, plus (synth, { { ids::synWave, 1.0f }, { ids::synTune, 5.0f } }), useShapes);
+    save ("10 synth noise", none, plus (synth, { { ids::synOsc, 0.3f }, { ids::synNoise, 0.8f }, { ids::synNoiseDecay, 250.0f },
+                                                  { ids::synNoiseMode, 2.0f }, { ids::synNoiseTone, 3000.0f } }), nullptr);
+    save ("11 synth noise and shape", none, plus (synth, { { ids::synNoise, 0.8f }, { ids::synNoiseMode, 0.0f } }), useShapes);
+    save ("12 sample controls", three,
+          { { c (0, ids::start), 30.0f }, { c (1, ids::reverse), 1.0f }, { c (2, ids::offset), 40.0f }, { c (0, ids::pan), -0.6f },
+            { c (1, ids::pan), 0.6f }, { c (0, ids::tune), 5.0f }, { c (1, ids::fine), 37.0f }, { c (2, ids::velSens), 0.0f },
+            { c (0, ids::velSens), 1.0f }, { c (1, ids::gain), -9.0f } }, nullptr);
+    save ("13 filters", three, plus (synth, { { c (0, ids::filterOn), 1.0f }, { c (0, ids::highCut), 900.0f }, { c (0, ids::highRes), 3.0f },
+                                              { c (1, ids::filterOn), 1.0f }, { c (1, ids::lowCut), 1500.0f }, { c (1, ids::lowRes), 2.0f },
+                                              { c (sy, ids::filterOn), 1.0f }, { c (sy, ids::highCut), 500.0f } }), nullptr);
+    save ("14 eq and clip", three,
+          plus (synth, { { c (0, ids::eqOn), 1.0f }, { c (0, ids::eq1Gain), 8.0f }, { c (0, ids::eq2Gain), -6.0f },
+                         { c (1, ids::eqOn), 1.0f }, { c (1, ids::eq1Mode), 2.0f }, { c (1, ids::eq1Freq), 800.0f }, { c (1, ids::eq1Gain), 10.0f },
+                         { c (1, ids::eq1Q), 4.0f }, { c (1, ids::clipOn), 1.0f }, { c (1, ids::clipDrive), 0.6f }, { c (1, ids::clipModel), 1.0f },
+                         { c (2, ids::clipOn), 1.0f }, { c (2, ids::clipDrive), 0.5f }, { c (2, ids::clipModel), 2.0f },
+                         { c (2, ids::clipFilterMode), 1.0f }, { c (2, ids::clipCutoff), 1500.0f }, { c (2, ids::clipPost), 1.0f }, { c (2, ids::clipMix), 0.7f },
+                         { c (sy, ids::clipOn), 1.0f }, { c (sy, ids::clipDrive), 0.4f }, { c (sy, ids::clipFilterMode), 3.0f },
+                         { c (sy, ids::clipCutoff), 80.0f } }), nullptr);
+    save ("15 macros", three, plus (synth, { { macroId (0), 0.7f }, { macroId (1), 0.3f }, { macroId (2), 0.9f }, { macroId (3), 0.5f },
+                                             { c (0, ids::eqOn), 1.0f }, { c (1, ids::clipOn), 1.0f }, { c (2, ids::filterOn), 1.0f } }),
+          [] (DrumStaplerProcessor& p)
+          {
+              ModSlots slots;
+              slots.add ({ 0, 0, ModTarget::eq2Gain, 0.8f, true });
+              slots.add ({ 1, 1, ModTarget::clipDrive, 0.9f, false });
+              slots.add ({ 2, 2, ModTarget::highCut, -0.5f, false });
+              slots.add ({ 3, synthChannel, ModTarget::tune, 0.25f, false });
+              p.setModSlots (slots);
+              p.setMacroName (0, "Tone");
+          });
+    save ("16 master effects", three,
+          plus (synth, { { ids::fxDrive, 0.5f }, { ids::fxDriveMix, 0.7f }, { ids::fxLow, 4.0f }, { ids::fxMid, -5.0f }, { ids::fxMidFreq, 700.0f },
+                         { ids::fxHigh, 3.0f }, { ids::fxCompThr, -24.0f }, { ids::fxCompRatio, 6.0f }, { ids::fxCompAtk, 5.0f },
+                         { ids::fxCompRel, 90.0f }, { ids::fxCompMakeup, 5.0f }, { ids::fxCompMix, 0.8f }, { ids::outGain, -4.0f } }), nullptr);
+    save ("17 delay, room and ducking", three,
+          { { ids::pDelaySync, 5.0f }, { ids::pDelayFb, 0.5f }, { ids::pDelayTone, 3000.0f }, { ids::pDelayMix, 0.4f }, { ids::pDuck, 0.7f },
+            { ids::pDuckRel, 200.0f }, { ids::pRoomSize, 0.6f }, { ids::pRoomDamp, 0.3f }, { ids::pRoomMix, 0.4f } }, nullptr);
+    save ("18 impulse response", three, { { ids::pRoomMix, 0.6f }, { ids::pDuck, 0.0f } },
+          [&impulse, &failed] (DrumStaplerProcessor& p) { if (! p.loadImpulse (impulse)) ++failed; });
+    save ("19 no choke, key tracking", three, plus (synth, { { ids::choke, 0.0f }, { c (0, ids::channelKeyTrack), 1.0f },
+                                                             { c (sy, ids::channelKeyTrack), 1.0f }, { ids::rootNote, 57.0f } }), nullptr);
+    save ("20 mute and solo", three, plus (synth, { { c (0, ids::mute), 1.0f }, { c (1, ids::solo), 1.0f }, { c (sy, ids::solo), 1.0f } }), nullptr);
+    save ("90 random scatter", three, plus (synth, { { ids::scTime, 30.0f }, { ids::scSpread, 0.5f }, { ids::scGain, 6.0f }, { ids::scPitch, 50.0f } }), nullptr);
+
+    std::cout << "presets saved, errors: " << failed << std::endl;
+    return failed == 0 ? 0 : 1;
+}
 } // namespace
 
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
+
+    auto fileArg = [&] (int i) { return juce::File (juce::String::fromUTF8 (argv[i])); };
+    if (argc > 4 && juce::String (argv[1]) == "--render")
+        return renderPresets (fileArg (2), fileArg (3), fileArg (4), ! (argc > 5 && juce::String (argv[5]) == "--no-wav"));
+    if (argc > 2 && juce::String (argv[1]) == "--make-presets")
+        return makeComparisonPresets (fileArg (2));
 
     if (argc > 3 && juce::String (argv[1]) == "--scan")
         return scanPresets (juce::File (juce::String::fromUTF8 (argv[2])), juce::File (juce::String::fromUTF8 (argv[3])));
@@ -801,15 +2791,16 @@ int main (int argc, char* argv[])
             const auto envs = q.getEnvelopes();
             const auto& amp2 = envs.amp[1];
             const auto& pitch4 = envs.pitch[3];
-            check (amp2.on && std::abs (amp2.lengthMs - stacker::envelopeMs (0.36f)) < 0.01f && amp2.shape.numPoints == 3,
+            check (amp2.usesShape() && std::abs (amp2.lengthMs - stacker::envelopeMs (0.36f)) < 0.01f && amp2.shape.numPoints == 3,
                    "Stacker amp envelope of layer 2 (" + juce::String (amp2.lengthMs, 1) + " ms, "
                        + juce::String (amp2.shape.numPoints) + " points)");
-            check (! envs.amp[0].on && ! envs.amp[2].on && envs.amp[3].on, "Stacker amp envelope switches");
-            check (pitch4.on && pitch4.shape.numPoints == 3
+            check (envs.amp[0].mode == EnvelopeMode::off && envs.amp[2].mode == EnvelopeMode::off && envs.amp[3].usesShape(),
+                   "Stacker amp envelope switches");
+            check (pitch4.usesShape() && pitch4.shape.numPoints == 3
                        && std::abs (pitch4.shape.level[0] - stacker::pitchEnvSemitones (0.376f)) < 0.001f
                        && pitch4.shape.level[2] < pitch4.shape.level[1] && pitch4.shape.level[1] < pitch4.shape.level[0],
                    "Stacker pitch envelope of the synth falls over 3 points");
-            check (! envs.pitch[0].on && ! envs.pitch[1].on, "Stacker pitch envelopes of the sample layers are off");
+            check (envs.pitch[0].mode == EnvelopeMode::off && envs.pitch[1].mode == EnvelopeMode::off, "Stacker pitch envelopes of the sample layers are off");
         }
         check (q.getPresetName() == "Test Kick", "Stacker preset name");
         check (value (channelId (1, ids::eqOn)) > 0.5f && value (channelId (0, ids::eqOn)) < 0.5f
@@ -927,7 +2918,7 @@ int main (int argc, char* argv[])
                 std::cout << "    note: " << n << std::endl;
             const auto envs = q.getEnvelopes();
             for (int ch = 0; ch < numChannels; ++ch)
-                std::cout << "    amp envelope " << (ch + 1) << ": " << (envs.amp[(size_t) ch].on ? "on" : "off") << ", "
+                std::cout << "    amp envelope " << (ch + 1) << ": " << (envs.amp[(size_t) ch].usesShape() ? "shape" : envs.amp[(size_t) ch].mode == EnvelopeMode::off ? "off" : "simple") << ", "
                           << juce::String (envs.amp[(size_t) ch].lengthMs, 1) << " ms, "
                           << envs.amp[(size_t) ch].shape.numPoints << " points" << std::endl;
             const auto r = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
@@ -938,6 +2929,10 @@ int main (int argc, char* argv[])
     // 9a. Import notes for settings that are not converted
     testImportNotes (outDir, outDir.getChildFile ("stacker"),
                      "C:\\ProgramData\\Sample Magic\\Stacker\\AudioFiles/HiHat/HH Test/HH Test 01.wav");
+
+    // 9a2. Envelope modes
+    testEnvelopeModes (outDir, outDir.getChildFile ("stacker"),
+                       "C:\\ProgramData\\Sample Magic\\Stacker\\AudioFiles/HiHat/HH Test/HH Test 01.wav");
 
     // 9b. Multi-point envelopes
     {
@@ -990,7 +2985,7 @@ int main (int argc, char* argv[])
         check (energy (plain, 0.25, 0.4, sr) > 0.0f, "without envelope the layer still sounds after 250 ms");
 
         EnvelopeSet envs;
-        envs.amp[0].on = true;
+        envs.amp[0].mode = EnvelopeMode::shape;
         envs.amp[0].lengthMs = 200.0f;
         envs.amp[0].shape.numPoints = 3;
         envs.amp[0].shape.level = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
@@ -1002,11 +2997,11 @@ int main (int argc, char* argv[])
         check (analyse (shaped).finite, "amp envelope output is finite");
 
         // Sound: the pitch envelope changes the playback speed (+12 semitones = half the time).
-        envs.amp[0].on = false;
+        envs.amp[0].mode = EnvelopeMode::simple;
         setParam (q, layerId (0, ids::hold), 3000.0f);
         q.setEnvelopes (envs);
         const auto normalSpeed = renderNotes (q, sr, blockSize, 1.5, { 0.0 });
-        envs.pitch[0].on = true;
+        envs.pitch[0].mode = EnvelopeMode::shape;
         envs.pitch[0].shape.numPoints = 1;
         envs.pitch[0].shape.level[0] = 12.0f;
         q.setEnvelopes (envs);
@@ -1016,7 +3011,7 @@ int main (int argc, char* argv[])
                "pitch envelope at +12 semitones plays the sample in half the time");
 
         // State round trip
-        envs.amp[3].on = true;
+        envs.amp[3].mode = EnvelopeMode::shape;
         envs.amp[3].lengthMs = 1234.5f;
         envs.amp[3].shape.numPoints = 5;
         envs.amp[3].shape.level = { 0.2f, 1.0f, 0.6f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f };
@@ -1028,8 +3023,8 @@ int main (int argc, char* argv[])
         DrumStaplerProcessor r;
         r.setStateInformation (state.getData(), (int) state.getSize());
         const auto back = r.getEnvelopes();
-        bool same = back.amp[3].on && std::abs (back.amp[3].lengthMs - 1234.5f) < 0.01f && back.amp[3].shape.numPoints == 5
-                    && back.pitch[0].on && back.pitch[0].shape.numPoints == 1 && ! back.amp[0].on;
+        bool same = back.amp[3].usesShape() && std::abs (back.amp[3].lengthMs - 1234.5f) < 0.01f && back.amp[3].shape.numPoints == 5
+                    && back.pitch[0].usesShape() && back.pitch[0].shape.numPoints == 1 && back.amp[0].mode == EnvelopeMode::simple;
         for (size_t i = 0; i < 5; ++i)
             same = same && std::abs (back.amp[3].shape.level[i] - envs.amp[3].shape.level[i]) < 1.0e-5f
                         && std::abs (back.amp[3].shape.pos[i] - envs.amp[3].shape.pos[i]) < 1.0e-5f
@@ -1042,7 +3037,7 @@ int main (int argc, char* argv[])
         juce::MemoryBlock oldState;
         old.getStateInformation (oldState);
         r.setStateInformation (oldState.getData(), (int) oldState.getSize());
-        check (! r.getEnvelopes().amp[3].on && ! r.getEnvelopes().pitch[0].on, "loading another state resets the envelopes");
+        check (! r.getEnvelopes().amp[3].usesShape() && ! r.getEnvelopes().pitch[0].usesShape(), "loading another state resets the envelopes");
     }
 
     testKeyTracking (outDir, sr, blockSize);
@@ -1244,7 +3239,7 @@ int main (int argc, char* argv[])
         else
         {
             EnvelopeSet envs;
-            envs.amp[3].on = true;
+            envs.amp[3].mode = EnvelopeMode::shape;
             envs.amp[3].shape.numPoints = 3;
             envs.amp[3].shape.level = { 1.0f, 0.7f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
             envs.amp[3].shape.pos   = { 0.0f, 0.3f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
@@ -1253,15 +3248,7 @@ int main (int argc, char* argv[])
 
         std::unique_ptr<juce::AudioProcessorEditor> editor (q.createEditor());
         editor->setBounds (0, 0, editor->getWidth(), editor->getHeight());
-        ds::ui::EnvelopePage* page = nullptr;
-        for (auto* child : editor->getChildren())
-            if (auto* tabbed = dynamic_cast<juce::TabbedComponent*> (child))
-                for (int i = 0; i < tabbed->getNumTabs(); ++i)
-                    if (auto* candidate = dynamic_cast<ds::ui::EnvelopePage*> (tabbed->getTabContentComponent (i)))
-                    {
-                        page = candidate;
-                        tabbed->setCurrentTabIndex (i);
-                    }
+        auto* page = dynamic_cast<ds::ui::EnvelopePage*> (findById (*editor, "lower-envelope"));
         check (page != nullptr, "editor has the envelope page");
         if (page != nullptr)
         {
@@ -1296,23 +3283,23 @@ int main (int argc, char* argv[])
                 check (stream.openedOk() && png.writeImageToStream (image, stream), "envelope page screenshot (amp)");
             }
             // Screenshots of the EQ, CLIP, MACRO and GLOBAL pages
-            for (auto* child : editor->getChildren())
-                if (auto* tabbed = dynamic_cast<juce::TabbedComponent*> (child))
-                    for (const auto& name : { juce::String ("EQ"), juce::String ("CLIP"), juce::String ("MACRO"), juce::String ("GLOBAL") })
-                    {
-                        const int index = tabbed->getTabNames().indexOf (name);
-                        check (index >= 0, "editor has the " + name + " page");
-                        if (index < 0)
-                            continue;
-                        const int previous = tabbed->getCurrentTabIndex();
-                        tabbed->setCurrentTabIndex (index);
-                        const auto shot = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
-                        const auto f = outDir.getChildFile ("editor_" + name.toLowerCase() + ".png");
-                        f.deleteFile();
-                        juce::FileOutputStream stream (f);
-                        check (stream.openedOk() && png.writeImageToStream (shot, stream), name + " page screenshot");
-                        tabbed->setCurrentTabIndex (previous);
-                    }
+            clickButton (*editor, "page-fx");
+            for (const auto& [name, power] : std::vector<std::pair<juce::String, juce::String>> { { "EQ", ids::eqOn }, { "CLIP", ids::clipOn } })
+            {
+                auto* fxPage = findById (*editor, "fx-S1");
+                check (fxPage != nullptr && fxPage->isVisible() && findById (*fxPage, "ctl-" + channelId (0, power)) != nullptr,
+                       "editor has the " + name + " section on the FX page");
+                check (writeScreenshot (*editor, outDir.getChildFile ("editor_" + name.toLowerCase() + ".png")), name + " page screenshot");
+            }
+            for (const auto& [name, buttonId, pageId] : std::vector<std::array<juce::String, 3>> {
+                     { "MACRO", "right-assignments", "right-macros" }, { "GLOBAL", "tab-global", "lower-global" } })
+            {
+                clickButton (*editor, buttonId);
+                auto* shown = findById (*editor, pageId);
+                check (shown != nullptr && shown->isVisible(), "editor has the " + name + " page");
+                check (writeScreenshot (*editor, outDir.getChildFile ("editor_" + name.toLowerCase() + ".png")), name + " page screenshot");
+            }
+            clickButton (*editor, "tab-pitch");
 
             page->select (3, true);
             image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
@@ -1324,6 +3311,15 @@ int main (int argc, char* argv[])
             }
         }
     }
+
+    // 9e. Navigation of the editor
+    testNavigation (outDir, kick);
+
+    // 9f. EDIT, FX, AMP and PITCH
+    testChannelPages (outDir, kick, snare);
+
+    // 9g. Moving a control switches its unit on
+    testAutoSwitchOn (outDir, kick);
 
     // 10. Editor screenshot
     {
