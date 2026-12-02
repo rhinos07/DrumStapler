@@ -1853,7 +1853,8 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
                 return label;
         return (juce::Label*) nullptr;
     };
-    constexpr int clickMessage = 0x2f3f4f99;                            // Button::triggerClick() sends this
+    // static: a lambda may use it without a capture. MSVC requires a capture for a local constexpr (C3493).
+    static constexpr int clickMessage = 0x2f3f4f99;                     // Button::triggerClick() sends this
 
     // All kinds of direct input for a control. Each one changes the value.
     struct Input { juce::String name; std::function<void()> act; };
