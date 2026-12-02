@@ -6,20 +6,18 @@ using namespace ds::ui;
 
 namespace
 {
-    const juce::Colour pageBg     { 0xff26282c };
-    const juce::Colour wellColour { 0xff1c1e21 };
-    const juce::Colour gridColour { 0xff34373c };
-    const juce::Colour textColour { 0xffdfe3ea };
-    const juce::Colour dimText    { 0xff9198a3 };
+    // Colours: see Theme.h
+    const juce::Colour& pageBg     = theme::panel;
+    const juce::Colour& wellColour = theme::background;
+    const juce::Colour& gridColour = theme::line;
+    const juce::Colour& textColour = theme::text;
+    const juce::Colour& dimText    = theme::dimText;
 
     constexpr float pointRadius = 5.0f;
     constexpr float hitRadius = 9.0f;
     constexpr float minLengthMs = 50.0f, maxLengthMs = 10000.0f;
 
-    juce::Font uiFont (float size, bool bold = false)
-    {
-        return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
-    }
+    juce::Font uiFont (float size, bool bold = false) { return theme::font (size, bold); }
 
     juce::String msText (double ms)
     {
@@ -199,7 +197,7 @@ void EnvelopeGraph::paint (juce::Graphics& g)
     }
 
     // Axis labels
-    g.setFont (uiFont (10.0f));
+    g.setFont (uiFont (11.0f));
     g.setColour (dimText);
     for (int i = 0; i <= 4; i += 2)
     {
@@ -345,7 +343,7 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
         auto* b = modeButtons.add (new juce::TextButton (modeNames[(int) mode]));
         b->setComponentID ("env-mode-" + modeNames[(int) mode].toLowerCase());
         b->setTooltip (modeTips[(int) mode]);
-        b->setColour (juce::TextButton::textColourOnId, wellColour);
+        b->setColour (juce::TextButton::textColourOnId, theme::darkText);
         b->onClick = [this, mode] { store ([mode] (LayerEnvelope& e) { e.mode = mode; }); };
         addChildComponent (b);
     }
@@ -382,7 +380,7 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
     addChildComponent (lengthSlider);
 
     hintLabel.setText ("Drag points and lines. Double-click adds or deletes a point.", juce::dontSendNotification);
-    hintLabel.setFont (uiFont (10.0f));
+    hintLabel.setFont (uiFont (11.0f));
     hintLabel.setColour (juce::Label::textColourId, dimText);
     hintLabel.setJustificationType (juce::Justification::centredRight);
     addChildComponent (hintLabel);

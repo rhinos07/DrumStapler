@@ -6,16 +6,14 @@ using namespace ds::ui;
 
 namespace
 {
-    const juce::Colour pageBg     { 0xff26282c };
-    const juce::Colour wellColour { 0xff1c1e21 };
-    const juce::Colour textColour { 0xffdfe3ea };
-    const juce::Colour dimText    { 0xff9198a3 };
-    const juce::Colour macroColour { 0xfff0d060 };
+    // Colours: see Theme.h
+    const juce::Colour& pageBg      = theme::panel;
+    const juce::Colour& wellColour  = theme::background;
+    const juce::Colour& textColour  = theme::text;
+    const juce::Colour& dimText     = theme::dimText;
+    const juce::Colour& macroColour = theme::accent;
 
-    juce::Font uiFont (float size, bool bold = false)
-    {
-        return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
-    }
+    juce::Font uiFont (float size, bool bold = false) { return theme::font (size, bold); }
 
     // Name of a macro above its assignments
     class MacroRow : public juce::Component
@@ -57,7 +55,7 @@ namespace
             const auto chip = r.removeFromLeft (26);
             g.setColour (channelColour (channel));
             g.fillRoundedRectangle (chip.toFloat(), 3.0f);
-            g.setColour (wellColour);
+            g.setColour (theme::darkText);
             g.setFont (uiFont (11.0f, true));
             g.drawText (channelShortName (channel), chip, juce::Justification::centred);
 
@@ -79,25 +77,25 @@ void MacroKnob::mouseDown (const juce::MouseEvent& e)
 {
     ignoreGesture = e.mods.isPopupMenu();
     if (! ignoreGesture)
-        juce::Slider::mouseDown (e);
+        UnitSlider::mouseDown (e);
 }
 
 void MacroKnob::mouseDrag (const juce::MouseEvent& e)
 {
     if (! ignoreGesture)
-        juce::Slider::mouseDrag (e);
+        UnitSlider::mouseDrag (e);
 }
 
 void MacroKnob::mouseUp (const juce::MouseEvent& e)
 {
     if (! ignoreGesture)
-        juce::Slider::mouseUp (e);
+        UnitSlider::mouseUp (e);
 }
 
 void MacroKnob::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (! ignoreGesture)
-        juce::Slider::mouseDoubleClick (e);
+        UnitSlider::mouseDoubleClick (e);
 }
 
 void MacroMenuButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
@@ -198,9 +196,10 @@ void MacroControl::refresh()
 void MacroControl::resized()
 {
     auto area = getLocalBounds().reduced (2, 1);
-    name.setBounds (area.removeFromBottom (18));
-    menuButton.setBounds (area.getRight() - 16, area.getY(), 16, 14);
-    knob.setBounds (area.reduced (14, 0));
+    name.setBounds (area.removeFromBottom (24));
+    // The round knob leaves its upper corners free; the menu button lies on the right one, above the knob.
+    knob.setBounds (area.reduced (4, 0));
+    menuButton.setBounds (area.getRight() - 24, area.getY(), 24, 24);
 }
 
 //==============================================================================
@@ -219,10 +218,10 @@ void MacroPanel::refresh()
 void MacroPanel::paint (juce::Graphics& g)
 {
     g.fillAll (pageBg);
-    g.setColour (juce::Colour (0xff111214));
+    g.setColour (theme::separator);
     g.drawVerticalLine (0, 0.0f, (float) getHeight());
     g.setColour (dimText);
-    g.setFont (uiFont (10.0f, true));
+    g.setFont (uiFont (11.0f, true));
     g.drawText ("MACROS", getLocalBounds().withHeight (20).withTrimmedLeft (8), juce::Justification::centredLeft);
 }
 

@@ -6,18 +6,15 @@ using namespace ds::ui;
 
 namespace
 {
-    const juce::Colour pageBg     { 0xff26282c };
-    const juce::Colour wellColour { 0xff1c1e21 };
-    const juce::Colour textColour { 0xffdfe3ea };
-    const juce::Colour dimText    { 0xff9198a3 };
+    // Colours and sizes: see Theme.h
+    const juce::Colour& wellColour = theme::section;       // background of a section
+    const juce::Colour& textColour = theme::text;
+    const juce::Colour& dimText    = theme::dimText;
 
-    constexpr int titleHeight = 28;
-    constexpr int sectionGap = 6;
+    constexpr int titleHeight = theme::titleHeight;
+    constexpr int sectionGap = theme::sectionGap;
 
-    juce::Font uiFont (float size, bool bold = false)
-    {
-        return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
-    }
+    juce::Font uiFont (float size, bool bold = false) { return theme::font (size, bold); }
 
     juce::String controlId (const juce::String& paramId) { return "ctl-" + paramId; }
 
@@ -34,7 +31,7 @@ namespace
                 box.setTooltip (p->getName (64));
             addAndMakeVisible (box);
             label.setText (name.toUpperCase(), juce::dontSendNotification);
-            label.setFont (uiFont (10.5f, true));
+            label.setFont (uiFont (11.0f, true));
             label.setJustificationType (juce::Justification::centred);
             label.setColour (juce::Label::textColourId, textColour);
             label.setInterceptsMouseClicks (false, false);
@@ -330,7 +327,7 @@ void ChannelFxPage::resized()
 //==============================================================================
 namespace
 {
-    const juce::Colour masterColour { 0xffc9ced6 };
+    const juce::Colour& masterColour = theme::text;
 }
 
 MasterPage::MasterPage (DrumStaplerProcessor& p)

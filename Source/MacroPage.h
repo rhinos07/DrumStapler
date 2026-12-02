@@ -1,12 +1,14 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "UnitInput.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 
 namespace ds::ui
 {
 // Macro knob. The right mouse button opens the menu of the macro and must not change the value.
-class MacroKnob : public juce::Slider
+// It has no unit to switch on; UnitSlider gives it Shift + drag for fine adjustment.
+class MacroKnob : public UnitSlider
 {
 public:
     void mouseDown (const juce::MouseEvent&) override;

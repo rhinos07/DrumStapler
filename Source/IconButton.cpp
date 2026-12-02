@@ -1,4 +1,5 @@
 #include "IconButton.h"
+#include "Theme.h"
 
 using namespace ds::ui;
 
@@ -11,12 +12,12 @@ IconButton::IconButton (Icon i, const juce::String& text) : juce::Button (text),
 void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
     const auto area = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (juce::Colour (0xff2a2c30).brighter (down ? 0.25f : highlighted ? 0.15f : 0.0f));
+    g.setColour (ds::theme::control.brighter (down ? 0.25f : highlighted ? 0.15f : 0.0f));
     g.fillRoundedRectangle (area, 3.0f);
-    g.setColour (juce::Colour (0xff17181a));
+    g.setColour (ds::theme::line);
     g.drawRoundedRectangle (area, 3.0f, 1.0f);
 
-    const auto colour = isEnabled() ? juce::Colour (highlighted ? 0xffffffffu : 0xffdfe3eau) : juce::Colour (0xff5a5d63);
+    const auto colour = isEnabled() ? (highlighted ? juce::Colours::white : ds::theme::text) : ds::theme::dimText.withAlpha (0.5f);
     g.setColour (colour);
     const float s = juce::jmin (area.getWidth(), area.getHeight());
     const auto c = area.getCentre();
@@ -48,7 +49,7 @@ void IconButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
             break;
         }
         case Icon::help:
-            g.setFont (juce::Font (juce::FontOptions (s * 0.62f, juce::Font::bold)));
+            g.setFont (ds::theme::font (s * 0.62f, true));
             g.drawText ("?", area, juce::Justification::centred);
             break;
     }

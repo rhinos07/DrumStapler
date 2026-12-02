@@ -22,6 +22,7 @@ struct EditorViewState
     Page page = Page::edit;                 // page of the last sound channel; it stays the same for MASTER
     Tab tab = Tab::amp;
     RightPanel right = RightPanel::presets;
+    float scale = 1.0f;                     // size of the window: 0.75 to 2 times 1200 x 800
 
     bool isGlobal() const noexcept { return tab == Tab::global; }
     bool isMaster() const noexcept { return ! isGlobal() && selected == master; }

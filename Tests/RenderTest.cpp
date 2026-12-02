@@ -871,6 +871,14 @@ void clickButton (juce::Component& parent, const juce::String& id)
         b->onClick();
 }
 
+// All parts of the editor are inside one root component of 1200 x 800 (stage A, step 8).
+juce::Component& rootOf (juce::Component& editor)
+{
+    auto* root = findById (editor, "root");
+    jassert (root != nullptr);
+    return root != nullptr ? *root : editor;
+}
+
 // Presses and releases a mouse button in the middle of a component.
 void clickWithMouse (juce::Component& c, juce::ModifierKeys mods)
 {
@@ -1113,12 +1121,13 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
     auto layoutIsClean = [&]
     {
         std::vector<juce::Component*> shown;
-        for (auto* c : editor->getChildren())
-            if (c->isVisible() && dynamic_cast<juce::TooltipWindow*> (c) == nullptr)
+        auto& root = rootOf (*editor);
+        for (auto* c : root.getChildren())
+            if (c->isVisible() && c->getComponentID() != "help-page")
                 shown.push_back (c);
         for (size_t i = 0; i < shown.size(); ++i)
         {
-            if (shown[i]->getBounds().isEmpty() || ! editor->getLocalBounds().contains (shown[i]->getBounds()))
+            if (shown[i]->getBounds().isEmpty() || ! root.getLocalBounds().contains (shown[i]->getBounds()))
                 return false;
             for (size_t j = i + 1; j < shown.size(); ++j)
                 if (shown[i]->getBounds().intersects (shown[j]->getBounds()))
@@ -2795,7 +2804,7 @@ void testMasterScatterGlobal (const juce::File& outDir, const juce::File& sample
             for (auto* child : c.getChildren())
                 collect (*child, page);
         };
-        for (auto* child : editor->getChildren())
+        for (auto* child : rootOf (*editor).getChildren())
             collect (*child, child->getComponentID());
 
         std::map<juce::String, juce::StringArray> expected;
@@ -2965,8 +2974,10 @@ void testMasterScatterGlobal (const juce::File& outDir, const juce::File& sample
                     it.getItem().action();
             refresh();
         };
-        const juce::StringArray empty { "# Sample library", "- No folder set", "+ Choose Sample Library...",
-                                        "# Stacker installation", "- No folder set", "+ Choose Stacker Folder..." };
+        const juce::StringArray sizes { "# Window size", "+ 75 %", "+ 100 %", "+ 125 %", "+ 150 %", "+ 200 %" };
+        juce::StringArray empty { "# Sample library", "- No folder set", "+ Choose Sample Library...",
+                                  "# Stacker installation", "- No folder set", "+ Choose Stacker Folder..." };
+        empty.addArray (sizes);
         const bool emptyOk = items() == empty;
 
         answer = library;
@@ -2978,8 +2989,9 @@ void testMasterScatterGlobal (const juce::File& outDir, const juce::File& sample
         answer = stacker;
         items();
         run ("Choose Stacker Folder...");
-        const juce::StringArray set { "# Sample library", "- " + library.getFullPathName(), "+ Choose Sample Library...",
-                                      "# Stacker installation", "- " + stacker.getFullPathName(), "+ Choose Stacker Folder..." };
+        juce::StringArray set { "# Sample library", "- " + library.getFullPathName(), "+ Choose Sample Library...",
+                                "# Stacker installation", "- " + stacker.getFullPathName(), "+ Choose Stacker Folder..." };
+        set.addArray (sizes);
         check (emptyOk && wrongOk && p->getLibraryFolder() == library && p->getStackerFolder() == stacker && items() == set
                    && asked == 3 && messages == 1 && opened == 4,
                "gear menu: shows both folders and chooses them; a Stacker folder without presets is not saved and gets a message");
@@ -3313,9 +3325,9 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
         for (const auto* word : { "Coming from Stacker", "MASTER", "SPACE", "HUMANIZE", "SIMPLE", "SHAPE", "OFF", "SWITCHES ITS UNIT ON",
                                   "STACKER IMPORT", "NOT THERE YET", "approximation" })
             contentOk = contentOk && (juce::String (word) == "Coming from Stacker" ? true : text->getText().contains (word));
-        const bool open = help != nullptr && visible ("help-page") && help->getBounds() == editor->getLocalBounds()
-                          && editor->getIndexOfChildComponent (help) == editor->getNumChildComponents() - 1
-                             - (dynamic_cast<juce::TooltipWindow*> (editor->getChildComponent (editor->getNumChildComponents() - 1)) != nullptr ? 1 : 0);
+        auto& root = rootOf (*editor);
+        const bool open = help != nullptr && visible ("help-page") && help->getBounds() == root.getLocalBounds()
+                          && root.getIndexOfChildComponent (help) == root.getNumChildComponents() - 1;
         const bool shot = writeScreenshot (*editor, outDir.getChildFile ("step7_help.png"));
         clickButton (*editor, "help-close");
         const bool closed = ! visible ("help-page");
@@ -3350,6 +3362,218 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
         check (driveA == "Drive: 0.25" && driveB == "Drive: 0.50" && low.startsWith ("Low cut: ") && low.contains ("200")
                    && fader.startsWith ("S1 level: ") && master.startsWith ("Master level: ") && humanize.startsWith ("Time: ") && humanize.contains ("HUMANIZE: variation per hit"),
                "tooltips: function and current value ('" + driveB + "', '" + low + "', '" + fader + "')");
+    }
+}
+
+// Look, logo, sizes and scaling (stage A, step 8)
+void testLookAndScale (const juce::File& outDir, const juce::File& sample)
+{
+    namespace theme = ds::theme;
+    using View = EditorViewState;
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+
+    //--- Contrast of the theme (WCAG): text 4.5:1 on all surfaces that carry text
+    {
+        juce::StringArray low;
+        auto need = [&] (const char* what, juce::Colour fg, juce::Colour bg)
+        {
+            if (theme::contrast (fg, bg) < 4.5f)
+                low.add (juce::String (what) + " " + juce::String (theme::contrast (fg, bg), 2));
+        };
+        for (const auto& [name, bg] : std::vector<std::pair<const char*, juce::Colour>> {
+                 { "background", theme::background }, { "panel", theme::panel }, { "section", theme::section }, { "control", theme::control } })
+        {
+            need ((juce::String ("text on ") + name).toRawUTF8(), theme::text, bg);
+            need ((juce::String ("dim on ") + name).toRawUTF8(), theme::dimText, bg);
+            need ((juce::String ("accent on ") + name).toRawUTF8(), theme::accent, bg);
+        }
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            for (const auto& bg : { theme::background, theme::panel, theme::section })
+                need (("channel " + ds::ui::channelShortName (ch)).toRawUTF8(), theme::channel (ch), bg);
+            need (("dark text on channel " + ds::ui::channelShortName (ch)).toRawUTF8(), theme::darkText, theme::channel (ch));
+        }
+        need ("dark text on accent", theme::darkText, theme::accent);
+        need ("dark text on text (selected tab)", theme::darkText, theme::text);
+        check (low.isEmpty() && juce::exactlyEqual (theme::font (8.0f).getHeight(), theme::minTextSize),
+               "theme: text, dim text, accent and channel colours reach 4.5:1 where they are used; fonts are at least 11"
+                   + (low.isEmpty() ? juce::String() : ": " + low.joinIntoString (", ")));
+    }
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+    p->loadSampleIntoLayer (0, sample);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto* own = dynamic_cast<DrumStaplerEditor*> (editor.get());
+    auto& view = p->getEditorViewState();
+    auto& root = rootOf (*editor);
+    if (own == nullptr)
+        return;
+
+    //--- Logo
+    {
+        const auto* logo = own->getLogo();
+        const auto bounds = logo != nullptr ? logo->getDrawableBounds() : juce::Rectangle<float>();
+        check (logo != nullptr && ! bounds.isEmpty() && std::abs (bounds.getWidth() / bounds.getHeight() / (585.0f / 78.0f) - 1.0f) < 0.02f,
+               "logo: the embedded SVG loads (" + bounds.toString() + "), with the aspect ratio of the file");
+    }
+
+    //--- Sizes at 100 %: clickable parts at least 24 x 24, text at least 11 px, focus outline
+    {
+        struct Case { int channel; const char* tab; const char* page; const char* panel; };
+        juce::StringArray small, smallText, noOutline;
+        int parts = 0;
+        std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+        {
+            if (! c.isVisible() || dynamic_cast<juce::ScrollBar*> (&c) != nullptr)
+                return;
+            const bool clickable = dynamic_cast<juce::Button*> (&c) != nullptr || dynamic_cast<juce::ComboBox*> (&c) != nullptr
+                                   || dynamic_cast<juce::Slider*> (&c) != nullptr;
+            if (clickable && c.getParentComponent() != nullptr && dynamic_cast<juce::Slider*> (c.getParentComponent()) == nullptr)
+            {
+                ++parts;
+                if (c.getWidth() < theme::minClickSize || c.getHeight() < theme::minClickSize)
+                    small.addIfNotAlreadyThere (c.getComponentID().isNotEmpty() ? c.getComponentID() + " " + c.getBounds().toString()
+                                                                                : c.getTitle() + " " + c.getBounds().toString());
+                if (c.getWantsKeyboardFocus() && ! c.hasFocusOutline())
+                    noOutline.addIfNotAlreadyThere (c.getComponentID().isNotEmpty() ? c.getComponentID() : c.getTitle());
+            }
+            if (auto* l = dynamic_cast<juce::Label*> (&c))
+                if (l->getText().isNotEmpty() && l->getFont().getHeight() < theme::minTextSize - 0.01f)
+                    smallText.addIfNotAlreadyThere (l->getText() + " " + juce::String (l->getFont().getHeight(), 1));
+            if (auto* b = dynamic_cast<juce::TextButton*> (&c))
+                if (b->getLookAndFeel().getTextButtonFont (*b, b->getHeight()).getHeight() < theme::minTextSize - 0.01f)
+                    smallText.addIfNotAlreadyThere (b->getButtonText());
+            if (dynamic_cast<juce::Slider*> (&c) != nullptr || dynamic_cast<juce::ComboBox*> (&c) != nullptr)
+                return;            // their own parts (text box, arrows) belong to them
+            for (auto* child : c.getChildren())
+                walk (*child);
+        };
+        for (const auto& cs : { Case { 0, "tab-amp", "page-edit", "right-presets" }, Case { 0, "tab-pitch", "page-fx", "right-assignments" },
+                                Case { 3, "tab-amp", "page-edit", "right-assignments" }, Case { 3, "tab-pitch", "page-fx", "right-presets" },
+                                Case { View::master, "tab-scatter", "page-edit", "right-presets" }, Case { 1, "tab-global", "page-edit", "right-presets" } })
+        {
+            view = {};
+            clickWithMouse (*findById (*editor, "channel-" + ds::ui::channelShortName (cs.channel)), left);
+            clickButton (*editor, cs.tab);
+            clickButton (*editor, cs.page);
+            clickButton (*editor, cs.panel);
+            walk (root);
+        }
+        check (small.isEmpty() && parts > 150, "sizes: " + juce::String (parts) + " clickable parts in six views are at least 24 x 24"
+                                                   + (small.isEmpty() ? juce::String() : ": " + small.joinIntoString (", ")));
+        check (smallText.isEmpty(), "sizes: all labels and buttons use text of at least 11 px" + (smallText.isEmpty() ? juce::String() : ": " + smallText.joinIntoString (", ")));
+        check (noOutline.isEmpty(), "focus: every part that takes the keyboard focus shows an outline" + (noOutline.isEmpty() ? juce::String() : ": " + noOutline.joinIntoString (", ")));
+    }
+
+    //--- The selected channel can be seen in grey scale (not only by colour)
+    {
+        view = {};
+        clickWithMouse (*findById (*editor, "channel-S2"), left);
+        const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.0f);
+        auto meanGrey = [&] (const juce::String& id)
+        {
+            auto* c = findById (*editor, id);
+            const auto r = editor->getLocalArea (c, c->getLocalBounds()).reduced (2);
+            double sum = 0.0;
+            int n = 0;
+            for (int y = r.getY(); y < r.getBottom(); ++y)
+                for (int x = r.getX(); x < r.getRight(); ++x)
+                {
+                    sum += image.getPixelAt (x, y).getPerceivedBrightness();
+                    ++n;
+                }
+            return n > 0 ? sum / n : 0.0;
+        };
+        const double selected = meanGrey ("channel-S2"), other = meanGrey ("channel-S1");
+        check (selected - other > 0.25, "grey scale: the selected channel name is clearly brighter (" + juce::String (selected, 2) + " against "
+                                            + juce::String (other, 2) + ")");
+    }
+
+    //--- Shift + drag: five times finer, and no jump when Shift is released during the drag
+    {
+        view = {};
+        clickWithMouse (*findById (*editor, "channel-MASTER"), left);
+        juce::Slider* drive = nullptr;
+        std::function<void (juce::Component&)> find = [&] (juce::Component& c)
+        {
+            if (auto* sl = dynamic_cast<juce::Slider*> (&c); sl != nullptr && drive == nullptr)
+                drive = sl;
+            for (auto* child : c.getChildren())
+                find (*child);
+        };
+        find (*findById (*editor, "ctl-" + ids::fxDrive));
+        auto drag = [&] (juce::ModifierKeys firstHalf, juce::ModifierKeys secondHalf)
+        {
+            setParam (*p, ids::fxDrive, 0.2f);
+            const double start = drive->getValue();
+            const auto now = juce::Time::getCurrentTime();
+            auto event = [&] (juce::ModifierKeys mods, juce::Point<float> pos, int clicks)
+            {
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, mods, juce::MouseInputSource::defaultPressure,
+                                         juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                         juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, drive, drive, now,
+                                         drive->getLocalBounds().getCentre().toFloat(), now, clicks, pos != drive->getLocalBounds().getCentre().toFloat());
+            };
+            const auto c = drive->getLocalBounds().getCentre().toFloat();
+            drive->mouseDown (event (firstHalf, c, 1));
+            for (int i = 1; i <= 60; ++i)
+                drive->mouseDrag (event (i <= 30 ? firstHalf : secondHalf, c.translated (0.0f, (float) -i), 1));
+            drive->mouseUp (event (secondHalf, c.translated (0.0f, -60.0f), 1));
+            return drive->getValue() - start;
+        };
+        const juce::ModifierKeys shift (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier);
+        const double normal = drag (left, left), fine = drag (shift, shift), released = drag (shift, left);
+        check (drive != nullptr && normal > 0.15 && fine > 0.0 && std::abs (fine * ds::ui::UnitSlider::fineFactor - normal) < 0.03
+                   && std::abs (released - fine) < 0.011,
+               "Shift + drag: 60 px move Drive by " + juce::String (fine, 3) + " instead of " + juce::String (normal, 3)
+                   + "; releasing Shift during the drag does not jump (" + juce::String (released, 3) + ")");
+    }
+
+    //--- Scaling 75 to 200 %: one root, sharp logo, nothing cut off, the size stays only in memory
+    {
+        juce::PopupMenu shown;
+        own->showGearMenu = [&] (juce::PopupMenu m) { shown = m; };
+        auto choose = [&] (const juce::String& text)
+        {
+            clickButton (*editor, "gear");
+            for (juce::PopupMenu::MenuItemIterator it (shown); it.next();)
+                if (it.getItem().text == text && it.getItem().action != nullptr)
+                    it.getItem().action();
+        };
+        bool scaled = true;
+        for (const int percent : { 75, 100, 125, 150, 200 })
+        {
+            choose (juce::String (percent) + " %");
+            const float scale = (float) percent / 100.0f;
+            const auto area = editor->getLocalArea (&root, root.getLocalBounds());
+            scaled = scaled && editor->getWidth() == juce::roundToInt (1200 * scale) && editor->getHeight() == juce::roundToInt (800 * scale)
+                     && root.getWidth() == 1200 && root.getHeight() == 800 && area == editor->getLocalBounds()
+                     && std::abs (view.scale - scale) < 0.001f;
+            if (percent == 75 || percent == 100 || percent == 200)
+            {
+                view = {};
+                view.scale = scale;
+                clickWithMouse (*findById (*editor, "channel-S1"), left);
+                scaled = scaled && writeScreenshot (*editor, outDir.getChildFile ("step8_" + juce::String (percent) + ".png"));
+            }
+        }
+        auto* constrainer = editor->getConstrainer();
+        const bool limits = constrainer != nullptr && constrainer->getMinimumWidth() == 900 && constrainer->getMaximumWidth() == 2400
+                            && std::abs (constrainer->getFixedAspectRatio() - 1.5) < 0.001 && editor->isResizable();
+        own->setScale (5.0f);
+        const bool clamped = editor->getWidth() == 2400;
+        own->setScale (1.5f);
+        editor.reset();
+        editor.reset (p->createEditor());
+        const bool kept = editor->getWidth() == 1800;
+        DrumStaplerProcessor fresh;
+        std::unique_ptr<juce::AudioProcessorEditor> freshEditor (fresh.createEditor());
+        check (scaled && limits && clamped && kept && freshEditor->getWidth() == 1200,
+               "scaling: 75 to 200 % from the gear menu scale one root of 1200 x 800; limits and aspect ratio for resizing; "
+               "the size stays while the plugin is open, a new plugin starts with 100 %");
+        p->getEditorViewState().scale = 1.0f;
     }
 }
 
@@ -4397,6 +4621,9 @@ int main (int argc, char* argv[])
 
     // 9j. Scope, menus, import status, help and tooltips
     testScopeMenusStatus (outDir, kick, snare);
+
+    // 9k. Look, logo, sizes and scaling
+    testLookAndScale (outDir, kick);
 
     // 10. Editor screenshot
     {

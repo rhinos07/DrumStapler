@@ -67,11 +67,17 @@ juce_add_plugin(DrumStapler
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    ICON_BIG Resources/icon-1024.png
+    ICON_SMALL Resources/icon-48.png
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_CATEGORIES Instrument Drum
     AU_MAIN_TYPE kAudioUnitType_MusicDevice)
 
 target_sources(DrumStapler PRIVATE ${DRUMSTAPLER_SOURCES})
+
+# The logo of the interface (logo-fuer-dunkel.svg from ui-konzept/logo/final). The test program
+# builds the editor too, so it links the same data.
+juce_add_binary_data(DrumStaplerData SOURCES Resources/logo-fuer-dunkel.svg)
 
 target_compile_definitions(DrumStapler PUBLIC
     JUCE_WEB_BROWSER=0
@@ -80,7 +86,7 @@ target_compile_definitions(DrumStapler PUBLIC
     JUCE_DISPLAY_SPLASH_SCREEN=0)
 
 target_link_libraries(DrumStapler
-    PRIVATE ${DRUMSTAPLER_MODULES}
+    PRIVATE ${DRUMSTAPLER_MODULES} DrumStaplerData
     PUBLIC juce::juce_recommended_config_flags
            juce::juce_recommended_lto_flags
            juce::juce_recommended_warning_flags)
@@ -94,7 +100,7 @@ if(DRUMSTAPLER_BUILD_TESTS)
         JUCE_USE_CURL=0
         DRUMSTAPLER_HEADLESS_TEST=1)
     target_link_libraries(DrumStaplerTest
-        PRIVATE ${DRUMSTAPLER_MODULES}
+        PRIVATE ${DRUMSTAPLER_MODULES} DrumStaplerData
                 juce::juce_recommended_config_flags)
 
     # main() of the test keeps many processors on the stack: more than the 1 MB that Windows

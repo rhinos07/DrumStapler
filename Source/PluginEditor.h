@@ -2,6 +2,7 @@
 
 #include "ChannelPages.h"
 #include "IconButton.h"
+#include "Theme.h"
 #include "EnvelopeEditor.h"
 #include "MacroPage.h"
 #include "PluginProcessor.h"
@@ -35,6 +36,7 @@ public:
                                bool highlighted, bool down) override;
     juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
+    std::unique_ptr<juce::FocusOutline> createFocusOutlineForComponent (juce::Component&) override;
 };
 
 // Rotary knob with a name label below. Bound to one parameter.
@@ -202,6 +204,17 @@ private:
     std::unique_ptr<SliderAttachment> rootAttachment;
 };
 
+// Holds the whole interface at its base size of 1200 x 800. The editor scales it as one piece.
+class ScaledRoot : public juce::Component
+{
+public:
+    std::function<void (juce::Graphics&)> onPaint, onPaintOver;
+    std::function<void()> onResize;
+    void paint (juce::Graphics& g) override             { if (onPaint != nullptr) onPaint (g); }
+    void paintOverChildren (juce::Graphics& g) override { if (onPaintOver != nullptr) onPaintOver (g); }
+    void resized() override                             { if (onResize != nullptr) onResize(); }
+};
+
 // Small button with a gear: opens the menu with the folders.
 class GearButton : public juce::Button
 {
@@ -269,8 +282,14 @@ public:
     ~DrumStaplerEditor() override;
 
     void paint (juce::Graphics&) override;
-    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+
+    static constexpr int baseWidth = 1200, baseHeight = 800;
+    static constexpr float minScale = 0.75f, maxScale = 2.0f;
+    void setScale (float scale);            // 0.75 to 2; the size stays only in memory
+
+    // The logo, loaded once from the embedded SVG (empty if it cannot be read)
+    const juce::Drawable* getLogo() const noexcept { return logo.get(); }
 
     // Asks for a folder and calls the function with the result. The result is an empty file if the user
     // cancels. The test program replaces 'askForFolder', 'showGearMenu' and 'showMessage'.
@@ -299,6 +318,11 @@ private:
     void fileDoubleClicked (const juce::File& file) override;
     void browserRootChanged (const juce::File&) override {}
 
+    void paintContent (juce::Graphics&);
+    void paintContentOver (juce::Graphics&);
+    void layoutContent();
+    void showFocusOutlines (juce::Component&);
+
     void refreshAll();
     void createNavigation();
     void changeView (const std::function<void (ds::EditorViewState&)>& change);
@@ -318,6 +342,9 @@ private:
 
     DrumStaplerProcessor& processor;
     ds::ui::DrumLookAndFeel lookAndFeel;
+    ds::ui::ScaledRoot root;                    // parent of all parts; declared first, so it is deleted last
+    std::unique_ptr<juce::Drawable> logo;
+    juce::Rectangle<int> logoArea;
 
     juce::OwnedArray<ds::ui::ChannelStrip> strips;
     juce::OwnedArray<ds::ui::FilterStrip> filters;

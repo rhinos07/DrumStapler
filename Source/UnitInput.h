@@ -79,9 +79,18 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void lookAndFeelChanged() override;
 
+    // Shift + drag moves the value this many times more finely.
+    static constexpr double fineFactor = 5.0;
+
 private:
     void watchTextBox();
     DirectInput input;
+
+    // Shift + drag. Once Shift is pressed during a drag, the fine mode stays until the button is
+    // released: JUCE measures a normal drag from its start, so a change back would make the value jump.
+    bool fineAllowed = false, fineDrag = false;
+    double fineProportion = 0.0;
+    juce::Point<float> lastDragPosition;
 };
 
 class UnitComboBox : public juce::ComboBox
