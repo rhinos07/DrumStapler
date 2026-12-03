@@ -520,6 +520,11 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         const float semis = mod.semitones (i, param (layerId (i, ids::tune))) + (param (layerId (i, ids::fine)) + scatterCents()) / 100.0f + keySemis (i);
         L.rate = (L.data->sampleRate / sr) * std::pow (2.0, (double) semis / 12.0);
         L.startPos = param (layerId (i, ids::start)) * 0.001 * L.data->sampleRate;
+        if (const float startSum = mod.get (i, ModTarget::sampleStart); startSum != 0.0f && L.data->numFrames() > 0)
+        {
+            const double frames = (double) L.data->numFrames();
+            L.startPos = stacker::modulatedStartFraction (L.startPos / frames, startSum) * frames;
+        }
         L.delaySamples = msToSamples (param (layerId (i, ids::offset)) + scatterDelayMs (i), sr);
         L.attackSamples = msToSamples (param (layerId (i, ids::attack)), sr);
         L.holdSamples = msToSamples (param (layerId (i, ids::hold)), sr);

@@ -42,6 +42,7 @@ enum class ModTarget
     digitizeBits,    // amount: the sum S moves the control by sign (S) S^2
     digitizeRate,    // amount 1 = full range
     digitizeMix,     // amount 1 = full range, not limited
+    sampleStart,     // sample layers; the sum moves the start point towards the end or the beginning of the sample
     count
 };
 
@@ -51,7 +52,7 @@ inline const char* modTargetId (ModTarget t)
                                  "clipResonance", "clipMix", "eq1Gain", "eq2Gain", "lowCut", "highCut",
                                  "noiseColour", "noiseWidth", "eq1Freq", "eq2Freq", "flangerDelay", "flangerDepth",
                                  "flangerMix", "flangerFeedback", "delayTime", "delayLength",
-                                 "digitizeBits", "digitizeRate", "digitizeMix" };
+                                 "digitizeBits", "digitizeRate", "digitizeMix", "sampleStart" };
     return ids[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
@@ -61,7 +62,7 @@ inline const char* modTargetName (ModTarget t)
                                    "Clip Resonance", "Clip Mix", "EQ 1 Gain", "EQ 2 Gain", "Low Cut", "High Cut",
                                    "Noise Colour", "Noise Width", "EQ 1 Freq", "EQ 2 Freq", "Flanger Delay", "Flanger Depth",
                                    "Flanger Mix", "Flanger Feedback", "Delay Time", "Delay Length",
-                                   "Digitize Bits", "Digitize Rate", "Digitize Mix" };
+                                   "Digitize Bits", "Digitize Rate", "Digitize Mix", "Start" };
     return names[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
