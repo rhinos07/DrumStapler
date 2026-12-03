@@ -251,9 +251,12 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
                             float pos = (float) historyWrite - back;
                             if (pos < 0.0f)
                                 pos += (float) size;
-                            const int i0 = (int) pos;
-                            const int i1 = (i0 + 1) % size;
+                            // Near the end of the history the float position can round up to 'size' itself.
+                            int i0 = (int) pos;
                             const float frac = pos - (float) i0;
+                            if (i0 >= size)
+                                i0 -= size;
+                            const int i1 = (i0 + 1) % size;
                             eL = history->left[(size_t) i0] + frac * (history->left[(size_t) i1] - history->left[(size_t) i0]);
                             eR = history->right[(size_t) i0] + frac * (history->right[(size_t) i1] - history->right[(size_t) i0]);
                         }

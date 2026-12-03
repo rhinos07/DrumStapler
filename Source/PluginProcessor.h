@@ -142,6 +142,9 @@ public:
     }
     // Only in the test program: the tempo that a host would give (without a host: 120 BPM).
     void setTestBpm (double bpm) { currentBpm = bpm; }
+    // Only in the test program: length of the impulse that the room convolution uses. Before the loaded impulse
+    // is taken over, the convolution has its start impulse of 1 sample.
+    int getTestImpulseSize() const { return fx.currentImpulseSize(); }
 #endif
 
     // Settings of the master effects from the current parameters
