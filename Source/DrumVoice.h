@@ -63,6 +63,7 @@ struct SynthLayerSetup
     float noiseTone = 4000.0f;
     int noiseMode = 1;                  // 0 = low pass, 1 = band pass, 2 = high pass
     float oscLevel = 1.0f;              // level of the oscillator; 0 = noise and click only
+    float oscOutGain = 1.0f;            // with stackerCurves: 'SynthAmp' after the drive (oscillator + click)
     float click = 0.0f;
     float drive = 0.0f;
     int delaySamples = 0;

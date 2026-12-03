@@ -380,7 +380,7 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
                 if (stackerCurves)
                 {
                     // Oscillator: VERIFIED (G1 to G14), it drops twice as many dB as a sample layer.
-                    // Noise: ESTIMATE, the gain of a sample layer (closer to R5 than the square).
+                    // Noise: VERIFIED (NE2 to NE4), the gain of a sample layer, without the square.
                     const float g = p.ampEnv.shape.stackerGainAt (phase);
                     amp = g * g * fade;
                     noiseAmp = g * fade;
@@ -408,7 +408,9 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         {
             const float white = y.random.nextFloat() * 2.0f - 1.0f;
             // With a multi-point amp envelope the noise follows it; else it has its own decay.
-            noise = y.noiseFilter.processSample (0, white) * (customAmp ? noiseAmp : y.noiseEnv) * p.noise * 2.0f;
+            const float noiseGain = stackerCurves ? stacker::synthAmpGain (p.noise) * stacker::synthNoiseLevel
+                                                  : p.noise * 2.0f;
+            noise = y.noiseFilter.processSample (0, white) * (customAmp ? noiseAmp : y.noiseEnv) * noiseGain;
             y.noiseEnv *= y.noiseCoef;
         }
 
@@ -423,11 +425,13 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         }
 
         float x = 0.0f;
-        if (stackerCurves && p.drive > 0.001f)
+        if (stackerCurves)
         {
             // As in Stacker: the drive works on oscillator + click and depends on the envelope value;
-            // the noise is added after it.
-            x = stacker::synthDriveShape ((body + click) * std::max (1.0f, stackerDriveK * amp)) + noise;
+            // then 'SynthAmp'; the noise is added after both.
+            const float tone = p.drive > 0.001f ? stacker::synthDriveShape ((body + click) * std::max (1.0f, stackerDriveK * amp))
+                                                : body + click;
+            x = tone * p.oscOutGain + noise;
         }
         else
         {

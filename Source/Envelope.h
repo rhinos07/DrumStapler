@@ -196,6 +196,9 @@ struct EnvelopeSet
     // instead of valueAt. On after a Stacker import; off in new sounds and in states without it.
     bool stackerCurves = false;
 
+    // 'SynthAmp' of the imported Stacker sound (stored value 0..1). Only used with stackerCurves; 1 elsewhere.
+    float stackerSynthAmp = 1.0f;
+
     EnvelopeSet() noexcept { sanitiseModes(); }
 
     // Replaces modes that are not allowed by the default mode.

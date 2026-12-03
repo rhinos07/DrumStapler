@@ -18,6 +18,7 @@ namespace
     const juce::Identifier envMsProp ("ms");
     const juce::Identifier envPointsProp ("points");
     const juce::Identifier stackerCurvesProp ("stackerCurves");   // only written when on
+    const juce::Identifier stackerSynthAmpProp ("stackerSynthAmp"); // only written with stackerCurves and below 1
 
     const juce::Identifier macrosTag ("Macros");
     const juce::Identifier slotTag ("Slot");
@@ -459,6 +460,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.ampEnv = envs.amp[(size_t) synthChannel];
         S.pitchEnv = envs.pitch[(size_t) synthChannel];
         S.stackerCurves = envs.stackerCurves;
+        S.oscOutGain = envs.stackerCurves ? stacker::synthAmpGain (envs.stackerSynthAmp) : 1.0f;
         S.fx = fxSetup (synthChannel);
     }
 }
@@ -659,6 +661,8 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     // Only when on, so that the states of sounds without it stay as before.
     if (envs.stackerCurves)
         envTree.setProperty (stackerCurvesProp, true, nullptr);
+    if (envs.stackerCurves && envs.stackerSynthAmp < 1.0f)
+        envTree.setProperty (stackerSynthAmpProp, envs.stackerSynthAmp, nullptr);
     state.appendChild (envTree, nullptr);
 
     state.removeChild (state.getChildWithName (macrosTag), nullptr);
@@ -708,6 +712,7 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     }
     // Missing (older state or preset): off.
     envs.stackerCurves = (bool) envTree.getProperty (stackerCurvesProp, false);
+    envs.stackerSynthAmp = juce::jlimit (0.0f, 1.0f, (float) envTree.getProperty (stackerSynthAmpProp, 1.0f));
     setEnvelopes (envs);
 
     // States without macros (older version): default names, no assignments.

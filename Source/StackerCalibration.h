@@ -283,4 +283,18 @@ inline float synthDriveShape (float v)
     const float out = y[(size_t) i] + (y[(size_t) i + 1] - y[(size_t) i]) * (a - (float) i);
     return v < 0.0f ? -out : out;
 }
+// VERIFIED (SA1 to SA11, P3, G1, NE5 to NE7; see ERGEBNIS-OFFEN-1): 'SynthAmp' and 'SynthNoiseAmp' are gains
+// (e^(4x) - 1) / (e^4 - 1), on 0.005 dB. 0 is silent. 'SynthAmp' sits after the drive and before the fader and
+// acts on oscillator + click.
+inline float synthAmpGain (float x)
+{
+    static const float norm = 1.0f / (std::exp (4.0f) - 1.0f);
+    return (std::exp (4.0f * clamp01 (x)) - 1.0f) * norm;
+}
+
+// VERIFIED (NE1): gain of the noise with 'SynthNoiseAmp' 1, relative to the white noise of the synth voice.
+// Measured with the noise filter off, which DrumStapler plays as a low pass at 16 kHz.
+// ESTIMATE: 'SynthAmp' does not act on the noise (the noise has its own level; not measured together).
+constexpr float synthNoiseLevel = 0.8666f;
+
 } // namespace ds::stacker

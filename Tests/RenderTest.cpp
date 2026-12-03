@@ -394,11 +394,12 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     expect ({ { "FXBPMEnv1Switch", "1" } }, "Synth noise", "own envelope", false, "noise off");
     expect (with (noise, { { "SynthActive", "0" }, { "SynthNoiseColour", "0.2" } }), "Synth noise", "colour", true, "noise without oscillator");
 
-    // Oscillator level
-    expect ({ { "SynthAmp", "0.919" } }, "Synth", "oscillator level", true, "0.919");
-    expect ({ { "SynthAmp", "0.974168" } }, "Synth", "oscillator level", false, "default 0.974168");
-    expect ({ { "SynthAmp", "1" } }, "Synth", "oscillator level", false, "1.0");
-    expect (with (noise, { { "SynthActive", "0" }, { "SynthAmp", "0.5" } }), "Synth", "oscillator level", false, "noise only");
+    // Oscillator level: converted since calibration step 8, so no note; the import keeps the exact value.
+    expect ({ { "SynthAmp", "0.919" } }, "Synth", "oscillator level", false, "0.919 is converted");
+    check (load ({ { "SynthAmp", "0.819" } }) && std::abs (p.getEnvelopes().stackerSynthAmp - 0.819f) < 1.0e-6f
+               && p.getEnvelopes().stackerCurves,
+           "import: SynthAmp 0.819 is kept exactly in the sound");
+    check (load ({}) && p.getEnvelopes().stackerSynthAmp == 1.0f, "import: without SynthAmp the oscillator level is 1");
 
     // Envelope warp: converted since calibration step 3, so there is no note any more.
     for (const auto& [env, item] : Attributes { { "AmpEnv", "amp envelope warp" }, { "PitchEnv", "pitch envelope warp" } })
@@ -465,7 +466,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
                             { { "AmpEnv2Switch", "1" }, { "AmpEnv4Switch", "1" }, { "PitchEnv2Switch", "1" }, { "PitchEnv4Switch", "1" },
                               { "FilterBandSwitch2", "1" }, { "DistSwitch2", "1" } });
     const Attributes unread { { "SynthNoiseColour", "0.2" }, { "SynthNoiseWidth", "0.2" }, { "SynthNoiseFilterQ", "0.2" },
-                              { "FXBPMEnv1Switch", "1" }, { "SynthAmp", "0.5" }, { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
+                              { "FXBPMEnv1Switch", "1" }, { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
                               { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" }, { "FilterBandSlope2", "0.6667" },
                               { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
                               { "GlobalWidth", "0.4" }, { "DelayLength", "0.9" }, { "DelayMode", "1" }, { "DelayShape", "0.9" },
@@ -4367,6 +4368,7 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
     }
     {
         // Clip Filter cutoff and noise tone keep the old macro (factor 1000) with the switch on.
+        // The synth is off here: with the switch its levels differ (steps 6 to 8); the noise tone is checked below.
         auto clip = [&] (bool stackerCurves)
         {
             auto p = make (stackerCurves);
@@ -4375,23 +4377,53 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
             setParam (*p, channelId (1, ids::clipFilterMode), 1.0f);
             ModSlots slots;
             slots.add ({ 0, 1, ModTarget::clipCutoff, 0.3f, false });
-            slots.add ({ 0, 3, ModTarget::noiseTone, -0.3f, false });
             p->setModSlots (slots);
             setParam (*p, macroId (0), 0.7f);
-            setParam (*p, channelId (3, ids::mute), 0.0f);
-            setParam (*p, ids::synOn, 1.0f);
-            setParam (*p, ids::synNoise, 0.5f);
-            setParam (*p, ids::synDrive, 0.0f);   // the drive differs with the switch (step 7)
             p->setTestSeed (11);
             p->releaseResources();
             p->prepareToPlay (sr, blockSize);
             return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
         };
+        // Noise alone: the macro moves the tone by 1000^(-0.3 * 0.7) with and without the switch.
+        auto noiseTone = [&] (bool stackerCurves, bool macro)
+        {
+            auto p = make (stackerCurves);
+            for (const int ch : { 0, 1, 2 })
+                setParam (*p, channelId (ch, ids::mute), 1.0f);
+            setParam (*p, channelId (3, ids::mute), 0.0f);
+            setParam (*p, ids::synOn, 1.0f);
+            setParam (*p, ids::synOsc, 0.0f);
+            setParam (*p, ids::synClick, 0.0f);
+            setParam (*p, ids::synNoise, 0.5f);
+            setParam (*p, ids::synNoiseTone, macro ? 4000.0f : 4000.0f * std::pow (1000.0f, -0.3f * 0.7f));
+            ModSlots slots;
+            if (macro)
+                slots.add ({ 0, 3, ModTarget::noiseTone, -0.3f, false });
+            p->setModSlots (slots);
+            setParam (*p, macroId (0), 0.7f);
+            p->setTestSeed (11);
+            p->releaseResources();
+            p->prepareToPlay (sr, blockSize);
+            return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
+        };
+        bool toneSame = true;
+        for (const bool sc : { true, false })
+        {
+            const auto m = noiseTone (sc, true), f = noiseTone (sc, false);
+            double d = 0.0, e = 0.0;
+            for (int i = 0; i < m.getNumSamples(); ++i)
+            {
+                d += std::pow ((double) m.getSample (0, i) - f.getSample (0, i), 2.0);
+                e += std::pow ((double) f.getSample (0, i), 2.0);
+            }
+            toneSame = toneSame && e > 1.0e-6 && d <= e * 1.0e-10;
+        }
+        check (toneSame, "calibration filter macro: the noise tone moves by the old factor 1000 with and without the switch");
         const auto a = clip (true), b = clip (false);
         bool same = analyse (a).peak > 0.01f;
         for (int i = 0; i < a.getNumSamples() && same; ++i)
             same = a.getSample (0, i) == b.getSample (0, i) && a.getSample (1, i) == b.getSample (1, i);
-        check (same, "calibration filter macro: Clip Filter cutoff and noise tone sound the same with and without the switch");
+        check (same, "calibration filter macro: Clip Filter cutoff sounds the same with and without the switch");
     }
 }
 
@@ -4532,6 +4564,106 @@ void testCalibrationSynthDrive()
     check (std::abs (noiseOn) < 0.01 && oldQuiet > 5.0,
            "calibration synth drive: the noise does not go through it with the switch (" + juce::String (noiseOn, 3)
                + " dB); without the switch the old drive raises a quiet level (" + juce::String (oldQuiet, 2) + " dB)");
+}
+
+// Calibration, step 8: 'SynthAmp' and 'SynthNoiseAmp' as measured (SA1 to SA11, NE1 to NE7).
+// Only with stackerCurves on; without it the oscillator and the noise play as before.
+void testCalibrationSynthLevels()
+{
+    namespace sc = ds::stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+    auto dB = [] (double g) { return 20.0 * std::log10 (g); };
+
+    // Formula values (ERGEBNIS-OFFEN-1, measured against SynthAmp 1).
+    bool formulaOk = sc::synthAmpGain (0.0f) == 0.0f && std::abs (sc::synthAmpGain (1.0f) - 1.0f) < 1.0e-6f;
+    for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.1f, -40.75 }, { 0.5f, -18.47 }, { 0.819f, -6.46 },
+                                                                         { 0.974168f, -0.92 }, { 0.25f, -29.88 }, { 0.75f, -8.97 } })
+        formulaOk = formulaOk && std::abs (dB (sc::synthAmpGain (x)) - want) < 0.01;
+    check (formulaOk, "calibration synth levels: SynthAmp curve as measured (0.5 = " + juce::String (dB (sc::synthAmpGain (0.5f)), 2) + " dB)");
+
+    // Synth alone, amp envelope held at level 1; RMS in dB from 0.2 to 1.5 s.
+    auto level = [&] (bool stackerCurves, float synthAmp, bool noise, float noiseAmp, float drive = 0.0f)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        for (const int ch : { 0, 1, 2 })
+            setParam (*p, channelId (ch, ids::mute), 1.0f);
+        setParam (*p, ids::synOn, 1.0f);
+        setParam (*p, ids::synOsc, noise ? 0.0f : 1.0f);
+        setParam (*p, ids::synNoise, noise ? noiseAmp : 0.0f);
+        setParam (*p, ids::synDrive, drive);
+        setParam (*p, ids::synClick, 0.0f);
+        setParam (*p, ids::synGain, -12.0f);
+        EnvelopeSet envs;
+        envs.stackerCurves = stackerCurves;
+        envs.stackerSynthAmp = synthAmp;
+        auto& amp = envs.amp[3];
+        amp.mode = EnvelopeMode::shape;
+        amp.lengthMs = 2000.0f;
+        amp.shape.numPoints = 3;
+        amp.shape.level = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        amp.shape.pos   = { 0.0f, 0.95f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        amp.shape.curve = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        p->setEnvelopes (envs);
+        p->setTestSeed (21);
+        p->prepareToPlay (sr, blockSize);
+        const auto out = renderNotes (*p, sr, blockSize, 1.6, { 0.0 }, 127);
+        double e = 0.0;
+        const int a = (int) (0.2 * sr), b = (int) (1.5 * sr);
+        for (int i = a; i < b; ++i)
+            e += (double) out.getSample (0, i) * out.getSample (0, i);
+        return 10.0 * std::log10 (e / (b - a) + 1.0e-30);
+    };
+
+    // Oscillator: SynthAmp acts with the switch, also behind the drive; without the switch it does nothing.
+    const double osc05 = level (true, 0.5f, false, 0.0f) - level (true, 1.0f, false, 0.0f);
+    const double osc0819 = level (true, 0.819f, false, 0.0f) - level (true, 1.0f, false, 0.0f);
+    const double oscDrive = level (true, 0.5f, false, 0.0f, 1.0f) - level (true, 1.0f, false, 0.0f, 1.0f);
+    const double oscOff = level (false, 0.5f, false, 0.0f) - level (false, 1.0f, false, 0.0f);
+    check (std::abs (osc05 + 18.47) < 0.05 && std::abs (osc0819 + 6.46) < 0.05 && std::abs (oscDrive + 18.47) < 0.05
+               && std::abs (oscOff) < 1.0e-6,
+           "calibration synth levels: SynthAmp 0.5 / 0.819 = " + juce::String (osc05, 2) + " / " + juce::String (osc0819, 2)
+               + " dB, with drive 1 " + juce::String (oscDrive, 2) + " dB (after the drive), without the switch " + juce::String (oscOff, 3) + " dB");
+    check (level (true, 0.0f, false, 0.0f) < -200.0, "calibration synth levels: SynthAmp 0 silences the oscillator");
+
+    // Noise: SynthNoiseAmp follows the same curve with the switch, linear without; SynthAmp does not act on it.
+    const double n1 = level (true, 1.0f, true, 1.0f);
+    const double n05 = level (true, 1.0f, true, 0.5f) - n1;
+    const double n025 = level (true, 1.0f, true, 0.25f) - n1;
+    const double nAmp = level (true, 0.0f, true, 1.0f) - n1;
+    const double nOff = level (false, 1.0f, true, 0.5f) - level (false, 1.0f, true, 1.0f);
+    const double nLevel = n1 - level (false, 1.0f, true, 1.0f);
+    check (std::abs (n05 + 18.47) < 0.05 && std::abs (n025 + 29.88) < 0.05 && std::abs (nAmp) < 1.0e-6 && std::abs (nOff + 6.02) < 0.05,
+           "calibration synth levels: noise 0.5 / 0.25 = " + juce::String (n05, 2) + " / " + juce::String (n025, 2)
+               + " dB, SynthAmp 0 changes it by " + juce::String (nAmp, 3) + " dB, without the switch 0.5 = " + juce::String (nOff, 2) + " dB");
+    // NE1: Stacker plays the noise 7.25 dB below the old level of DrumStapler.
+    check (std::abs (nLevel + 7.25) < 0.05,
+           "calibration synth levels: noise 1 is " + juce::String (nLevel, 2) + " dB against the old level (NE1: -7.25)");
+
+    // State: kept with the switch, not written without it or at 1, so older states stay as they were.
+    DrumStaplerProcessor p;
+    auto roundTrip = [&] (bool stackerCurves, float synthAmp, bool& written)
+    {
+        EnvelopeSet envs;
+        envs.stackerCurves = stackerCurves;
+        envs.stackerSynthAmp = synthAmp;
+        p.setEnvelopes (envs);
+        juce::MemoryBlock block;
+        p.getStateInformation (block);
+        const auto xml = juce::AudioProcessor::getXmlFromBinary (block.getData(), (int) block.getSize());
+        written = xml != nullptr && xml->toString().contains ("stackerSynthAmp");
+        p.setEnvelopes (EnvelopeSet {});
+        p.setStateInformation (block.getData(), (int) block.getSize());
+        return p.getEnvelopes().stackerSynthAmp;
+    };
+    bool w1 = false, w2 = false, w3 = false;
+    const float kept = roundTrip (true, 0.819f, w1);
+    roundTrip (false, 0.819f, w2);
+    roundTrip (true, 1.0f, w3);
+    check (std::abs (kept - 0.819f) < 1.0e-6f && w1 && ! w2 && ! w3,
+           "calibration synth levels: SynthAmp is saved with the sound (only with the switch and below 1): kept "
+               + juce::String (kept, 4) + ", written " + juce::String ((int) w1) + juce::String ((int) w2) + juce::String ((int) w3));
 }
 
 void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stackerFolder, const juce::String& samplePath)
@@ -5828,6 +5960,7 @@ int main (int argc, char* argv[])
     testCalibrationVelocityFilter (outDir);
     testCalibrationSynthAmp();
     testCalibrationSynthDrive();
+    testCalibrationSynthLevels();
 
     // 10. Editor screenshot
     {

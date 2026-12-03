@@ -122,7 +122,7 @@ namespace
         const bool noiseOn = sk.on ("SynthNoiseActive") && sk.f ("SynthNoiseAmp") > 0.0f;
         const auto sounds = channelSounds (sk);
 
-        //--- Channels: filter slope, normalise, Clip Filter option, oscillator level
+        //--- Channels: filter slope, normalise, Clip Filter option
         for (int ch = 0; ch < numChannels; ++ch)
         {
             if (! sounds[(size_t) ch])
@@ -130,8 +130,6 @@ namespace
 
             const auto n = juce::String (ch + 1);
             juce::StringArray items;
-            if (ch == synthChannel && oscOn && sk.f ("SynthAmp", 1.0f) < 0.97f)
-                items.add ("oscillator level");
             if (sk.on ("FilterBandSwitch" + n) && differs (sk.f ("FilterBandSlope" + n, 1.0f), 1.0f))
                 items.add ("filter slope");
             if (ch != synthChannel && sk.on ("SampleNormalize" + n))
@@ -353,6 +351,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
 
     EnvelopeSet envs;
     envs.stackerCurves = true;
+    envs.stackerSynthAmp = std::clamp (sk.f ("SynthAmp", 1.0f), 0.0f, 1.0f);
 
     // Stacker mixer channel index (1-based) for each DrumStapler channel.
     auto idx = [] (int channel) { return juce::String (channel + 1); };

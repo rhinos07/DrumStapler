@@ -69,7 +69,7 @@ original (Stacker 1.0.1), the rest are estimates:
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer | Sample end point, loop mode, normalise, gate mode |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
-| Synth: oscillator and noise on/off, transpose, nearest waveform, drive, click, noise level, filter type and frequency | Mixed waveforms, oscillator level, noise colour, width, filter resonance and own envelope |
+| Synth: oscillator and noise on/off, transpose, nearest waveform, oscillator level, drive, click, noise level, filter type and frequency | Mixed waveforms, noise colour, width, filter resonance and own envelope |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
 | Scatter positions (as time offsets) | Scatter tempo sync; global length, tune and width |
 | Delay and impulse: the highest send level (used for all layers), delay time and low pass, impulse size and damping (approximate) | Send levels per layer, other delay settings, impulse high pass, tune, start, end, reverse and width |
@@ -77,8 +77,9 @@ original (Stacker 1.0.1), the rest are estimates:
 Measured and converted: frequency and resonance of the low and high cut, EQ frequency, gain and Q, channel and
 master fader, scatter range, macro sources and the amount of tune macros, noise filter type, envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
-macros on the low and high cut, and the drive of the synth (it acts only while the amp envelope is high; the noise
-does not go through it). Still estimated: the Clip Filter, noise frequency and level, oscillator level,
+macros on the low and high cut, the drive of the synth (it acts only while the amp envelope is high; the noise
+does not go through it), and the oscillator and noise levels of the synth. The oscillator level is kept with the
+imported sound; it has no control. Still estimated: the Clip Filter, noise frequency and filter shape,
 click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different
 from Stacker.
 
