@@ -532,6 +532,34 @@ void MasterPage::resized()
     area.removeFromRight (sectionGap);
     space.setBounds (area);
 
+    // In the even SPACE grid the note value ("1/128D") and the mode ("Count") do not fit:
+    // these two menus get 1.5 columns, the knobs share the rest. Rows and heights stay as they are.
+    {
+        juce::Array<juce::Component*> cells;
+        for (auto* c : space.getChildren())
+            if (c->getComponentID().startsWith ("ctl-"))
+                cells.add (c);
+        const auto isMenu = [] (const juce::Component* c)
+        {
+            return c->getComponentID() == "ctl-" + ids::pDelaySync || c->getComponentID() == "ctl-" + ids::pDelayMode;
+        };
+        if (! cells.isEmpty())
+        {
+            float units = 0.0f;
+            for (auto* c : cells)
+                units += isMenu (c) ? 1.5f : 1.0f;
+            const int x0 = cells.getFirst()->getX();
+            const float unitWidth = (float) (cells.getLast()->getRight() - x0) / units;
+            float x = (float) x0;
+            for (auto* c : cells)
+            {
+                const float w = unitWidth * (isMenu (c) ? 1.5f : 1.0f);
+                c->setBounds (juce::roundToInt (x), c->getY(), juce::roundToInt (x + w) - juce::roundToInt (x), c->getHeight());
+                x += w;
+            }
+        }
+    }
+
     exportButton.setBounds (exportSection.getHeaderArea().translated (exportSection.getX(), exportSection.getY())
                                 .withSizeKeepingCentre (exportSection.getWidth() - 24, 28));
     auto header = impulse.getHeaderArea().translated (impulse.getX(), impulse.getY());
