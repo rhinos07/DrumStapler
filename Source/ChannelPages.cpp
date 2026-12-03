@@ -154,8 +154,11 @@ void ControlSection::resized()
 //==============================================================================
 SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     : processor (p), channel (ch),
-      sample (p, "SAMPLE", channelColour (ch), 4),
+      sample (p, "SAMPLE", channelColour (ch), 2),
       tuning (p, "PAN AND TUNING", channelColour (ch), 3),
+      stereo (p, "STEREO", channelColour (ch), 3, layerId (ch, ids::stereoOn)),
+      width (p, "WIDTH", channelColour (ch), 2, layerId (ch, ids::widthOn)),
+      delay (p, "DELAY", channelColour (ch), 1),
       menuButton (IconButton::Icon::menu, IconButton::channelMenuTip),
       prevButton (IconButton::Icon::previous, IconButton::previousSampleTip),
       nextButton (IconButton::Icon::next, IconButton::nextSampleTip),
@@ -171,7 +174,14 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     tuning.addKnob (layerId (ch, ids::tune), "Tune");
     tuning.addKnob (layerId (ch, ids::fine), "Fine");
 
-    for (auto* s : { &sample, &tuning })
+    stereo.addChoice (layerId (ch, ids::stereoMode), "Mode", stereoModeNames());
+    stereo.addToggle (layerId (ch, ids::phaseLeft), "Phase L");
+    stereo.addToggle (layerId (ch, ids::phaseRight), "Phase R");
+    width.addKnob (layerId (ch, ids::width), "Width");
+    width.addKnob (layerId (ch, ids::monoFreq), "Mono Below");
+    delay.addKnob (layerId (ch, ids::sampleDelay), "L / R");
+
+    for (auto* s : { &sample, &tuning, &stereo, &width, &delay })
         addAndMakeVisible (s);
 
     fileLabel.setFont (uiFont (12.0f, true));
@@ -207,10 +217,17 @@ void SampleEditPage::refresh()
 void SampleEditPage::resized()
 {
     auto area = getLocalBounds().reduced (10, 6);
-    const int w = area.getWidth() - sectionGap;
-    sample.setBounds (area.removeFromLeft (w * 56 / 100));
+    const int w = area.getWidth() - 2 * sectionGap;
+    sample.setBounds (area.removeFromLeft (w * 26 / 100));
     area.removeFromLeft (sectionGap);
-    tuning.setBounds (area);
+    tuning.setBounds (area.removeFromLeft (w * 30 / 100));
+    area.removeFromLeft (sectionGap);
+    // Stereo tools: STEREO on top, WIDTH and DELAY below
+    stereo.setBounds (area.removeFromTop ((area.getHeight() - sectionGap) / 2));
+    area.removeFromTop (sectionGap);
+    delay.setBounds (area.removeFromRight (area.getWidth() / 3));
+    area.removeFromRight (sectionGap);
+    width.setBounds (area);
 
     auto bar = sample.getHeaderArea().translated (sample.getX(), sample.getY()).withSizeKeepingCentre (sample.getWidth() - 20, 26);
     for (auto* b : { &randomButton, &nextButton, &prevButton, &menuButton })

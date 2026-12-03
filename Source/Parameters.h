@@ -58,6 +58,15 @@ namespace ids
     inline const juce::String decay     { "decay" };
     inline const juce::String reverse   { "reverse" };
     inline const juce::String velSens   { "vel" };
+    // Stereo tools per sample layer (Stacker: Matrix, Phase, Width with mono limit, Sample Delay)
+    inline const juce::String stereoOn    { "ston" };
+    inline const juce::String stereoMode  { "stmode" };
+    inline const juce::String phaseLeft   { "phl" };
+    inline const juce::String phaseRight  { "phr" };
+    inline const juce::String widthOn     { "won" };
+    inline const juce::String width       { "width" };
+    inline const juce::String monoFreq    { "monof" };
+    inline const juce::String sampleDelay { "sdelay" };
 
     // Synth layer
     inline const juce::String synOn         { "S_on" };
@@ -143,6 +152,7 @@ juce::StringArray noiseModeNames();
 juce::StringArray clipModelNames();
 juce::StringArray clipFilterModeNames();
 juce::StringArray delaySyncNames();
+juce::StringArray stereoModeNames();
 double delaySyncBeats (int index);
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

@@ -16,6 +16,8 @@ juce::StringArray eqModeNames()     { return { "Low Shelf", "High Shelf", "Peak"
 juce::StringArray clipModelNames()  { return { "Tube", "Soft Clip", "Fold" }; }
 juce::StringArray clipFilterModeNames() { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
 // The 22 note values of the Stacker delay (calibration, package 40), short to long.
+juce::StringArray stereoModeNames() { return { "Stereo", "Swap", "Mono L", "Mono R" }; }
+
 juce::StringArray delaySyncNames()
 {
     return { "1/128T", "1/128", "1/128D", "1/64T", "1/64", "1/64D", "1/32T", "1/32", "1/32D", "1/16T", "1/16",
@@ -111,6 +113,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat  (layout, layerId (i, ids::decay),      n + "Decay", skewed (1.0f, 5000.0f, 400.0f), 1000.0f, "ms");
         addBool   (layout, layerId (i, ids::reverse),    n + "Reverse", false);
         addFloat  (layout, layerId (i, ids::velSens),    n + "Velocity", Range (0.0f, 1.0f, 0.01f), 0.7f);
+
+        // Stereo tools, as in Stacker. The sample delay acts without a switch.
+        addBool   (layout, layerId (i, ids::stereoOn),    n + "Stereo On", false);
+        addChoice (layout, layerId (i, ids::stereoMode),  n + "Stereo Mode", stereoModeNames(), 0);
+        addBool   (layout, layerId (i, ids::phaseLeft),   n + "Phase Left", false);
+        addBool   (layout, layerId (i, ids::phaseRight),  n + "Phase Right", false);
+        addBool   (layout, layerId (i, ids::widthOn),     n + "Width On", false);
+        addFloat  (layout, layerId (i, ids::width),       n + "Width", Range (0.0f, 1.0f, 0.0f), 0.5f);
+        addFloat  (layout, layerId (i, ids::monoFreq),    n + "Mono Below", skewed (20.0f, 20000.0f, 300.0f), 20.0f, "Hz");
+        addFloat  (layout, layerId (i, ids::sampleDelay), n + "Sample Delay", Range (-10000.0f, 10000.0f, 1.0f), 0.0f, "smp");
     }
 
     addBool   (layout, ids::synOn,         "Synth On", false);
