@@ -3703,6 +3703,14 @@ void testCalibrationImport (const juce::File& outDir)
                                                                     { 1.0f / 3.0f, -1 }, { 0.8f, -1 }, { 0.9f, -1 }, { 1.0f, -1 } })
         if (sc::modMacroIndex (x) != want)
             wrong.add ("modMacroIndex (" + juce::String (x, 4) + ") = " + juce::String (sc::modMacroIndex (x)));
+    // Macros on EQ gain (step 9), values of ERGEBNIS-OFFEN-1 and -2: base value, sum of depth x source -> dB.
+    for (const auto& [baseX, shift, want] : std::vector<std::tuple<float, float, double>> {
+             { 0.5f, 0.5f, 10.881 }, { 0.5f, 0.25f, 7.044 }, { 0.5f, 0.125f, 4.217 }, { 0.5f, 1.0f, 15.563 }, { 0.5f, -0.5f, -4.682 },
+             { 0.25f, 0.5f, 0.0 }, { 0.75f, 0.5f, 15.563 }, { 0.5f, -1.0f + 0.5f, -4.682 }, { 0.75f, 1.0f - 0.5f, 15.563 }, { 0.0f, -1.0f, -15.563 } })
+        expect ("modulatedEqGainDb", shift, sc::modulatedEqGainDb (sc::eqGainDb (baseX), shift), want, true);
+    for (const float db : { -15.563f, -4.68f, 0.0f, 3.0f, 10.88f, 15.563f })
+        if (sc::modulatedEqGainDb (db, 0.0f) != db || std::abs (sc::eqGainDb ((float) sc::eqGainPosition (db)) - db) > 1.0e-3f)
+            wrong.add ("eqGainPosition (" + juce::String (db) + ")");
     check (wrong.isEmpty(), "calibration: the measured conversions give the values of the work order" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
 
     //--- Import of synthetic presets
@@ -4365,6 +4373,46 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
         check (highOnDiff < -40.0 && highOffDiff < -40.0,
                "calibration filter macro: the high cut moves to 4439.6 Hz with the switch (" + juce::String (highOnDiff, 1) + " dB) and to 3556.6 Hz without it ("
                    + juce::String (highOffDiff, 1) + " dB)");
+    }
+    {
+        // EQ 2 gain (peak at 3 kHz), step 9: with the switch a macro moves the stored value of Stacker by
+        // 0.5 x depth x source, summed over the slots and then limited; without it +/-24 dB as before.
+        auto eq = [&] (bool stackerCurves, float baseDb, std::vector<float> amounts, float macro)
+        {
+            auto p = make (stackerCurves);
+            setParam (*p, channelId (1, ids::eqOn), 1.0f);
+            setParam (*p, channelId (1, ids::eq2Mode), 2.0f);
+            setParam (*p, channelId (1, ids::eq2Freq), 3000.0f);
+            setParam (*p, channelId (1, ids::eq2Gain), baseDb);
+            ModSlots slots;
+            for (const float a : amounts)
+                slots.add ({ 0, 1, ModTarget::eq2Gain, a, false });
+            p->setModSlots (slots);
+            setParam (*p, macroId (0), macro);
+            p->releaseResources();
+            p->prepareToPlay (sr, blockSize);
+            return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
+        };
+        auto difference = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+        {
+            double d = 0.0, e = 0.0;
+            for (int i = 0; i < a.getNumSamples(); ++i)
+            {
+                d += std::pow (a.getSample (0, i) - b.getSample (0, i), 2.0);
+                e += std::pow (a.getSample (0, i), 2.0);
+            }
+            return 10.0 * std::log10 (d / e + 1.0e-30);
+        };
+        const double d1 = difference (eq (true, 0.0f, {}, 0.0f), eq (true, 0.0f, {}, 0.0f));
+        const double plus50 = difference (eq (true, 10.88f, {}, 0.0f), eq (true, 0.0f, { 0.5f }, 1.0f));      // X7: +10.881 dB
+        const double half = difference (eq (true, 7.04f, {}, 0.0f), eq (true, 0.0f, { 0.5f }, 0.5f));        // MQ1: +7.044 dB
+        const double limited = difference (eq (true, 15.56f, {}, 0.0f), eq (true, 10.88f, { 1.0f, -0.5f }, 1.0f)); // MS3: +15.563 dB
+        const double old = difference (eq (false, 12.0f, {}, 0.0f), eq (false, 0.0f, { 0.5f }, 1.0f));      // before: 0.5 x 24 dB
+        const double wrongOld = difference (eq (true, 12.0f, {}, 0.0f), eq (true, 0.0f, { 0.5f }, 1.0f));
+        check (d1 < -200.0 && plus50 < -60.0 && half < -60.0 && limited < -60.0 && old < -60.0 && wrongOld > -50.0,
+               "calibration EQ macro: with the switch +50 % / macro 1 = +10.88 dB (" + juce::String (plus50, 1) + " dB), macro 0.5 = +7.04 dB ("
+                   + juce::String (half, 1) + " dB), two slots limited to +15.56 dB (" + juce::String (limited, 1) + " dB); without it +12 dB as before ("
+                   + juce::String (old, 1) + " dB)");
     }
     {
         // Clip Filter cutoff and noise tone keep the old macro (factor 1000) with the switch on.

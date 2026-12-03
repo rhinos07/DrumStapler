@@ -168,6 +168,25 @@ inline float eqGainDb (float x)
     return (float) (20.0 * std::log10 (factor));
 }
 
+// The inverse of eqGainDb: the stored value 0..1 of a gain in dB (limited to the range of Stacker).
+inline double eqGainPosition (double db)
+{
+    const double factor = std::pow (10.0, db / 20.0);
+    const double d = factor >= 1.0 ? (factor - 1.0) / 5.0 : (factor - 1.0) * 6.0 / 5.0;
+    return std::clamp ((d + 1.0) * 0.5, 0.0, 1.0);
+}
+
+// A macro on EQ gain moves the stored value by 0.5 x depth x source, summed over all slots on the target and
+// then limited to 0..1; then eqGainDb. 'shift' is the sum of depth (-1..1) x source (UNI: macro, BI: 2 macro - 1).
+// VERIFIED (MQ1 to MQ10, X7, MS1 to MS4: peak bands 1 and 2, UNI and BI, the limit, two slots; MH1 to MH3: low
+// shelf), within 0.001 dB. Without a shift the gain stays exactly as it is.
+inline float modulatedEqGainDb (float db, float shift)
+{
+    if (shift == 0.0f)
+        return db;
+    return eqGainDb ((float) std::clamp (eqGainPosition ((double) db) + 0.5 * (double) shift, 0.0, 1.0));
+}
+
 // EQ Q of the peak: bandwidth B = 10 - 9.75 x octaves, Q = 1 / (2 sinh (ln 2 / 2 * B)).
 // VERIFIED within about 0.3 % at 1062 Hz with 5 positions (measured 0.0312, 0.0730, 0.1740, 0.4655,
 // 5.746). The shelves keep their fixed slope (Q 0.707); their form is not measured.

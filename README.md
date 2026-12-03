@@ -79,7 +79,7 @@ Rez; the 24 and 48 dB types play as 12 dB), EQ frequency, gain and Q, channel an
 master fader, scatter range, macro sources and the amount of tune macros, noise filter type and frequency (the tone control
 ends at 200 Hz and 16 kHz), envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
-macros on the low and high cut, the drive of the synth (it acts only while the amp envelope is high; the noise
+macros on the low and high cut and on EQ gain (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), and the oscillator and noise levels of the synth. The oscillator level is kept with the
 imported sound; it has no control. Still estimated: the Clip Filter, noise filter off (a low pass at 16 kHz),
 click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different

@@ -380,10 +380,16 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     {
         LayerFxSetup f;
         f.eqOn = param (channelId (ch, ids::eqOn)) > 0.5f;
+        // With the switch a macro moves the stored value of Stacker (step 9); else +/-24 dB as before.
+        auto eqGain = [&] (ModTarget t, const juce::String& id)
+        {
+            return envs.stackerCurves ? stacker::modulatedEqGainDb (param (channelId (ch, id)), mod.get (ch, t))
+                                      : mod.gainDb (ch, t, param (channelId (ch, id)));
+        };
         f.bands[0] = { (EqMode) (int) param (channelId (ch, ids::eq1Mode)), param (channelId (ch, ids::eq1Freq)),
-                       mod.gainDb (ch, ModTarget::eq1Gain, param (channelId (ch, ids::eq1Gain))), param (channelId (ch, ids::eq1Q)) };
+                       eqGain (ModTarget::eq1Gain, ids::eq1Gain), param (channelId (ch, ids::eq1Q)) };
         f.bands[1] = { (EqMode) (int) param (channelId (ch, ids::eq2Mode)), param (channelId (ch, ids::eq2Freq)),
-                       mod.gainDb (ch, ModTarget::eq2Gain, param (channelId (ch, ids::eq2Gain))), param (channelId (ch, ids::eq2Q)) };
+                       eqGain (ModTarget::eq2Gain, ids::eq2Gain), param (channelId (ch, ids::eq2Q)) };
         f.clipOn = param (channelId (ch, ids::clipOn)) > 0.5f;
         f.drive = mod.unit (ch, ModTarget::clipDrive, param (channelId (ch, ids::clipDrive)));
         f.model = (ClipModel) (int) param (channelId (ch, ids::clipModel));
