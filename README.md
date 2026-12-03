@@ -65,7 +65,7 @@ original (Stacker 1.0.1), the rest are estimates:
 
 | Converted | Not converted |
 |---|---|
-| Samples and impulse response (also found by file name in the library and Stacker folders) | Digitize, the flanger low pass and the Clip Filter option |
+| Samples and impulse response (also found by file name in the library and Stacker folders) | Digitize and the Clip Filter option (the flanger low pass has no effect in Stacker) |
 | Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | |
 | Filter on/off, low cut, high cut, resonance, slope (12, 24, 48 dB; Rez is 12 dB with resonance) | |
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |

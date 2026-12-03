@@ -5,7 +5,8 @@
 // Mod Shift of one layer (Stacker: ring modulator), after the Flanger and before the layer filter
 // (calibration, packages 45 to 51):
 // - Ring: y = (1 - m) x + m x sin (2 pi fc t), both sidebands at -6 dB each for m = 1.
-// - Shift up: y = (1 - m) x + m * (x shifted up by fc), only the upper sideband (single sideband modulation).
+// - Shift up: y = (1 - m) x + m * (x shifted up by fc), only the upper sideband (single sideband modulation),
+//   with the 90 degree network of Stacker (packages 73, 76); at 0 Hz the input passes through.
 // Both sides use the same carrier. The carrier runs freely; 'startPhase' gives its phase at the note.
 namespace ds
 {
@@ -28,24 +29,23 @@ public:
     bool isActive() const noexcept { return active; }
 
 private:
-    // 90 degree phase difference network (two chains of six 2nd order allpass sections, the form of
-    // O. Niemitalo's Hilbert transformer with own coefficients): 'real' and 'imaginary' of the analytic signal.
+    // 90 degree phase difference network of Stacker: two chains of six first order allpass sections,
+    // the cosine branch ('real') and the sine branch ('imaginary').
     struct Allpass
     {
-        float a = 0.0f, x1 = 0.0f, x2 = 0.0f, y1 = 0.0f, y2 = 0.0f;
-        float process (float x) noexcept
+        double a = 0.0, x1 = 0.0, y1 = 0.0;
+        double process (double x) noexcept
         {
-            const float y = a * (x + y2) - x2;
-            x2 = x1; x1 = x;
-            y2 = y1; y1 = y;
+            const double y = a * (x + y1) - x1;
+            x1 = x;
+            y1 = y;
             return y;
         }
     };
     struct Hilbert
     {
         std::array<Allpass, 6> re, im;
-        float reDelay = 0.0f;
-        void reset (double sampleRate) noexcept;
+        void reset() noexcept;
         void process (float x, float& real, float& imag) noexcept;
     };
 
