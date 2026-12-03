@@ -168,6 +168,25 @@ inline float eqGainDb (float x)
     return (float) (20.0 * std::log10 (factor));
 }
 
+// The inverse of eqGainDb: the stored value 0..1 of a gain in dB (limited to the range of Stacker).
+inline double eqGainPosition (double db)
+{
+    const double factor = std::pow (10.0, db / 20.0);
+    const double d = factor >= 1.0 ? (factor - 1.0) / 5.0 : (factor - 1.0) * 6.0 / 5.0;
+    return std::clamp ((d + 1.0) * 0.5, 0.0, 1.0);
+}
+
+// A macro on EQ gain moves the stored value by 0.5 x depth x source, summed over all slots on the target and
+// then limited to 0..1; then eqGainDb. 'shift' is the sum of depth (-1..1) x source (UNI: macro, BI: 2 macro - 1).
+// VERIFIED (MQ1 to MQ10, X7, MS1 to MS4: peak bands 1 and 2, UNI and BI, the limit, two slots; MH1 to MH3: low
+// shelf), within 0.001 dB. Without a shift the gain stays exactly as it is.
+inline float modulatedEqGainDb (float db, float shift)
+{
+    if (shift == 0.0f)
+        return db;
+    return eqGainDb ((float) std::clamp (eqGainPosition ((double) db) + 0.5 * (double) shift, 0.0, 1.0));
+}
+
 // EQ Q of the peak: bandwidth B = 10 - 9.75 x octaves, Q = 1 / (2 sinh (ln 2 / 2 * B)).
 // VERIFIED within about 0.3 % at 1062 Hz with 5 positions (measured 0.0312, 0.0730, 0.1740, 0.4655,
 // 5.746). The shelves keep their fixed slope (Q 0.707); their form is not measured.
@@ -214,7 +233,18 @@ inline bool isSynthWaveMorph (float x)
 }
 
 // VERIFIED. Noise filter of the synth: the steps 0 to 3 are Off, LP, HP, BP (menu of Stacker 1.0.1
-// and N2 to N4). The frequency and the resonance of the noise filter stay ESTIMATE.
+// and N2 to N4). Off is no filter (NF12). The resonance of the noise filter is not converted yet.
+// VERIFIED (101 displayed values, NG2 to NG5 and NF1 to NF5): frequency 20 + 21980 S(x, 6) Hz; -3 dB there
+// with Q 0, at every sample rate.
+inline float noiseFilterHz (float x) { return 20.0f + 21980.0f * expShape (clamp01 (x), 6.0f); }
+
+// VERIFIED (NF6): with Q 0 the noise filter is a state variable filter with Q 0.7071; its band pass is not
+// normalised (-3 dB in the centre), as the band pass of juce::dsp::StateVariableTPTFilter with this Q.
+constexpr float noiseFilterQ = 0.7071f;
+
+// VERIFIED (FT7, FT8, FQ1 to FQ4): the Q of the layer filters acts only with the type Rez ('FilterBandSlope'
+// 1). The types 12, 24 and 48 dB are Butterworth stages; 12 dB is the same as Rez with Q 0 (FT1, FT4).
+inline bool filterSlopeIsRez (float slope) { return std::lround (clamp01 (slope) * 3.0f) == 3; }
 inline int noiseFilterStep (float x) { return std::clamp ((int) std::lround (clamp01 (x) * 3.0f), 0, 3); }
 
 // Index of noiseModeNames() (low pass, band pass, high pass) for a step. Off has no index: the import
@@ -283,4 +313,18 @@ inline float synthDriveShape (float v)
     const float out = y[(size_t) i] + (y[(size_t) i + 1] - y[(size_t) i]) * (a - (float) i);
     return v < 0.0f ? -out : out;
 }
+// VERIFIED (SA1 to SA11, P3, G1, NE5 to NE7; see ERGEBNIS-OFFEN-1): 'SynthAmp' and 'SynthNoiseAmp' are gains
+// (e^(4x) - 1) / (e^4 - 1), on 0.005 dB. 0 is silent. 'SynthAmp' sits after the drive and before the fader and
+// acts on oscillator + click.
+inline float synthAmpGain (float x)
+{
+    static const float norm = 1.0f / (std::exp (4.0f) - 1.0f);
+    return (std::exp (4.0f * clamp01 (x)) - 1.0f) * norm;
+}
+
+// VERIFIED (NE1): gain of the noise with 'SynthNoiseAmp' 1, relative to the white noise of the synth voice.
+// Measured with the noise filter off, which DrumStapler plays as a low pass at 16 kHz.
+// ESTIMATE: 'SynthAmp' does not act on the noise (the noise has its own level; not measured together).
+constexpr float synthNoiseLevel = 0.8666f;
+
 } // namespace ds::stacker

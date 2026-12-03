@@ -79,13 +79,6 @@ struct ModValues
 
     // Helpers that apply a movement to a parameter value.
     float semitones (int ch, float base) const noexcept { return base + get (ch, ModTarget::tune) * 48.0f; }
-    // A macro moves the gain within +/-12 dB. An imported base value above 12 dB is not cut: the limit is
-    // then the base value itself. For base values within +/-12 dB nothing changes.
-    float gainDb (int ch, ModTarget t, float base) const noexcept
-    {
-        const float limit = std::max (12.0f, std::abs (base));
-        return std::clamp (base + get (ch, t) * 24.0f, -limit, limit);
-    }
     float unit (int ch, ModTarget t, float base) const noexcept { return std::clamp (base + get (ch, t), 0.0f, 1.0f); }
     float frequency (int ch, ModTarget t, float base) const noexcept
     {

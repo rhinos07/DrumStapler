@@ -155,7 +155,8 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
                                : y.setup.noiseMode == 2 ? juce::dsp::StateVariableTPTFilterType::highpass
                                                         : juce::dsp::StateVariableTPTFilterType::bandpass);
         y.noiseFilter.setCutoffFrequency (juce::jlimit (20.0f, nyquistLimit, y.setup.noiseTone));
-        y.noiseFilter.setResonance (y.setup.noiseMode == 1 ? 0.9f : 0.707f);
+        // The band pass has the Q of Stacker (-3 dB in the centre).
+        y.noiseFilter.setResonance (y.setup.noiseMode == 1 ? stacker::noiseFilterQ : 0.707f);
         y.filter.start (y.setup.filter, sampleRate);
         y.fx.start (y.setup.fx, sampleRate);
         active = true;
@@ -252,7 +253,6 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
     const bool customAmp = s.setup.ampEnv.usesShape();
     const bool ampOff = s.setup.ampEnv.mode == EnvelopeMode::off;
     const bool customPitch = s.setup.pitchEnv.usesShape();
-    const bool stackerCurves = s.setup.stackerCurves;
     // Off: only the end of the sample stops the layer.
     const int end = customAmp ? s.ampEnvSamples
                               : ampOff ? std::numeric_limits<int>::max() : holdEnd + s.setup.decaySamples;
@@ -279,7 +279,7 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         {
             const auto& shape = s.setup.ampEnv.shape;
             const float phase = (float) s.t * ampStep;
-            s.env = (stackerCurves ? shape.stackerGainAt (phase) : shape.valueAt (phase)) * envEndFade (s.t, end);
+            s.env = shape.stackerGainAt (phase) * envEndFade (s.t, end);
             if (startsInside && s.t < envEdgeSamples)
                 s.env *= (float) (s.t + 1) / (float) envEdgeSamples;
         }
@@ -309,10 +309,8 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         right[i] += r;
         peak = juce::jmax (peak, std::abs (l), std::abs (r));
 
-        if (customPitch && stackerCurves)
+        if (customPitch)
             s.pos += s.setup.rate * s.setup.pitchEnv.shape.stackerSpeedAt ((float) s.t * s.pitchEnvStep);
-        else if (customPitch)
-            s.pos += s.setup.rate * std::exp2 ((double) s.setup.pitchEnv.shape.valueAt ((float) s.t * s.pitchEnvStep) / 12.0);
         else
             s.pos += s.setup.rate;
         ++s.t;
@@ -325,15 +323,12 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
     const auto& p = y.setup;
     const bool customAmp = p.ampEnv.usesShape();
     const bool customPitch = p.pitchEnv.usesShape();
-    const bool stackerCurves = p.stackerCurves;
     const int bodyEnd = customAmp ? y.ampEnvSamples : p.attackSamples + p.decaySamples;
     const float ampStep = 1.0f / (float) y.ampEnvSamples;
     const int end = juce::jmax (bodyEnd,
                                 p.noise > 0.0f ? (int) p.noiseDecaySamples : 0,
                                 p.click > 0.0f ? (int) (0.01 * sampleRate) : 0);
     const double invSr = 1.0 / sampleRate;
-    const float driveK = 1.0f + p.drive * 8.0f;
-    const float driveNorm = 1.0f / std::tanh (driveK);
     const float stackerDriveK = stacker::synthDrivePreGain (p.drive);
     const float clickFreq = 3000.0f;
 
@@ -356,8 +351,7 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         if (customPitch)
         {
             const float pitchPhase = (float) y.t * y.pitchEnvStep;
-            freq = p.endFreq * std::exp2 ((stackerCurves ? p.pitchEnv.shape.stackerSemitonesAt (pitchPhase)
-                                                         : p.pitchEnv.shape.valueAt (pitchPhase)) / 12.0f);
+            freq = p.endFreq * std::exp2 (p.pitchEnv.shape.stackerSemitonesAt (pitchPhase) / 12.0f);
         }
         y.pitchEnv *= y.pitchCoef;
         const float sine = std::sin (juce::MathConstants<float>::twoPi * (float) y.phase);
@@ -377,19 +371,11 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
             {
                 const float phase = (float) y.t * ampStep;
                 const float fade = envEndFade (y.t, bodyEnd);
-                if (stackerCurves)
-                {
-                    // Oscillator: VERIFIED (G1 to G14), it drops twice as many dB as a sample layer.
-                    // Noise: ESTIMATE, the gain of a sample layer (closer to R5 than the square).
-                    const float g = p.ampEnv.shape.stackerGainAt (phase);
-                    amp = g * g * fade;
-                    noiseAmp = g * fade;
-                }
-                else
-                {
-                    amp = p.ampEnv.shape.valueAt (phase) * fade;
-                    noiseAmp = amp;
-                }
+                // Oscillator: VERIFIED (G1 to G14), it drops twice as many dB as a sample layer.
+                // Noise: VERIFIED (NE2 to NE4), the gain of a sample layer, without the square.
+                const float g = p.ampEnv.shape.stackerGainAt (phase);
+                amp = g * g * fade;
+                noiseAmp = g * fade;
             }
         }
         else if (y.t < p.attackSamples)
@@ -408,7 +394,8 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         {
             const float white = y.random.nextFloat() * 2.0f - 1.0f;
             // With a multi-point amp envelope the noise follows it; else it has its own decay.
-            noise = y.noiseFilter.processSample (0, white) * (customAmp ? noiseAmp : y.noiseEnv) * p.noise * 2.0f;
+            const float noiseGain = stacker::synthAmpGain (p.noise) * stacker::synthNoiseLevel;
+            noise = y.noiseFilter.processSample (0, white) * (customAmp ? noiseAmp : y.noiseEnv) * noiseGain;
             y.noiseEnv *= y.noiseCoef;
         }
 
@@ -422,19 +409,11 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
             y.clickEnv *= y.clickCoef;
         }
 
-        float x = 0.0f;
-        if (stackerCurves && p.drive > 0.001f)
-        {
-            // As in Stacker: the drive works on oscillator + click and depends on the envelope value;
-            // the noise is added after it.
-            x = stacker::synthDriveShape ((body + click) * std::max (1.0f, stackerDriveK * amp)) + noise;
-        }
-        else
-        {
-            x = body + noise + click;
-            if (p.drive > 0.001f)
-                x = std::tanh (x * driveK) * driveNorm;
-        }
+        // As in Stacker: the drive works on oscillator + click and depends on the envelope value;
+        // then 'SynthAmp'; the noise is added after both.
+        const float tone = p.drive > 0.001f ? stacker::synthDriveShape ((body + click) * std::max (1.0f, stackerDriveK * amp))
+                                            : body + click;
+        const float x = tone * p.oscOutGain + noise;
 
         float l = x, r = x;
         y.filter.process (l, r);

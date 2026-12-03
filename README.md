@@ -69,25 +69,26 @@ original (Stacker 1.0.1), the rest are estimates:
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer | Sample end point, loop mode, normalise, gate mode |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
-| Synth: oscillator and noise on/off, transpose, nearest waveform, drive, click, noise level, filter type and frequency | Mixed waveforms, oscillator level, noise colour, width, filter resonance and own envelope |
+| Synth: oscillator and noise on/off, transpose, nearest waveform, oscillator level, drive, click, noise level, filter type and frequency | Mixed waveforms, noise colour, width, filter resonance and own envelope |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
 | Scatter positions (as time offsets) | Scatter tempo sync; global length, tune and width |
 | Delay and impulse: the highest send level (used for all layers), delay time and low pass, impulse size and damping (approximate) | Send levels per layer, other delay settings, impulse high pass, tune, start, end, reverse and width |
 
-Measured and converted: frequency and resonance of the low and high cut, EQ frequency, gain and Q, channel and
-master fader, scatter range, macro sources and the amount of tune macros, noise filter type, envelope warp and
+Measured and converted: frequency and resonance of the low and high cut (the resonance acts only with the type
+Rez; the 24 and 48 dB types play as 12 dB), EQ frequency, gain and Q, channel and
+master fader, scatter range, macro sources and the amount of tune macros, noise filter type and frequency (the tone control
+ends at 200 Hz and 16 kHz), envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
-macros on the low and high cut, and the drive of the synth (it acts only while the amp envelope is high; the noise
-does not go through it). Still estimated: the Clip Filter, noise frequency and level, oscillator level,
+macros on the low and high cut and on EQ gain (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
+does not go through it), and the oscillator and noise levels of the synth. The oscillator level is kept with the
+imported sound; it has no control. Still estimated: the Clip Filter, noise filter off (a low pass at 16 kHz),
 click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different
 from Stacker.
 
-An imported sound uses the curves of Stacker: the amp envelope fades as in the original and ends at its
-last point, the pitch envelope of a sample layer runs straight in playback speed, and the pitch envelope of the
-synth sets the frequency directly. Velocity follows the measured curve of Stacker, and a macro on the low or high
-cut moves the position of the control, as in Stacker. The sound keeps this when you edit it and save it as a DrumStapler preset;
-other presets and new sounds use the curves of DrumStapler as before. There is no control for it.
-Older versions of DrumStapler do not know it: a sound imported with this version sounds different there.
+Every sound uses the measured curves of Stacker, imported or not: the amp envelope fades as in the original and
+ends at its last point, the pitch envelope of a sample layer runs straight in playback speed, and the pitch envelope
+of the synth sets the frequency directly. Velocity, the synth drive and levels, and macros on the low and high cut and
+on EQ gain work as measured. Sounds saved with an older version of DrumStapler load, but can sound different.
 
 After an import, the line below the preset name shows the import status: `Stacker import · N notes`, or
 `Stacker import · approximate` without notes. A click lists the notes by channel, each as *not converted*,
