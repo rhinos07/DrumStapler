@@ -130,6 +130,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat  (layout, channelId (ch, ids::msFreq),   n + "Mod Shift Freq", skewed (0.0f, 10000.0f, 500.0f), 500.0f, "Hz");
         addFloat  (layout, channelId (ch, ids::msNote),   n + "Mod Shift Note", Range (0.0f, 127.0f, 1.0f), 60.0f);
         addFloat  (layout, channelId (ch, ids::msMix),    n + "Mod Shift Mix", Range (0.0f, 1.0f, 0.0f), 0.5f);
+
+        // Digitize (calibration, packages 43, 44, 74, 76). Defaults as in Stacker.
+        addBool   (layout, channelId (ch, ids::dgOn),    n + "Digitize On", false);
+        addFloat  (layout, channelId (ch, ids::dgBits),  n + "Digitize Bits", Range (0.0f, 1.0f, 0.0f), 0.0f);
+        addFloat  (layout, channelId (ch, ids::dgRate),  n + "Digitize Rate", Range (0.0f, 1.0f, 0.0f), 0.0f);
+        addFloat  (layout, channelId (ch, ids::dgNoise), n + "Digitize Noise", Range (0.0f, 1.0f, 0.0f), 0.0f);
+        addFloat  (layout, channelId (ch, ids::dgMix),   n + "Digitize Mix", Range (0.0f, 1.0f, 0.0f), 1.0f);
     }
 
     for (int i = 0; i < numSampleLayers; ++i)

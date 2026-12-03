@@ -4664,6 +4664,106 @@ void testFlanger (const juce::File& outDir)
 }
 
 // Echo count mode of the delay (ERGEBNIS-OFFEN-46, -48, -49): N echoes at full level, width, import.
+// Digitize (ERGEBNIS-OFFEN-55, -57): hold length, grid, free-running hold grid, Rate 1, noise, mix, import.
+void testDigitize (const juce::File& outDir)
+{
+    using ds::Digitize;
+    // Hold length at 48 and 44.1 kHz (DZ, DY, DQ).
+    const bool hold48 = Digitize::holdSamples (0.0f, 48000.0) == 1 && Digitize::holdSamples (0.25f, 48000.0) == 6
+                        && Digitize::holdSamples (0.5f, 48000.0) == 17 && Digitize::holdSamples (0.75f, 48000.0) == 59
+                        && Digitize::holdSamples (0.875f, 48000.0) == 131 && Digitize::holdSamples (31.0f / 32.0f, 48000.0) == 310
+                        && Digitize::holdSamples (0.999f, 48000.0) == 472 && Digitize::holdSamples (1.0f, 48000.0) == 0;
+    const bool hold44 = Digitize::holdSamples (0.25f, 44100.0) == 5 && Digitize::holdSamples (0.5f, 44100.0) == 16
+                        && Digitize::holdSamples (0.75f, 44100.0) == 54 && Digitize::holdSamples (0.875f, 44100.0) == 120
+                        && Digitize::holdSamples (0.999f, 44100.0) == 433;
+    // Grid: 0.5 (e^(2b) - 1) / (e^2 - 1); at Bits 0.75 the output step 0.10119 with the layer level 0.371379.
+    const bool grid = Digitize::gridStep (0.0f) == 0.0f && std::abs (Digitize::gridStep (1.0f) - 0.5f) < 1e-6f
+                      && std::abs (Digitize::gridStep (0.75f) * 0.371379f - 0.10119f) < 2e-5f;
+    check (hold48 && hold44 && grid, "digitize: hold length as measured at 48 and 44.1 kHz, grid of the bits");
+
+    auto run = [] (ds::DigitizeSetup setup, int length, auto input)
+    {
+        Digitize d;
+        d.start (setup, 48000.0);
+        std::vector<float> out;
+        for (int i = 0; i < length; ++i)
+        {
+            float l = input (i), r = l;
+            d.process (l, r);
+            out.push_back (l);
+        }
+        return out;
+    };
+    auto sine = [] (int i) { return (float) std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * i / 48000.0); };
+
+    // Hold: every 17 samples a new value at multiples of 17 since the start of processing; before the first, 0.
+    {
+        ds::DigitizeSetup s;
+        s.on = true; s.rate = 0.5f; s.clock = 5;
+        const auto out = run (s, 100, sine);
+        auto near = [] (float a, float b) { return std::abs (a - b) < 1e-6f; };
+        bool ok = out[0] == 0.0f && out[11] == 0.0f && near (out[12], sine (12)) && near (out[28], sine (12)) && near (out[29], sine (29));
+        check (ok, "digitize: hold grid runs from the start of processing (new values at 12, 29, ... for a note at sample 5)");
+    }
+    // Rate 1: one value, taken 32 samples after the note.
+    {
+        ds::DigitizeSetup s;
+        s.on = true; s.rate = 1.0f;
+        const auto out = run (s, 400, sine);
+        check (out[31] == 0.0f && std::abs (out[32] - sine (32)) < 1e-6f && std::abs (out[399] - sine (32)) < 1e-6f, "digitize: Rate 1 holds the value 32 samples after the note");
+    }
+    // Bits and mix: the output lies on the grid; mix 0.5 gives the middle.
+    {
+        ds::DigitizeSetup s;
+        s.on = true; s.bits = 0.75f;
+        const auto out = run (s, 200, sine);
+        const float q = Digitize::gridStep (0.75f);
+        bool onGrid = true;
+        for (auto v : out)
+            onGrid = onGrid && std::abs (v / q - std::round (v / q)) < 1e-4f;
+        s.mix = 0.5f;
+        const auto half = run (s, 200, sine);
+        check (onGrid && std::abs (half[37] - 0.5f * (out[37] + sine (37))) < 1e-6f, "digitize: bits round to the grid, mix is linear");
+    }
+    // Noise follows the level of the input: silent without input, about 0.25 x mean |x| at Noise 1, half at mix 0.5.
+    {
+        ds::DigitizeSetup s;
+        s.on = true; s.noise = 1.0f;
+        const auto silent = run (s, 4800, [] (int) { return 0.0f; });
+        const auto noisy = run (s, 48000, sine);
+        double peak = 0.0;
+        for (int i = 24000; i < 48000; ++i)
+            peak = std::max (peak, (double) std::abs (noisy[(size_t) i] - sine (i)));
+        s.mix = 0.5f;
+        const auto halfNoise = run (s, 48000, sine);
+        const double ratio = (halfNoise[30001] - 0.5 * (noisy[30001] + sine (30001)) == 0.0) ? 1.0 : 0.0;
+        const bool silentOk = std::all_of (silent.begin(), silent.end(), [] (float v) { return v == 0.0f; });
+        check (silentOk && peak > 0.14 && peak < 0.1715 && ratio == 1.0,
+               "digitize: noise follows the input (silent without it, peak " + juce::String (peak, 4) + " at mean |x| 0.637), only in the wet part");
+    }
+    // Import: the controls as stored, no note.
+    {
+        const auto folder = outDir.getChildFile ("digitize");
+        folder.createDirectory();
+        const auto file = folder.getChildFile ("digitize.sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" "
+                              "LoFiSwitch1=\"1\" LoFiBits1=\"0.75\" LoFiRate1=\"0.5\" LoFiNoise1=\"0.25\" LoFiMix1=\"0.6\" "
+                              "SynthActive=\"1\" LoFiSwitch4=\"1\" LoFiRate4=\"0.25\"/>\n");
+        std::vector<ds::ImportNote> notes;
+        DrumStaplerProcessor p;
+        const bool ok = p.importStackerPreset (file, notes);
+        auto v = [&p] (int ch, const juce::String& id) { return p.apvts.getRawParameterValue (channelId (ch, id))->load(); };
+        bool note = false;
+        for (const auto& n : notes)
+            note = note || n.text.contains ("Digitize");
+        check (ok && v (0, ids::dgOn) > 0.5f && std::abs (v (0, ids::dgBits) - 0.75f) < 1e-6f && std::abs (v (0, ids::dgRate) - 0.5f) < 1e-6f
+                   && std::abs (v (0, ids::dgNoise) - 0.25f) < 1e-6f && std::abs (v (0, ids::dgMix) - 0.6f) < 1e-6f
+                   && v (synthChannel, ids::dgOn) > 0.5f && std::abs (v (synthChannel, ids::dgRate) - 0.25f) < 1e-6f
+                   && v (1, ids::dgOn) < 0.5f && ! note,
+               "digitize: import of all controls on a layer and the synth, without a note");
+    }
+}
+
 void testDelayEchoCount (const juce::File& outDir)
 {
     auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
@@ -4953,24 +5053,54 @@ int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, 
     outDir.createDirectory();
 
     enum class Pattern { single, twoNotes, velocity };
-    auto renderOne = [&] (const juce::File& file, Pattern pattern, juce::AudioBuffer<float>& out)
+    // Loads the preset into a new processor. Returns nullptr if the preset does not load ('loaded' false) or if
+    // the room's impulse was not in use in time.
+    auto makeProcessor = [&] (const juce::File& file, bool& loaded) -> std::unique_ptr<DrumStaplerProcessor>
     {
+        loaded = false;
         auto p = std::make_unique<DrumStaplerProcessor>();
         p->setPlayConfigDetails (0, 2, sr, blockSize);
         p->prepareToPlay (sr, blockSize);
         if (p->getStackerFolder() != stackerFolder)
             p->setStackerFolder (stackerFolder);
         if (! p->loadPresetFile (file))
-            return false;
+            return nullptr;
+        loaded = true;
 
-        // The convolution loads the impulse on a background thread and then fades to it. It takes the
-        // impulse over only while it processes audio, so process silence until this is done.
+        // The convolution loads the impulse on a background thread and then fades to it (0.05 s, 5 blocks). It
+        // takes the impulse over only while it processes audio, so process 60 blocks of silence. The render
+        // depends on the time this takes only if the fade has not ended by then (a slow computer).
         if (p->getImpulseFile().existsAsFile() && p->apvts.getRawParameterValue (ids::pRoomMix)->load() > 0.001f)
-            for (int i = 0; i < 60; ++i)
+        {
+            constexpr int waitBlocks = 60, fadeBlocks = 6;
+            int takenAt = -1;
+            for (int i = 0; i < waitBlocks; ++i)
             {
                 juce::Thread::sleep (10);
                 renderNotes (*p, sr, blockSize, (double) blockSize / sr, {});
+                if (takenAt < 0 && p->getTestImpulseSize() > 1)
+                    takenAt = i;
             }
+            if (takenAt < 0 || takenAt > waitBlocks - fadeBlocks)
+                return nullptr;
+        }
+        return p;
+    };
+
+    auto renderOne = [&] (const juce::File& file, Pattern pattern, juce::AudioBuffer<float>& out)
+    {
+        std::unique_ptr<DrumStaplerProcessor> p;
+        for (int attempt = 0; attempt < 5 && p == nullptr; ++attempt)
+        {
+            bool loaded = false;
+            p = makeProcessor (file, loaded);
+            if (! loaded)
+                return false;
+            if (p == nullptr)
+                std::cerr << "render: the impulse was not in use in time, again: " << file.getFileName() << std::endl;
+        }
+        if (p == nullptr)
+            return false;
 
         p->setTestSeed (12345);
         if (pattern == Pattern::velocity)
@@ -6342,11 +6472,23 @@ int renderReference (const juce::File& stackerFolder, const juce::File& outDir, 
             continue;
         }
         if (p->getImpulseFile().existsAsFile())
+        {
+            // As in renderPresets: the impulse must be in use and its fade (5 blocks) over.
+            int takenAt = -1;
             for (int i = 0; i < 60; ++i)
             {
                 juce::Thread::sleep (10);
                 renderNotes (*p, sr, blockSize, (double) blockSize / sr, {});
+                if (takenAt < 0 && p->getTestImpulseSize() > 1)
+                    takenAt = i;
             }
+            if (p->apvts.getRawParameterValue (ids::pRoomMix)->load() > 0.001f && (takenAt < 0 || takenAt > 54))
+            {
+                std::cout << "FAILED (the impulse was not in use in time) " << file.getFullPathName() << std::endl;
+                ++failed;
+                continue;
+            }
+        }
         p->releaseResources();
         p->prepareToPlay (sr, blockSize);
         p->setTestSeed (12345);
@@ -6673,18 +6815,22 @@ int main (int argc, char* argv[])
         {
             const auto slots = q.getModSlots();
             const auto notes = q.getLastImportNotes().joinIntoString (" | ");
-            check (slots.num == 3 && slots.slots[0].macro == 0 && slots.slots[0].channel == 1
+            check (slots.num == 5 && slots.slots[0].macro == 0 && slots.slots[0].channel == 1
                        && slots.slots[0].target == ModTarget::eq2Gain && slots.slots[0].bipolar
                        && std::abs (slots.slots[0].amount - 1.0f) < 0.001f
                        && slots.slots[1].macro == 1 && slots.slots[1].channel == 2
                        && slots.slots[1].target == ModTarget::lowCut && ! slots.slots[1].bipolar
                        && std::abs (slots.slots[1].amount - 0.5f) < 0.001f,
-                   "Stacker macro slots: 3 of 7 converted (depth 0.5 is skipped)");
-            check (slots.slots[2].macro == 0 && slots.slots[2].channel == 1 && slots.slots[2].target == ModTarget::clipDrive
-                       && std::abs (slots.slots[2].amount - 0.604f) < 0.001f && ! slots.slots[2].bipolar,
+                   "Stacker macro slots: 5 of 7 converted (depth 0.5 is skipped)");
+            check (slots.slots[3].macro == 0 && slots.slots[3].channel == 1 && slots.slots[3].target == ModTarget::clipDrive
+                       && std::abs (slots.slots[3].amount - 0.604f) < 0.001f && ! slots.slots[3].bipolar,
                    "Stacker macro target 12 = Clip Filter drive");
-            check (notes.contains ("1 slot(s) with a source other than a macro") && notes.contains ("2 macro slot(s) with a target"),
-                   "Stacker import notes name the slots that are not converted (target 10 counts too)");
+            check (slots.slots[2].channel == synthChannel && slots.slots[2].target == ModTarget::digitizeRate
+                       && std::abs (slots.slots[2].amount - 0.8f) < 0.001f
+                       && slots.slots[4].channel == 2 && slots.slots[4].target == ModTarget::digitizeMix && std::abs (slots.slots[4].amount - 1.0f) < 0.001f,
+                   "Stacker macro targets 8 and 10 = Digitize Rate and Mix");
+            check (notes.contains ("1 slot(s) with a source other than a macro") && ! notes.contains ("macro slot(s) with a target"),
+                   "Stacker import notes name the slots that are not converted (the Digitize targets are converted now)");
             check (q.getMacroName (0) == "EQ TOP" && q.getMacroName (1) == "HP" && q.getMacroName (2) == "Macro 3"
                        && std::abs (value (macroId (0)) - 0.75f) < 0.001f && std::abs (value (macroId (2)) - 0.2f) < 0.001f,
                    "Stacker macro names and values");
@@ -7211,6 +7357,7 @@ int main (int argc, char* argv[])
     testFlanger (outDir);
     testModShift (outDir);
     testDelayEchoCount (outDir);
+    testDigitize (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

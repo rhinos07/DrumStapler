@@ -967,7 +967,8 @@ juce::String HelpPage::helpText()
         + "NOISE " + dot + " SY\nThe own envelope of the synth noise, as in Stacker. Its length is a note value of the host tempo (T = triplet). OFF: the noise uses DECAY, or follows the AMP shape of the synth.\n\n"
         + "MOVING A CONTROL SWITCHES ITS UNIT ON\nAs in Stacker, the filter, EQ, Clip Filter and the synth switch on when you move one of their controls. Automation and loading do not switch anything on.\n\n"
         + "STACKER IMPORT\nThe line below the preset name shows the import status. Click it to see the notes by channel: not converted, approximated or missing file. Click a note to open its channel. Every import is an approximation, also without notes. The notes are not saved with a project.\n\n"
-        + "NOT THERE YET\nDigitize, gate, loop and normalise, the waveform editor, the return channels DL and RV with sends and pump, MOD 1-4 and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
+        + "DIGITIZE\nOn the MOD page, first in the effects of each channel: fewer bits, a lower sample rate (Rate), noise that follows the level, and mix, as in Stacker.\n\n"
+        + "NOT THERE YET\nGate, loop and normalise, the waveform editor, the return channels DL and RV with sends and pump, MOD 1-4 and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
 }
 
 HelpPage::HelpPage()

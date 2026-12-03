@@ -7,7 +7,7 @@ example import with a missing file, so the import status shows notes. They conta
 |---|---|
 | Sample layer S1, **EDIT**, simple amp envelope, **PRESETS** | ![S1 EDIT](s1-edit.png) |
 | S1 **FX**: Clip Filter and EQ, **ASSIGNMENTS** | ![S1 FX](s1-fx.png) |
-| S1 **MOD**: Flanger and Mod Shift | ![S1 MOD](s1-mod.png) |
+| S1 **MOD**: Digitize, Flanger and Mod Shift | ![S1 MOD](s1-mod.png) |
 | S2 amp envelope in **SHAPE** mode | ![S2 AMP SHAPE](s2-amp-shape.png) |
 | S2 pitch envelope in **SHAPE** mode | ![S2 PITCH SHAPE](s2-pitch-shape.png) |
 | Synth **EDIT** | ![SY EDIT](synth-edit.png) |

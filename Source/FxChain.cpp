@@ -285,6 +285,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
                         const auto [lo, hi] = countKernelRange[(size_t) k];
                         for (int j = lo; j <= hi && first + j < limit; ++j)
                         {
+                            // Whole-sample index; first + j < size keeps it inside the history.
                             int pos = historyWrite - (first + j);
                             if (pos < 0)
                                 pos += size;

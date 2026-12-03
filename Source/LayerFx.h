@@ -1,12 +1,14 @@
 #pragma once
 
 #include <juce_dsp/juce_dsp.h>
+#include <algorithm>
 #include <array>
 #include "Flanger.h"
 #include "ModShift.h"
+#include "Digitize.h"
 
-// Insert effects of one layer: 2-band EQ, Clip Filter (multi-mode filter + distortion), Flanger and Mod Shift.
-// Signal order: Clip Filter, EQ, Flanger, Mod Shift (calibration, packages 41 and 42: the EQ is behind the Clip Filter;
+// Insert effects of one layer: Digitize, 2-band EQ, Clip Filter (multi-mode filter + distortion), Flanger and Mod Shift.
+// Signal order: Digitize (packages 43, 44: before all others), Clip Filter, EQ, Flanger, Mod Shift (calibration, packages 41 and 42: the EQ is behind the Clip Filter;
 // package 47: the Flanger follows the EQ; packages 45 and 46: Mod Shift after the Flanger, before the layer filter).
 namespace ds
 {
@@ -37,6 +39,7 @@ struct LayerFxSetup
     bool filterPost = false;            // filter after the distortion
     float mix = 1.0f;                   // 0 = dry, 1 = wet
 
+    DigitizeSetup digitize;
     FlangerSetup flanger;
     ModShiftSetup modShift;
 };
@@ -66,9 +69,9 @@ public:
     void prepare (const juce::dsp::ProcessSpec& spec);
     void start (const LayerFxSetup& setup, double sampleRate);
     void process (float& left, float& right) noexcept;
-    bool isActive() const noexcept { return eqActive || clipActive || flanger.isActive() || modShift.isActive(); }
+    bool isActive() const noexcept { return digitize.isActive() || eqActive || clipActive || flanger.isActive() || modShift.isActive(); }
     // Samples the effects keep sounding after the input ends (the flanger echoes).
-    int tailSamples() const noexcept { return flanger.tailSamples(); }
+    int tailSamples() const noexcept { return std::max (flanger.tailSamples(), digitize.tailSamples()); }
 
     // Distortion curve of a model for the input x and the drive 0..1 (also used by the editor and tests).
     static float shape (ClipModel model, float x, float drive) noexcept;
@@ -80,6 +83,7 @@ private:
     LayerFxSetup setup;
     std::array<EqBand, 2> bands;
     juce::dsp::StateVariableTPTFilter<float> filter;
+    Digitize digitize;
     Flanger flanger;
     ModShift modShift;
 };

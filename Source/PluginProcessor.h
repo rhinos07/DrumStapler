@@ -142,6 +142,9 @@ public:
     }
     // Only in the test program: the tempo that a host would give (without a host: 120 BPM).
     void setTestBpm (double bpm) { currentBpm = bpm; }
+    // Only in the test program: length of the impulse that the room convolution uses. Before the loaded impulse
+    // is taken over, the convolution has its start impulse of 1 sample.
+    int getTestImpulseSize() const { return fx.currentImpulseSize(); }
 #endif
 
     // Settings of the master effects from the current parameters
@@ -164,6 +167,8 @@ private:
     // recordings within 0.5 degrees): the sine carrier runs from the start of processing and does not restart
     // with a note. ESTIMATE as for the flanger: it runs only while Mod Shift is on.
     std::array<double, ds::numChannels> modShiftClock {};
+    // Samples since the start of processing: the hold grid of Digitize (Stacker counts from there).
+    std::int64_t sampleClock = 0;
     void updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples);
     void storeSample (int layer, ds::SampleDataPtr data);
     juce::File resolveFile (const juce::String& path) const;
