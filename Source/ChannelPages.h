@@ -118,6 +118,8 @@ public:
 private:
     DrumStaplerProcessor& processor;
     ControlSection drive, eq, compressor, exportSection, space, impulse;
+    Knob* delayFree = nullptr;
+    std::unique_ptr<juce::ParameterAttachment> syncWatcher;   // Sync on: note value; off: time in ms
     juce::Label impulseLabel;
     juce::TextButton loadImpulseButton { "Load IR..." }, removeImpulseButton { "Remove" }, exportButton { "Export WAV..." };
     std::unique_ptr<juce::FileChooser> chooser;

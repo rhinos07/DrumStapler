@@ -13,8 +13,9 @@ struct FxSettings
     float compThreshold = 0.0f, compRatio = 4.0f, compAttack = 10.0f, compRelease = 120.0f;
     float compMakeupDb = 0.0f, compMix = 1.0f;
 
-    double delaySeconds = 0.125;
+    double delaySeconds = 0.125;        // 0 = no echo
     float delayFeedback = 0.3f, delayTone = 6000.0f, delayMix = 0.0f;
+    float delayWidth = 0.0f;            // 0 = echos in the middle, 1 = each echo on one side only
     float duck = 0.5f, duckReleaseMs = 150.0f;
     float roomSize = 0.3f, roomDamp = 0.5f, roomMix = 0.0f;
 
@@ -38,6 +39,9 @@ inline bool masterFxChangesSound (const FxSettings& s) noexcept
 class FxChain
 {
 public:
+    // The longest delay: 8/3 quarter notes at 20 BPM (the slowest tempo) are 8 s.
+    static constexpr double maxDelaySeconds = 8.1;
+
     void prepare (double sampleRate, int maxBlockSize);
     void reset();
     void process (juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& settings);
@@ -66,11 +70,12 @@ private:
     juce::AudioBuffer<float> dryBuffer;
     juce::AudioBuffer<float> wetBuffer;
 
-    // Delay
+    // Delay: channel 0 and 1 are left and right, channel 2 is the side part that Width adds (its sign flips
+    // with each echo).
     juce::AudioBuffer<float> delayLine;
     int delayWrite = 0;
     juce::SmoothedValue<float> delayTimeSmoothed;
-    float toneState[2] { 0.0f, 0.0f };
+    float toneState[3] { 0.0f, 0.0f, 0.0f };
 
     // Ducking envelope
     float duckEnv = 0.0f;

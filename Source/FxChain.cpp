@@ -16,7 +16,7 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
     dryBuffer.setSize (2, maxBlockSize);
     wetBuffer.setSize (2, maxBlockSize);
 
-    delayLine.setSize (2, (int) (sampleRate * 4.0) + 4);
+    delayLine.setSize (3, (int) (sampleRate * maxDelaySeconds) + 4);
     delayTimeSmoothed.reset (sampleRate, 0.05);
     outputGain.reset (sampleRate, 0.02);
     outputGainStarted = false;
@@ -37,7 +37,7 @@ void FxChain::reset()
     compressor.reset();
     delayLine.clear();
     delayWrite = 0;
-    toneState[0] = toneState[1] = 0.0f;
+    toneState[0] = toneState[1] = toneState[2] = 0.0f;
     duckEnv = 0.0f;
     reverb.reset();
     convolution.reset();
@@ -148,7 +148,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
     }
 
     // 4. Pump: delay and room, both ducked by the dry signal
-    const bool useDelay = s.delayMix > 0.001f;
+    // A time of 0 gives no echo (Stacker: Sync off with the control at 0).
+    const bool useDelay = s.delayMix > 0.001f && s.delaySeconds > 0.0005;
     const bool useRoom = s.roomMix > 0.001f;
     if (useDelay || useRoom)
     {
@@ -159,14 +160,18 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
         const float duckRelCoef = std::exp (-1.0f / (float) (s.duckReleaseMs * 0.001 * sampleRate));
         const float duckAtkCoef = std::exp (-1.0f / (float) (0.001 * sampleRate));
         const int delayLen = delayLine.getNumSamples();
-        const float toneCoef = std::exp (-juce::MathConstants<float>::twoPi * s.delayTone / (float) sampleRate);
-        delayTimeSmoothed.setTargetValue ((float) juce::jlimit (0.001, 3.9, s.delaySeconds));
+        // The tone control at its top (20 kHz) is no filter, as the low pass of Stacker at 1 (package 25: the echos
+        // lose only the feedback factor).
+        const bool toneOn = s.delayTone < 19999.0f;
+        const float toneCoef = toneOn ? std::exp (-juce::MathConstants<float>::twoPi * s.delayTone / (float) sampleRate) : 0.0f;
+        delayTimeSmoothed.setTargetValue ((float) juce::jlimit (0.001, maxDelaySeconds - 0.01, s.delaySeconds));
 
         if (useDelay)
             delayLineSilent = false;
 
         float* dlL = delayLine.getWritePointer (0);
         float* dlR = delayLine.getWritePointer (1);
+        float* dlW = delayLine.getWritePointer (2);
 
         // Room input is the dry signal; the room runs in its own buffer.
         if (useRoom && impulseLoaded.load())
@@ -203,7 +208,12 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
 
             if (useDelay)
             {
-                const float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
+                // While the time glides the read position is interpolated; at a fixed time it is a whole sample, so
+                // the echos keep their high frequencies (linear interpolation would act as a low pass).
+                const bool gliding = delayTimeSmoothed.isSmoothing();
+                float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
+                if (! gliding)
+                    delaySamples = std::round (delaySamples);
                 float readPos = (float) delayWrite - delaySamples;
                 while (readPos < 0.0f)
                     readPos += (float) delayLen;
@@ -212,17 +222,23 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
                 const float frac = readPos - (float) i0;
                 const float dL = dlL[i0] + frac * (dlL[i1] - dlL[i0]);
                 const float dR = dlR[i0] + frac * (dlR[i1] - dlR[i0]);
+                const float dW = dlW[i0] + frac * (dlW[i1] - dlW[i0]);
 
                 // Tone filter in the feedback path (one-pole low pass)
                 toneState[0] = dL + toneCoef * (toneState[0] - dL);
                 toneState[1] = dR + toneCoef * (toneState[1] - dR);
+                toneState[2] = dW + toneCoef * (toneState[2] - dW);
 
+                // Width (calibration, packages 23, 24, 39, 40): echo k is L = M (1 - w c), R = M (1 + w c) with
+                // c = +1, -1, +1 ... (the first echo is louder on the right); the middle stays the same. The side
+                // part runs in its own line and changes its sign with each pass.
                 dlL[delayWrite] = inL + toneState[0] * s.delayFeedback;
                 dlR[delayWrite] = inR + toneState[1] * s.delayFeedback;
+                dlW[delayWrite] = s.delayWidth * 0.5f * (inL + inR) - toneState[2] * s.delayFeedback;
                 delayWrite = (delayWrite + 1) % delayLen;
 
-                wetL[i] += toneState[0] * s.delayMix;
-                wetR[i] += toneState[1] * s.delayMix;
+                wetL[i] += (toneState[0] - toneState[2]) * s.delayMix;
+                wetR[i] += (toneState[1] + toneState[2]) * s.delayMix;
             }
 
             if (useRoom)

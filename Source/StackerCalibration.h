@@ -289,6 +289,46 @@ inline double noiseEnvelopeBeats (int step)
     return 2.0 / 3.0 * std::exp2 ((double) (k - 5));
 }
 
+// Delay time with Sync on: 22 steps, step = floor (21 x) (only x = 1 gives step 21). VERIFIED (package 40:
+// every border between two 1/32 measuring points, at 120 and 90 BPM). The steps are note values of the host
+// tempo, in quarter notes: each value straight, dotted (1.5 x) and triplet (4/3 x). Measured as echo spacing.
+inline int delaySyncStep (float x) { return std::clamp ((int) std::floor (clamp01 (x) * 21.0f + 1.0e-4f), 0, 21); }
+
+inline double delaySyncQuarters (int step)
+{
+    static const double quarters[] = { 1.0 / 48.0, 1.0 / 32.0, 3.0 / 64.0, 1.0 / 24.0, 1.0 / 16.0, 3.0 / 32.0, 1.0 / 12.0,
+                                       1.0 / 8.0, 3.0 / 16.0, 1.0 / 6.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 3.0, 1.0 / 2.0,
+                                       3.0 / 4.0, 2.0 / 3.0, 1.0, 3.0 / 2.0, 4.0 / 3.0, 2.0, 3.0, 8.0 / 3.0 };
+    return quarters[std::clamp (step, 0, 21)];
+}
+
+// Delay time with Sync off: 1000 ms (e^(4x) - 1) / (e^4 - 1); 0 gives no echo. VERIFIED (package 39: 16
+// values within 0.01 ms). It does not follow the tempo (package 40b).
+inline double delayFreeMs (float x) { return 1000.0 * std::expm1 (4.0 * (double) clamp01 (x)) / std::expm1 (4.0); }
+
+// Delay feedback from 'DelayLength': the factor from one echo to the next. Stacker also scales the first echo
+// with it (Length 0 gives no echo at all), so every echo n has the level c * f^n. VERIFIED at 0, 0.25, 0.5,
+// 0.75 and 1 (package 25, FB0 to FB4, mean of six echos); ESTIMATE between them (straight lines).
+// Level of the first echo for feedback 1 (the mix of DrumStapler is send x return x feedback x this).
+// VERIFIED on average (DT1 to DT16: median within 0.1 dB). Stacker itself varies by about +/-1 dB with the
+// delay time (probably its fractional read position); DrumStapler reads whole samples.
+constexpr float delayEchoLevel = 1.0f;
+
+inline float delayFeedback (float length)
+{
+    static constexpr std::array<std::pair<float, float>, 5> table {{ { 0.0f, 0.0f }, { 0.25f, 0.54f }, { 0.5f, 0.72f },
+                                                                     { 0.75f, 0.85f }, { 1.0f, 0.96f } }};
+    const float x = clamp01 (length);
+    for (size_t i = 1; i < table.size(); ++i)
+        if (x <= table[i].first)
+        {
+            const auto [x0, f0] = table[i - 1];
+            const auto [x1, f1] = table[i];
+            return f0 + (x - x0) / (x1 - x0) * (f1 - f0);
+        }
+    return table.back().second;
+}
+
 // Names of the steps as note values (T = triplet; 1/1 = one bar of 4 beats).
 inline const char* noiseDivisionName (int step)
 {

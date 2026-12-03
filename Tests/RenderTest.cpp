@@ -423,15 +423,22 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     // Delay, impulse and sends
     const Attributes delay { { "MixerSendA2", "0.3" }, { "MixerSendA4", "0.3" } };
     const Attributes impulse { { "MixerSendB2", "0.3" }, { "MixerSendB4", "0.3" } };
-    expect (delay, "Delay", "length", true, "delay sounds");
-    expect ({}, "Delay", "length", false, "no send");
-    expect (with (delay, { { "MixerMute5", "1" } }), "Delay", "length", false, "return muted");
-    expect (with (delay, { { "MixerFader5", "0" } }), "Delay", "length", false, "return fader down");
-    expect ({ { "MixerSendA1", "0.3" } }, "Delay", "length", false, "send only from an empty layer");
+    // Time, Sync, Length (feedback) and Width are converted since the delay packages: the modulation marks a
+    // sounding delay.
+    const auto wide = with (delay, { { "DelayModDepth", "0.5" } });
+    expect (wide, "Delay", "modulation", true, "delay sounds");
+    expect ({ { "DelayModDepth", "0.5" } }, "Delay", "modulation", false, "no send");
+    expect (with (wide, { { "MixerMute5", "1" } }), "Delay", "modulation", false, "return muted");
+    expect (with (wide, { { "MixerFader5", "0" } }), "Delay", "modulation", false, "return fader down");
+    expect ({ { "MixerSendA1", "0.3" }, { "DelayModDepth", "0.5" } }, "Delay", "modulation", false, "send only from an empty layer");
+    expect (with (delay, { { "DelayWidth", "0.5" } }), "Delay", "width", false, "Width is converted");
+    expect (with (delay, { { "DelaySync", "0" } }), "Delay", "time", false, "Sync off is converted");
+    expect (with (delay, { { "DelayLength", "0.9" } }), "Delay", "length", false, "Length is converted");
+    expect (with (delay, { { "DelaySync", "0" }, { "DelayTriplet", "0" } }), "Delay", "triplet", false, "Triplet without Sync");
     for (const auto& [attribute, value, item] : std::vector<std::array<juce::String, 3>> {
-             { "DelayMode", "1", "model" }, { "DelayMode", "1", "shape" }, { "DelayWidth", "0.5", "width" },
-             { "DelayModDepth", "0.1", "modulation" }, { "DelaySync", "0", "time mode" },
-             { "DelayTriplet", "0", "time mode" }, { "DelayDotted", "0", "time mode" } })
+             { "DelayMode", "1", "model" }, { "DelayMode", "1", "shape" },
+             { "DelayModDepth", "0.1", "modulation" },
+             { "DelayTriplet", "0", "triplet and dotted switches" }, { "DelayDotted", "0", "triplet and dotted switches" } })
     {
         expect (with (delay, { { attribute, value } }), "Delay", item, true, attribute + " = " + value);
         expect (delay, "Delay", item, false, attribute + " neutral");
@@ -458,8 +465,8 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     const Attributes unread { { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
                               { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" },
                               { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
-                              { "GlobalWidth", "0.4" }, { "DelayLength", "0.9" }, { "DelayMode", "1" }, { "DelayShape", "0.9" },
-                              { "DelayWidth", "0.5" }, { "DelayModDepth", "0.2" }, { "DelaySync", "0" }, { "DelayTriplet", "0" },
+                              { "GlobalWidth", "0.4" }, { "DelayMode", "1" }, { "DelayShape", "0.9" },
+                              { "DelayModDepth", "0.2" }, { "DelayTriplet", "0" },
                               { "DelayDotted", "0" }, { "ReverbTune", "1" }, { "ReverbHiPass", "1" }, { "ReverbStartPhase", "0.1" },
                               { "ReverbEndPhase", "0.8" }, { "ReverbReverse", "1" }, { "ReverbWidth", "0.2" } };
     juce::MemoryBlock stateWithout, stateWith;
@@ -2831,7 +2838,7 @@ void testMasterScatterGlobal (const juce::File& outDir, const juce::File& sample
         std::map<juce::String, juce::StringArray> expected;
         for (const auto& id : { ids::fxDrive, ids::fxDriveMix, ids::fxLow, ids::fxMid, ids::fxMidFreq, ids::fxHigh, ids::fxCompThr,
                                 ids::fxCompRatio, ids::fxCompAtk, ids::fxCompRel, ids::fxCompMakeup, ids::fxCompMix, ids::pDelaySync,
-                                ids::pDelayFb, ids::pDelayTone, ids::pDelayMix, ids::pDuck, ids::pDuckRel, ids::pRoomSize,
+                                ids::pDelayFb, ids::pDelayWidth, ids::pDelayTone, ids::pDelayMix, ids::pDuck, ids::pDuckRel, ids::pRoomSize,
                                 ids::pRoomDamp, ids::pRoomMix })
             expected[id] = { "master-page" };
         for (const auto& id : { ids::scTime, ids::scSpread, ids::scGain, ids::scPitch, ids::synOffset })
@@ -3862,7 +3869,7 @@ void testCalibrationImport (const juce::File& outDir)
                    && std::abs (value (*p, channelId (0, ids::clipRes)) - sc::resonanceQ (0.3f)) < 0.01f
                    && std::abs (value (*p, ids::synNoiseTone) - sc::noiseFilterHz (0.7f)) < 1.0f
                    && std::abs (value (*p, ids::pDelayTone) - sc::frequencyHz (0.8f)) < 2.0f
-                   && std::abs (value (*p, ids::pDelayMix) - 0.5f * juce::Decibels::decibelsToGain (sc::faderDb (0.6f))) < 0.01f,
+                   && std::abs (value (*p, ids::pDelayMix) - 0.5f * juce::Decibels::decibelsToGain (sc::faderDb (0.6f)) * sc::delayFeedback (0.5f) * sc::delayEchoLevel) < 0.01f,
                "calibration: channel and master fader as measured, scatter range 60 ms, noise frequency as measured (step 10); Clip Filter, delay and returns as before");
     }
 
@@ -4022,6 +4029,180 @@ void testCalibrationEq()
         check (off.isEmpty(), "calibration EQ: low and high shelf match QS1 to QS12 within 0.1 dB (Q 0, 0.5, 1)"
                                   + (off.isEmpty() ? juce::String() : ": " + off.joinIntoString (", ")));
     }
+}
+
+// Delay (packages 25, 39, 40): time with and without Sync, feedback from Length, import and echo spacing.
+void testDelay (const juce::File& outDir)
+{
+    namespace sc = ds::stacker;
+    // Steps and times
+    juce::StringArray wrong;
+    for (const auto& [x, step] : std::vector<std::pair<float, int>> { { 0.0f, 0 }, { 0.047f, 0 }, { 0.048f, 1 }, { 0.5f, 10 }, { 0.75f, 15 },
+                                                                       { 0.99f, 20 }, { 1.0f, 21 } })
+        if (sc::delaySyncStep (x) != step)
+            wrong.add ("step (" + juce::String (x) + ") = " + juce::String (sc::delaySyncStep (x)));
+    for (const auto& [step, ms] : std::vector<std::pair<int, double>> { { 0, 10.42 }, { 2, 23.44 }, { 10, 125.0 }, { 15, 333.33 }, { 21, 1333.33 } })
+        if (std::abs (sc::delaySyncQuarters (step) * 500.0 - ms) > 0.01)
+            wrong.add ("step " + juce::String (step) + " at 120 BPM");
+    for (const auto& [x, ms] : std::vector<std::pair<float, double>> { { 0.0f, 0.0 }, { 0.0625f, 5.29 }, { 0.5f, 119.20 }, { 0.625f, 208.64 },
+                                                                        { 0.9375f, 774.67 }, { 1.0f, 1000.0 } })
+        if (std::abs (sc::delayFreeMs (x) - ms) > 0.01)
+            wrong.add ("free (" + juce::String (x) + ") = " + juce::String (sc::delayFreeMs (x), 2));
+    if (sc::delayFeedback (0.0f) != 0.0f || std::abs (sc::delayFeedback (0.5f) - 0.72f) > 1.0e-6f || std::abs (sc::delayFeedback (1.0f) - 0.96f) > 1.0e-6f)
+        wrong.add ("feedback");
+    check (wrong.isEmpty() && delaySyncNames().size() == 22 && delaySyncNames()[10] == "1/16",
+           "delay: 22 note values, free time and feedback as measured" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
+
+    // Import
+    const auto folder = outDir.getChildFile ("delay");
+    folder.createDirectory();
+    auto import = [&] (const juce::String& name, const juce::String& attributes)
+    {
+        const auto file = folder.getChildFile (name + ".sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker " + attributes + "/>\n");
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        std::vector<ds::ImportNote> notes;
+        return p->importStackerPreset (file, notes) ? std::move (p) : std::unique_ptr<DrumStaplerProcessor>();
+    };
+    auto value = [] (DrumStaplerProcessor& p, const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+    const juce::String send = "SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" MixerFader1=\"0.76\" MixerSendA1=\"1\" MixerFader5=\"0.76\" ";
+    auto synced = import ("sync", send + "DelaySync=\"1\" DelayTime=\"0.75\" DelayLength=\"0.25\"");
+    auto free = import ("free", send + "DelaySync=\"0\" DelayTime=\"0.625\" DelayLength=\"1\" DelayWidth=\"0.625\"");
+    check (synced != nullptr && free != nullptr && value (*synced, ids::pDelaySyncOn) > 0.5f && (int) value (*synced, ids::pDelaySync) == 15
+               && std::abs (value (*synced, ids::pDelayFb) - 0.54f) < 0.001f && std::abs (value (*synced, ids::pDelayMix) - 0.54f) < 0.001f
+               && value (*free, ids::pDelaySyncOn) < 0.5f && std::abs (value (*free, ids::pDelayFree) - 208.64f) < 0.01f
+               && std::abs (value (*free, ids::pDelayFb) - 0.96f) < 0.001f && value (*synced, ids::pDelayWidth) == 0.0f
+               && std::abs (value (*free, ids::pDelayWidth) - 0.625f) < 1.0e-6f,
+           "delay import: Sync, note value, free time, feedback, width; the mix carries the feedback of the first echo");
+
+    // Echo spacing of the master delay: an impulse, the first echo after the set time; time 0 gives no echo.
+    auto firstEcho = [] (double seconds)
+    {
+        const double sr = 48000.0;
+        ds::FxChain chain;
+        chain.prepare (sr, 512);
+        ds::FxSettings settings;
+        settings.delaySeconds = seconds;
+        settings.delayFeedback = 0.5f;
+        settings.delayTone = 20000.0f;
+        settings.delayMix = 0.5f;
+        settings.duck = 0.0f;
+        juce::AudioBuffer<float> buffer (2, 512);
+        int found = -1;
+        float echo = 0.0f;
+        for (int block = 0; block < 60 && found < 0; ++block)
+        {
+            buffer.clear();
+            if (block == 0)
+                buffer.setSample (0, 0, 1.0f), buffer.setSample (1, 0, 1.0f);
+            chain.process (buffer, 512, settings);
+            for (int i = 0; i < 512 && found < 0; ++i)
+                if (block * 512 + i > 0 && std::abs (buffer.getSample (0, i)) > 0.1f)
+                    found = block * 512 + i, echo = buffer.getSample (0, i);
+        }
+        return std::pair (found, echo);
+    };
+    const auto [at, level] = firstEcho (0.11920);
+    const auto [none, unused] = firstEcho (0.0);
+    juce::ignoreUnused (unused);
+    check (at == 5722 && std::abs (level - 0.5f) < 1.0e-4f && none < 0,
+           "delay: the first echo comes after " + juce::String (at) + " samples (119.2 ms) with the mix level, without loss; time 0 gives no echo");
+
+    // Width (FB0, VW1 to VW3): echo k is L = M (1 - w c), R = M (1 + w c), c = +1, -1, +1 ...; the first echo is
+    // louder on the right. Width 0 leaves both sides equal.
+    juce::StringArray widthWrong;
+    for (const float width : { 0.0f, 0.25f, 0.625f, 1.0f })
+    {
+        const double sr = 48000.0;
+        const int spacing = 4800;           // after the glide of the delay time (50 ms)
+        ds::FxChain chain;
+        chain.prepare (sr, 512);
+        ds::FxSettings settings;
+        settings.delaySeconds = spacing / sr;
+        settings.delayFeedback = 0.54f;
+        settings.delayTone = 20000.0f;
+        settings.delayMix = 0.5f;
+        settings.delayWidth = width;
+        settings.duck = 0.0f;
+        juce::AudioBuffer<float> all (2, 40 * 512), buffer (2, 512);
+        for (int block = 0; block < 40; ++block)
+        {
+            buffer.clear();
+            if (block == 0)
+                buffer.setSample (0, 0, 1.0f), buffer.setSample (1, 0, 1.0f);
+            chain.process (buffer, 512, settings);
+            for (int ch = 0; ch < 2; ++ch)
+                all.copyFrom (ch, block * 512, buffer, ch, 0, 512);
+        }
+        for (int k = 1; k <= 4; ++k)
+        {
+            const float l = all.getSample (0, k * spacing), r = all.getSample (1, k * spacing);
+            const float mid = 0.5f * std::pow (0.54f, (float) (k - 1));
+            const float c = (k % 2 == 1) ? 1.0f : -1.0f;
+            if (std::abs (l - mid * (1.0f - width * c)) > 1.0e-5f || std::abs (r - mid * (1.0f + width * c)) > 1.0e-5f)
+                widthWrong.add ("w " + juce::String (width) + " echo " + juce::String (k) + ": " + juce::String (l, 4) + " / " + juce::String (r, 4));
+        }
+    }
+    check (widthWrong.isEmpty(), "delay width: echos alternate right / left by (1 + w) / (1 - w), the middle stays"
+                                     + (widthWrong.isEmpty() ? juce::String() : ": " + widthWrong.joinIntoString (", ")));
+}
+
+// Order of the insert effects (packages 41, 42, RF1/RF3): the EQ is behind the Clip Filter. A 1 kHz peak of
+// -15.6 dB behind a tube clip lowers the fundamental only, so H3/H1 rises by the EQ's own difference of 3 kHz to
+// 1 kHz (about +15.5 dB). In front of the clip it would only drive the clip less (fewer harmonics).
+void testInsertOrder()
+{
+    const double sr = 48000.0;
+    auto harmonics = [&] (bool withEq)
+    {
+        ds::LayerFxSetup setup;
+        setup.clipOn = true;
+        setup.drive = 0.5f;
+        setup.model = ds::ClipModel::tube;
+        setup.eqOn = withEq;
+        setup.bands[0] = { ds::EqMode::peak, 1000.0f, -15.6f, 5.746f };
+        setup.bands[1] = { ds::EqMode::peak, 1000.0f, 0.0f, 1.0f };
+        ds::LayerFx fx;
+        fx.prepare ({ sr, 512, 2 });
+        fx.start (setup, sr);
+        const int n = 48000, skip = 4800;
+        double re1 = 0, im1 = 0, re3 = 0, im3 = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            float l = 0.25f * (float) std::sin (juce::MathConstants<double>::twoPi * 1000.0 * i / sr), r = l;
+            fx.process (l, r);
+            if (i < skip)
+                continue;
+            const double w = juce::MathConstants<double>::twoPi * 1000.0 * i / sr;
+            re1 += l * std::cos (w);     im1 += l * std::sin (w);
+            re3 += l * std::cos (3 * w); im3 += l * std::sin (3 * w);
+        }
+        return 20.0 * std::log10 (std::hypot (re3, im3) / std::hypot (re1, im1));
+    };
+    auto eqGainDb = [&] (double hz)
+    {
+        ds::LayerFxSetup setup;
+        setup.eqOn = true;
+        setup.bands[0] = { ds::EqMode::peak, 1000.0f, -15.6f, 5.746f };
+        setup.bands[1] = { ds::EqMode::peak, 1000.0f, 0.0f, 1.0f };
+        ds::LayerFx fx;
+        fx.prepare ({ sr, 512, 2 });
+        fx.start (setup, sr);
+        double in = 0, out = 0;
+        for (int i = 0; i < 48000; ++i)
+        {
+            const float x = (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr);
+            float l = x, r = x;
+            fx.process (l, r);
+            if (i >= 4800) { in += x * x; out += l * l; }
+        }
+        return 10.0 * std::log10 (out / in);
+    };
+    const double clipOnly = harmonics (false), clipEq = harmonics (true);
+    const double expected = eqGainDb (3000.0) - eqGainDb (1000.0);
+    check (std::abs ((clipEq - clipOnly) - expected) < 0.2 && expected > 10.0,
+           "insert order: the EQ is behind the Clip Filter (H3/H1 " + juce::String (clipOnly, 1) + " -> " + juce::String (clipEq, 1)
+               + " dB, change " + juce::String (clipEq - clipOnly, 2) + " dB, EQ 3 kHz - 1 kHz " + juce::String (expected, 2) + " dB)");
 }
 
 // Filter slope (B7): 12 / 24 / 48 dB are 1 / 2 / 4 Butterworth stages on the same frequency. FT1 to FT6: -3 dB
@@ -6344,6 +6525,8 @@ int main (int argc, char* argv[])
     // 9n. Calibration: EQ gain and Q
     testCalibrationEq();
     testFilterSlope();
+    testDelay (outDir);
+    testInsertOrder();
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),
