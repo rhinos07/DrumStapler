@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "StackerCalibration.h"
 
 using namespace ds;
 
@@ -314,6 +315,10 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
 {
     const double sr = currentSampleRate;
     const float vel = (float) velocity / 127.0f;
+    const auto envs = getEnvelopes();
+    // With the curves of Stacker (imported sounds): the measured velocity curve and macros on the layer
+    // filters that move the control position (calibration step 4). Else as before: v squared, factor 1000.
+    const float velCurve = envs.stackerCurves ? stacker::velocityCurve (vel) : vel * vel;
     const bool keyTrackAll = param (ids::keyTrack) > 0.5f;
     const float noteSemis = (float) (note - (int) param (ids::rootNote));
     auto keySemis = [&] (int ch)
@@ -326,7 +331,6 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     const float scPitch = param (ids::scPitch);
     const float scSpread = param (ids::scSpread);
     constexpr int numAllLayers = numSampleLayers + 1;
-    const auto envs = getEnvelopes();
     const auto mod = evaluateMacros (getModSlots(), { param (macroId (0)), param (macroId (1)),
                                                       param (macroId (2)), param (macroId (3)) });
 
@@ -359,9 +363,14 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     {
         ChannelFilterSetup f;
         f.on = param (channelId (ch, ids::filterOn)) > 0.5f;
-        f.lowCut = mod.frequency (ch, ModTarget::lowCut, param (channelId (ch, ids::lowCut)));
+        auto cutoff = [&] (ModTarget t, const juce::String& id)
+        {
+            return envs.stackerCurves ? stacker::modulatedFilterHz (param (channelId (ch, id)), mod.get (ch, t))
+                                      : mod.frequency (ch, t, param (channelId (ch, id)));
+        };
+        f.lowCut = cutoff (ModTarget::lowCut, ids::lowCut);
         f.lowRes = param (channelId (ch, ids::lowRes));
-        f.highCut = mod.frequency (ch, ModTarget::highCut, param (channelId (ch, ids::highCut)));
+        f.highCut = cutoff (ModTarget::highCut, ids::highCut);
         f.highRes = param (channelId (ch, ids::highRes));
         return f;
     };
@@ -401,7 +410,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         }
 
         const float velSens = param (layerId (i, ids::velSens));
-        const float velGain = 1.0f - velSens * (1.0f - vel * vel);
+        const float velGain = 1.0f - velSens * (1.0f - velCurve);
         const float gain = juce::Decibels::decibelsToGain (param (layerId (i, ids::gain)), -60.0f)
                            * velGain * scatterGain();
         panGains (param (layerId (i, ids::pan)), gain, L.gainL, L.gainR);
@@ -427,7 +436,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     if (S.active)
     {
         const float velSens = param (ids::synVelSens);
-        const float velGain = 1.0f - velSens * (1.0f - vel * vel);
+        const float velGain = 1.0f - velSens * (1.0f - velCurve);
         const float gain = juce::Decibels::decibelsToGain (param (ids::synGain), -60.0f) * velGain * scatterGain();
         panGains (param (ids::synPan), gain, S.gainL, S.gainR);
 

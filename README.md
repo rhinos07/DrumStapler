@@ -76,9 +76,10 @@ The import is an **approximation**. Stacker does not document its value ranges, 
 Many conversions are measured on the original (filters, EQ, faders, scatter range, envelopes); others are still
 estimates. A preset without notes can also sound different from Stacker.
 
-An imported sound uses the envelope curves of Stacker: the amp envelope fades as in the original and ends at its
+An imported sound uses the curves of Stacker: the amp envelope fades as in the original and ends at its
 last point, the pitch envelope of a sample layer runs straight in playback speed, and the pitch envelope of the
-synth sets the frequency directly. The sound keeps this when you edit it and save it as a DrumStapler preset;
+synth sets the frequency directly. Velocity follows the measured curve of Stacker, and a macro on the low or high
+cut moves the position of the control, as in Stacker. The sound keeps this when you edit it and save it as a DrumStapler preset;
 other presets and new sounds use the curves of DrumStapler as before. There is no control for it.
 Older versions of DrumStapler do not know it: a sound imported with this version sounds different there.
 

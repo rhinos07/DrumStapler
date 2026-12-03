@@ -4222,6 +4222,178 @@ int makeComparisonPresets (const juce::File& folder)
 }
 } // namespace
 
+// Calibration step 4: velocity curve and macros on the layer filters (only with 'stackerCurves').
+void testCalibrationVelocityFilter (const juce::File& outDir)
+{
+    namespace sc = ds::stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+
+    //--- Formulas
+    {
+        juce::StringArray wrong;
+        for (const auto& [velocity, want] : std::vector<std::pair<int, double>> { { 1, 0.003482 }, { 32, 0.103452 }, { 64, 0.273032 }, { 100, 0.599830 }, { 127, 1.0 } })
+            if (std::abs (sc::velocityCurve ((float) velocity / 127.0f) - want) > 1.0e-6)
+                wrong.add ("velocity " + juce::String (velocity) + " = " + juce::String (sc::velocityCurve ((float) velocity / 127.0f), 6));
+
+        auto shifted = [] (bool bipolar, float macro)
+        {
+            ModSlots slots;
+            slots.add ({ 0, 1, ModTarget::lowCut, sc::modAmount (0.75f), bipolar });
+            const auto mod = evaluateMacros (slots, { macro, 0.0f, 0.0f, 0.0f });
+            return sc::modulatedFilterHz (192.861f, mod.get (1, ModTarget::lowCut));
+        };
+        for (const auto& [bipolar, macro, want] : std::vector<std::tuple<bool, float, double>> { { false, 0.0f, 192.86 }, { false, 0.5f, 967.6 }, { false, 1.0f, 4439.6 },
+                                                                                                { true, 0.0f, 20.0 }, { true, 1.0f, 4439.6 } })
+            if (std::abs (shifted (bipolar, macro) - want) > want * 0.0005)
+                wrong.add (juce::String (bipolar ? "BI" : "UNI") + " macro " + juce::String (macro) + " = " + juce::String (shifted (bipolar, macro), 2) + " Hz");
+
+        int changed = 0;
+        for (int i = 0; i <= 1000; ++i)
+        {
+            const float hz = 20.0f * std::pow (1000.0f, (float) i / 1000.0f) + 0.123f;
+            if (hz <= 20000.0f && sc::modulatedFilterHz (hz, 0.0f) != hz)
+                ++changed;
+        }
+        if (changed > 0)
+            wrong.add ("without a shift " + juce::String (changed) + " frequencies change");
+        if (std::abs (sc::filterFrequencyHz ((float) sc::filterFrequencyPosition (5000.0)) - 5000.0f) > 0.05f)
+            wrong.add ("position and frequency are not inverse");
+        if (sc::modulatedFilterHz (19000.0f, 0.5f) != 20000.0f || sc::modulatedFilterHz (5.0f, 0.0f) != 20.0f)
+            wrong.add ("limits");
+        check (wrong.isEmpty(), "calibration velocity and filter macros: values of the work order"
+                                    + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString ("; ")));
+    }
+
+    //--- In the processor: only with the switch on
+    const auto noise = writeTestSample (outDir, "cal4_noise.wav", 200.0f, 2.0f, true);
+    auto make = [&] (bool stackerCurves)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        p->loadSampleIntoLayer (1, noise);
+        for (const int ch : { 0, 2, 3 })
+            setParam (*p, channelId (ch, ids::mute), 1.0f);
+        setParam (*p, layerId (1, ids::velSens), 1.0f);
+        auto set = p->getEnvelopes();
+        set.stackerCurves = stackerCurves;
+        p->setEnvelopes (set);
+        return p;
+    };
+    auto peakOf = [&] (DrumStaplerProcessor& p, int velocity)
+    {
+        p.releaseResources();
+        p.prepareToPlay (sr, blockSize);
+        return analyse (renderNotes (p, sr, blockSize, 0.3, { 0.0 }, velocity)).peak;
+    };
+    {
+        auto on = make (true);
+        auto off = make (false);
+        const double ratioOn = peakOf (*on, 64) / peakOf (*on, 127);
+        const double ratioOff = peakOf (*off, 64) / peakOf (*off, 127);
+        const double v = 64.0 / 127.0;
+        // The same for the synth oscillator alone.
+        auto synthOnly = [&] (bool stackerCurves)
+        {
+            auto p = make (stackerCurves);
+            setParam (*p, channelId (1, ids::mute), 1.0f);
+            setParam (*p, channelId (3, ids::mute), 0.0f);
+            setParam (*p, ids::synOn, 1.0f);
+            setParam (*p, ids::synVelSens, 1.0f);
+            return p;
+        };
+        auto synthOn = synthOnly (true);
+        auto synthOff = synthOnly (false);
+        const double synthRatioOn = peakOf (*synthOn, 64) / peakOf (*synthOn, 127);
+        const double synthRatioOff = peakOf (*synthOff, 64) / peakOf (*synthOff, 127);
+        check (std::abs (synthRatioOn - 0.273032) < 1.0e-3 && std::abs (synthRatioOff - v * v) < 1.0e-3,
+               "calibration velocity: the synth gives " + juce::String (synthRatioOn, 5) + " with the switch and " + juce::String (synthRatioOff, 5) + " without it");
+        check (std::abs (ratioOn - 0.273032) < 1.0e-4 && std::abs (ratioOff - v * v) < 1.0e-4,
+               "calibration velocity: velocity 64 gives " + juce::String (ratioOn, 5) + " with the switch (0.27303) and "
+                   + juce::String (ratioOff, 5) + " without it (v squared " + juce::String (v * v, 5) + ")");
+    }
+    {
+        // Low cut of layer 2 at 192.861 Hz, macro 1 at 0.5 with depth +50 %: 967.6 Hz with the switch,
+        // 192.861 * 1000^0.25 = 1084.6 Hz without it. Compared with the same sound without a macro.
+        auto withMacro = [&] (bool stackerCurves, ModTarget target, const juce::String& id, float base, float amount)
+        {
+            auto p = make (stackerCurves);
+            setParam (*p, channelId (1, ids::filterOn), 1.0f);
+            setParam (*p, channelId (1, id), base);
+            ModSlots slots;
+            slots.add ({ 0, 1, target, amount, false });
+            p->setModSlots (slots);
+            setParam (*p, macroId (0), 0.5f);
+            p->releaseResources();
+            p->prepareToPlay (sr, blockSize);
+            return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
+        };
+        auto fixed = [&] (const juce::String& id, float hz)
+        {
+            auto p = make (true);
+            setParam (*p, channelId (1, ids::filterOn), 1.0f);
+            setParam (*p, channelId (1, id), hz);
+            p->releaseResources();
+            p->prepareToPlay (sr, blockSize);
+            return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
+        };
+        auto difference = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+        {
+            double d = 0.0, e = 0.0;
+            for (int i = 0; i < a.getNumSamples(); ++i)
+            {
+                d += std::pow (a.getSample (0, i) - b.getSample (0, i), 2.0);
+                e += std::pow (a.getSample (0, i), 2.0);
+            }
+            return 10.0 * std::log10 (d / e + 1.0e-30);
+        };
+        // Low cut 192.861 Hz, depth +50 %, macro 0.5: 967.6 Hz with the switch, 192.861 * 1000^0.25 = 1084.6 Hz without.
+        const auto on = withMacro (true, ModTarget::lowCut, ids::lowCut, 192.861f, 0.5f);
+        const auto off = withMacro (false, ModTarget::lowCut, ids::lowCut, 192.861f, 0.5f);
+        const double onTo967 = difference (fixed (ids::lowCut, 967.57f), on), offTo1084 = difference (fixed (ids::lowCut, 1084.6f), off),
+                     onTo1084 = difference (fixed (ids::lowCut, 1084.6f), on);
+        check (onTo967 < -40.0 && offTo1084 < -40.0 && onTo1084 > -30.0,
+               "calibration filter macro: with the switch the low cut moves to 967.6 Hz (" + juce::String (onTo967, 1) + " dB), without it to 1084.6 Hz ("
+                   + juce::String (offTo1084, 1) + " dB); the two differ (" + juce::String (onTo1084, 1) + " dB)");
+
+        // High cut 20 kHz, depth -50 %, macro 0.5: position 0.75 = 4439.6 Hz with the switch, 20000 / 1000^0.25 = 3556.6 Hz without.
+        const auto highOn = withMacro (true, ModTarget::highCut, ids::highCut, 20000.0f, -0.5f);
+        const auto highOff = withMacro (false, ModTarget::highCut, ids::highCut, 20000.0f, -0.5f);
+        const double highOnDiff = difference (fixed (ids::highCut, 4439.57f), highOn), highOffDiff = difference (fixed (ids::highCut, 3556.6f), highOff);
+        check (highOnDiff < -40.0 && highOffDiff < -40.0,
+               "calibration filter macro: the high cut moves to 4439.6 Hz with the switch (" + juce::String (highOnDiff, 1) + " dB) and to 3556.6 Hz without it ("
+                   + juce::String (highOffDiff, 1) + " dB)");
+    }
+    {
+        // Clip Filter cutoff and noise tone keep the old macro (factor 1000) with the switch on.
+        auto clip = [&] (bool stackerCurves)
+        {
+            auto p = make (stackerCurves);
+            setParam (*p, channelId (1, ids::clipOn), 1.0f);
+            setParam (*p, channelId (1, ids::clipCutoff), 1000.0f);
+            setParam (*p, channelId (1, ids::clipFilterMode), 1.0f);
+            ModSlots slots;
+            slots.add ({ 0, 1, ModTarget::clipCutoff, 0.3f, false });
+            slots.add ({ 0, 3, ModTarget::noiseTone, -0.3f, false });
+            p->setModSlots (slots);
+            setParam (*p, macroId (0), 0.7f);
+            setParam (*p, channelId (3, ids::mute), 0.0f);
+            setParam (*p, ids::synOn, 1.0f);
+            setParam (*p, ids::synNoise, 0.5f);
+            p->setTestSeed (11);
+            p->releaseResources();
+            p->prepareToPlay (sr, blockSize);
+            return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
+        };
+        const auto a = clip (true), b = clip (false);
+        bool same = analyse (a).peak > 0.01f;
+        for (int i = 0; i < a.getNumSamples() && same; ++i)
+            same = a.getSample (0, i) == b.getSample (0, i) && a.getSample (1, i) == b.getSample (1, i);
+        check (same, "calibration filter macro: Clip Filter cutoff and noise tone sound the same with and without the switch");
+    }
+}
+
 // Calibration step 3: envelopes with the curves of Stacker (switch 'stackerCurves').
 void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stackerFolder, const juce::String& samplePath)
 {
@@ -5451,6 +5623,9 @@ int main (int argc, char* argv[])
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),
                               "C:\\ProgramData\\Sample Magic\\Stacker\\AudioFiles/HiHat/HH Test/HH Test 01.wav");
+
+    // 9p. Calibration: velocity and macros on the layer filters
+    testCalibrationVelocityFilter (outDir);
 
     // 10. Editor screenshot
     {

@@ -91,6 +91,30 @@ inline float resonanceQ (float x) { return 0.707f + clamp01 (x) * 7.3f; }
 // 101 displayed values for each control on S1; with type Rez the -3 dB point is within 0.4 %.
 inline float filterFrequencyHz (float x) { return 20.0f + 19980.0f * expShape (clamp01 (x), 6.0f); }
 
+// The inverse of filterFrequencyHz: the control position 0..1 of a frequency (limited to 20 Hz .. 20 kHz).
+inline double filterFrequencyPosition (double hz)
+{
+    const double f = std::clamp (hz, 20.0, 20000.0);
+    return std::clamp (std::log1p ((f - 20.0) / 19980.0 * std::expm1 (6.0)) / 6.0, 0.0, 1.0);
+}
+
+// A macro on LowCut or HighCut moves the stored control position, not the frequency: position + shift,
+// limited to 0..1, then filterFrequencyHz. Without a shift the frequency stays exactly as it is.
+// VERIFIED for LowCut (8 random values, UNI and BI, within 0.14 %, and the lower end); ESTIMATE for HighCut.
+// Several slots on the same target are not measured; their shifts are added.
+inline float modulatedFilterHz (float hz, float shift)
+{
+    const float f = std::clamp (hz, 20.0f, 20000.0f);
+    if (shift == 0.0f)
+        return f;
+    return filterFrequencyHz ((float) std::clamp (filterFrequencyPosition (f) + (double) shift, 0.0, 1.0));
+}
+
+// VERIFIED for S1 and the synth oscillator (20 values each, 0.0000 dB): velocity curve of Stacker,
+// 0.001 + 0.999 S(v, 2) with v = velocity / 127. ESTIMATE for the noise and with the velocity switch off.
+// DrumStapler mixes it with the velocity amount: gain = 1 - amount (1 - curve).
+inline float velocityCurve (float v) { return (float) (0.001 + 0.999 * expShape ((double) clamp01 (v), 2.0)); }
+
 // Resonance of the layer filters: Q 0.7071 + 49.2929 S(x, 6).
 // VERIFIED for LowCut with type Rez (7 positions, Q 0.707 to 50). ESTIMATE for HighCut (only 0.5 measured).
 inline float filterResonanceQ (float x) { return 0.7071f + 49.2929f * expShape (clamp01 (x), 6.0f); }
