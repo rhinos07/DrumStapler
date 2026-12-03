@@ -425,6 +425,14 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         setParamValue (channelId (ch, ids::flMix), sk.f ("FlangerMix" + n, 0.5f));
         // VERIFIED (ERGEBNIS-OFFEN-56, -57): 'FlangerLowPass' has no effect in the original (all modes), so it is not read.
 
+        // Digitize (calibration, packages 43, 44, 74, 76): the controls are taken as stored. 'LoFiMode' has no
+        // effect in the original (ZN0 to ZN2).
+        setParamValue (channelId (ch, ids::dgOn), sk.on ("LoFiSwitch" + n) ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::dgBits), sk.f ("LoFiBits" + n));
+        setParamValue (channelId (ch, ids::dgRate), sk.f ("LoFiRate" + n));
+        setParamValue (channelId (ch, ids::dgNoise), sk.f ("LoFiNoise" + n));
+        setParamValue (channelId (ch, ids::dgMix), sk.f ("LoFiMix" + n, 1.0f));
+
         // Mod Shift (ring modulator, calibration, packages 45, 46, 51): mode 2 has no effect and imports as off.
         // 'RingModMIDISwitch' stored 1 means the frequency control. 'RingModWidth' has no effect in the original.
         const int msMode = stacker::modShiftModeIndex (sk.f ("RingModMode" + n));
@@ -500,9 +508,6 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
 
         applySimpleAmp (i, layerId (i, ids::attack), layerId (i, ids::hold), layerId (i, ids::decay));
 
-        if (path.isNotEmpty() && sk.on ("LoFiSwitch" + n))
-            notes.add (i, Kind::notConverted, "Layer " + n + ": Digitize is not converted");
-
         // Stereo tools (calibration, packages 47a to 49c). Global Width shifts the width of each layer whose
         // width switch and 'GlobalWidthN' are on; 'GlobalWidthAmountN' has no effect in the original.
         setParamValue (layerId (i, ids::stereoOn), sk.on ("StereoSwitch" + n) ? 1.0f : 0.0f);
@@ -539,9 +544,6 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         setParamValue (ids::synVelSens, sk.f ("Velocity4", 1.0f));
 
         setParamValue (ids::synDrive, sk.f ("SynthDrive"));
-        if (sk.on ("LoFiSwitch4"))
-            notes.add (synthChannel, Kind::notConverted, "Synth: Digitize is not converted");
-
         if (noiseOn)
         {
             setParamValue (ids::synNoise, sk.f ("SynthNoiseAmp"));
@@ -655,7 +657,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     // The target numbers come from the macro names of the factory presets (for example the macros
     // named "EQ 1" use target 24, "HI-PASS" target 25). Targets 0-7 depend on the kind of layer.
     // VERIFIED. 12 is the Clip Filter drive: the matrix of "Stacker Kick STK 14" shows it.
-    // ESTIMATE. 10 is the Digitize mix. DrumStapler has no Digitize yet, so it is not converted.
+    // VERIFIED. 7 is Digitize Bits, 8 Digitize Rate (package 32), 10 Digitize Mix (packages 24, 26).
     auto modTarget = [] (int target, bool synth)
     {
         switch (target)
@@ -668,6 +670,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
             case 6:  return synth ? ModTarget::noiseWidth : ModTarget::none;
             case 11: return ModTarget::clipCutoff;
             case 12: return ModTarget::clipDrive;
+            case 7:  return ModTarget::digitizeBits;
+            case 8:  return ModTarget::digitizeRate;
+            case 10: return ModTarget::digitizeMix;
             case 13: return ModTarget::clipMix;
             case 14: return ModTarget::flangerDelay;     // VERIFIED (ERGEBNIS-OFFEN-21/23): +99.8 ms per unit
             case 15: return ModTarget::flangerFeedback;  // VERIFIED (ERGEBNIS-OFFEN-23): +1 per unit

@@ -204,6 +204,7 @@ void DrumStaplerProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
 {
     currentSampleRate = sampleRate;
     preparedBlockSize = juce::jmax (1, samplesPerBlock);
+    sampleClock = 0;
     for (auto& v : voices)
         v.prepare (sampleRate, samplesPerBlock);
     fx.prepare (sampleRate, samplesPerBlock);
@@ -475,6 +476,17 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         fl.feedback = stacker::flangerFeedbackGain (flFeedback, param (channelId (ch, ids::flNegative)) > 0.5f);
         fl.mix = mod.unit (ch, ModTarget::flangerMix, param (channelId (ch, ids::flMix)));
 
+        auto& dg = f.digitize;
+        dg.on = param (channelId (ch, ids::dgOn)) > 0.5f;
+        // Macros (calibration, packages 32 to 35, 76): Bits moves by sign (S) S^2 of the sum of all slots,
+        // Rate by S (limited), Mix by S without a limit (packages 24, 26).
+        const float bitsSum = mod.get (ch, ModTarget::digitizeBits);
+        dg.bits = juce::jlimit (0.0f, 1.0f, param (channelId (ch, ids::dgBits)) + (bitsSum < 0.0f ? -1.0f : 1.0f) * bitsSum * bitsSum);
+        dg.rate = mod.unit (ch, ModTarget::digitizeRate, param (channelId (ch, ids::dgRate)));
+        dg.noise = param (channelId (ch, ids::dgNoise));
+        dg.mix = param (channelId (ch, ids::dgMix)) + mod.get (ch, ModTarget::digitizeMix);
+        dg.clock = sampleClock;
+
         auto& ms = f.modShift;
         ms.on = param (channelId (ch, ids::msOn)) > 0.5f;
         ms.mode = (ModShiftMode) (int) param (channelId (ch, ids::msMode));
@@ -620,6 +632,7 @@ double DrumStaplerProcessor::modShiftCarrierHz (int ch) const
 
 void DrumStaplerProcessor::renderVoices (juce::AudioBuffer<float>& buffer, int start, int num)
 {
+    sampleClock += num;
     for (int ch = 0; ch < numChannels; ++ch)
     {
         if (param (channelId (ch, ids::flOn)) > 0.5f)

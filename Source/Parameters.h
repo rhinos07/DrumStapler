@@ -63,6 +63,12 @@ namespace ids
     inline const juce::String msFreq    { "msfreq" };     // Hz
     inline const juce::String msNote    { "msnote" };     // MIDI note of the carrier
     inline const juce::String msMix     { "msmix" };
+    // Digitize per channel (Stacker: LoFi); the controls as stored by Stacker, 0..1
+    inline const juce::String dgOn      { "dgon" };
+    inline const juce::String dgBits    { "dgbits" };     // grid 0.5 (e^(2x) - 1) / (e^2 - 1)
+    inline const juce::String dgRate    { "dgrate" };     // hold length (table), 1 = one value per note
+    inline const juce::String dgNoise   { "dgnoise" };
+    inline const juce::String dgMix     { "dgmix" };
 
     // Key tracking per channel. A channel follows the note if this or the switch for all
     // channels (keyTrack) is on.

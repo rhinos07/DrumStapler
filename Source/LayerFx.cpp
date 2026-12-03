@@ -74,6 +74,7 @@ void LayerFx::start (const LayerFxSetup& newSetup, double sampleRate)
         filter.setResonance (juce::jlimit (0.3f, 10.0f, setup.resonance));
     }
     clipActive = setup.clipOn && (filterActive || setup.drive > 0.001f) && setup.mix > 0.001f;
+    digitize.start (setup.digitize, sampleRate);
     flanger.start (setup.flanger, sampleRate);
     modShift.start (setup.modShift, sampleRate);
 }
@@ -107,6 +108,8 @@ float LayerFx::shape (ClipModel model, float x, float drive) noexcept
 
 void LayerFx::process (float& left, float& right) noexcept
 {
+    digitize.process (left, right);
+
     if (clipActive)
         processClip (left, right);
 

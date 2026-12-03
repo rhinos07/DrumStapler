@@ -164,6 +164,8 @@ private:
     // recordings within 0.5 degrees): the sine carrier runs from the start of processing and does not restart
     // with a note. ESTIMATE as for the flanger: it runs only while Mod Shift is on.
     std::array<double, ds::numChannels> modShiftClock {};
+    // Samples since the start of processing: the hold grid of Digitize (Stacker counts from there).
+    std::int64_t sampleClock = 0;
     void updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples);
     void storeSample (int layer, ds::SampleDataPtr data);
     juce::File resolveFile (const juce::String& path) const;

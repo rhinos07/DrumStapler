@@ -21,7 +21,7 @@ presets at the right. The window can be scaled from 75 to 200 % (resize corner, 
 | **Channel name** | A click opens the channel in the middle, a second click changes between **EDIT** and **FX**. A right-click opens the channel menu. |
 | **EDIT** | Samples: sample bar, start, velocity, reverse, key track, pan, tune, fine, **STEREO** (matrix, phase L and R), **WIDTH** (width, mono below) and **DELAY** (left/right in samples). Synth: power, **OSC** (wave, level, drive, click) and **NOISE** (level, decay, filter, tone, resonance, colour, width), pan, tune, velocity, key track. |
 | **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel, with the slope 12, 24 or 48 dB (the resonance acts only with 12 dB). |
-| **MOD** | Flanger of the channel: mode (Normal or Through-Zero), delay, depth, feedback with a negative switch, mix, retrigger, shape (sine, triangle, saw up and down, square, random steps), period or a note value with sync and triplet, start phase. Mod Shift of the channel: a ring modulator or a frequency shifter (only the upper sideband) with a sine carrier from a frequency control or a fixed MIDI note, and mix. |
+| **MOD** | Digitize of the channel: bits, rate (sample hold), noise and mix. Flanger of the channel: mode (Normal or Through-Zero), delay, depth, feedback with a negative switch, mix, retrigger, shape (sine, triangle, saw up and down, square, random steps), period or a note value with sync and triplet, start phase. Mod Shift of the channel: a ring modulator or a frequency shifter (only the upper sideband) with a sine carrier from a frequency control or a fixed MIDI note, and mix. |
 | **AMP / PITCH** | The envelopes of the last opened channel: **SIMPLE** (a few knobs), **SHAPE** (up to 8 points with curves and length) or **OFF** (a sample plays to its end; no pitch envelope). The synth has no OFF. |
 | **NOISE** | Only for SY: the own envelope of the synth noise, as in Stacker. **SHAPE**: up to 8 points with curves; the length is a note value of the host tempo (1/128T to 4/1T). **OFF**: the noise uses its decay, or follows the AMP shape. |
 | **SCATTER** | The fixed start offset of each channel, and **HUMANIZE**: variation per hit (time, spread, level, pitch), added to the fixed offsets. |
@@ -69,11 +69,11 @@ original (Stacker 1.0.1), the rest are estimates:
 
 | Converted | Not converted |
 |---|---|
-| Samples and impulse response (also found by file name in the library and Stacker folders) | Digitize and the Clip Filter option (the flanger low pass has no effect in Stacker) |
+| Samples and impulse response (also found by file name in the library and Stacker folders) | The Clip Filter option (the flanger low pass has no effect in Stacker) |
 | Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | |
 | Filter on/off, low cut, high cut, resonance, slope (12, 24, 48 dB; Rez is 12 dB with resonance) | |
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
-| Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer; stereo tools (matrix, phase, width with mono limit and global width, sample delay); flanger; Mod Shift | Sample end point, loop mode, normalise, gate mode |
+| Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer; stereo tools (matrix, phase, width with mono limit and global width, sample delay); Digitize; flanger; Mod Shift | Sample end point, loop mode, normalise, gate mode |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
 | Synth: oscillator and noise on/off, transpose, nearest waveform, oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width, own noise envelope | Mixed waveforms |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
@@ -88,16 +88,18 @@ has the full range of Stacker, 20 Hz to 22 kHz), noise colour (sample and hold) 
 envelope for the noise), envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
 macros on the low and high cut, EQ gain and frequency, synth drive and click, noise tone, colour and width, the Clip Filter,
-flanger delay, depth, feedback and mix, and delay time and length
+Digitize bits, rate and mix, flanger delay, depth, feedback and mix, and delay time and length
 (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), the oscillator and noise levels of the synth, the order of noise colour, filter and width, and
-the order of the effects on a layer (amp envelope, Clip Filter, EQ, low and high cut, then the stereo tools: matrix,
+the order of the effects on a layer (amp envelope, Digitize, Clip Filter, EQ, low and high cut, then the stereo tools: matrix,
 phase, width with mono limit, sample delay, pan), the stereo tools themselves and pan (a linear balance, 0 dB on both
 sides in the centre), and the flanger (delay, depth, period, sync, feedback, shapes, through-zero mode, start and
 running of the movement), and Mod Shift (carrier frequency from the control or a fixed note, sine carrier, ring and
-shift modes, mix at 0.5, its place after the flanger). The oscillator level is kept with
+shift modes, mix at 0.5, its place after the flanger), and Digitize (bit grid, hold lengths at 48 and 44.1 kHz,
+the noise and the level it follows, mix). The oscillator level is kept with
 the imported sound; it has no control. Still estimated: the curves of flanger delay and depth (two points each), the flanger mix and its feedback above
-0.9, the Mod Shift mix at other values than 0.5 and the phase of its carrier at the start of a note, the Clip Filter,
+0.9, the Mod Shift mix at other values than 0.5 and the phase of its carrier at the start of a note, the Digitize hold
+lengths at other sample rates and whether its noise is the same on both sides, the Clip Filter,
 click, the delay and impulse returns, the curve of the Clip Filter cutoff, and macros on other targets. A preset without notes can also sound different
 from Stacker.
 

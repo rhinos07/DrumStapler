@@ -39,6 +39,9 @@ enum class ModTarget
     flangerFeedback, // amount 1 = full range
     delayTime,       // master delay; amount 1 = +250 ms
     delayLength,     // master delay; amount 1 = the full range of Stacker's Length
+    digitizeBits,    // amount: the sum S moves the control by sign (S) S^2
+    digitizeRate,    // amount 1 = full range
+    digitizeMix,     // amount 1 = full range, not limited
     count
 };
 
@@ -47,7 +50,8 @@ inline const char* modTargetId (ModTarget t)
     static const char* ids[] = { "none", "tune", "synthDrive", "synthClick", "noiseTone", "clipDrive", "clipCutoff",
                                  "clipResonance", "clipMix", "eq1Gain", "eq2Gain", "lowCut", "highCut",
                                  "noiseColour", "noiseWidth", "eq1Freq", "eq2Freq", "flangerDelay", "flangerDepth",
-                                 "flangerMix", "flangerFeedback", "delayTime", "delayLength" };
+                                 "flangerMix", "flangerFeedback", "delayTime", "delayLength",
+                                 "digitizeBits", "digitizeRate", "digitizeMix" };
     return ids[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
@@ -56,7 +60,8 @@ inline const char* modTargetName (ModTarget t)
     static const char* names[] = { "-", "Tune", "Drive", "Click", "Noise Tone", "Clip Drive", "Clip Cutoff",
                                    "Clip Resonance", "Clip Mix", "EQ 1 Gain", "EQ 2 Gain", "Low Cut", "High Cut",
                                    "Noise Colour", "Noise Width", "EQ 1 Freq", "EQ 2 Freq", "Flanger Delay", "Flanger Depth",
-                                   "Flanger Mix", "Flanger Feedback", "Delay Time", "Delay Length" };
+                                   "Flanger Mix", "Flanger Feedback", "Delay Time", "Delay Length",
+                                   "Digitize Bits", "Digitize Rate", "Digitize Mix" };
     return names[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
