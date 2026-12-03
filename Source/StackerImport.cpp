@@ -213,8 +213,6 @@ namespace
                 items.add ("model");
                 items.add ("shape");                    // only the second model uses it
             }
-            if (differs (sk.f ("DelayWidth"), 0.0f))
-                items.add ("width");
             if (differs (sk.f ("DelayModDepth"), 0.0f))
                 items.add ("modulation");
             // Measured only with Triplet and Dotted on; with Sync off they do not matter.
@@ -560,6 +558,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     const float feedback = stacker::delayFeedback (sk.f ("DelayLength", 0.5f));
     setParamValue (ids::pDelayMix, juce::jlimit (0.0f, 1.0f, sendA * returnA * feedback * stacker::delayEchoLevel));
     setParamValue (ids::pDelayFb, feedback);
+    setParamValue (ids::pDelayWidth, stacker::clamp01 (sk.f ("DelayWidth")));
     setParamValue (ids::pDelaySyncOn, sk.f ("DelaySync", 1.0f) > 0.5f ? 1.0f : 0.0f);
     setParamValue (ids::pDelaySync, (float) stacker::delaySyncStep (delayTime));
     setParamValue (ids::pDelayFree, (float) stacker::delayFreeMs (delayTime));

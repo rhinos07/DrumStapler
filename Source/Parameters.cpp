@@ -159,6 +159,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addChoice (layout, ids::pDelaySync, "Delay Time", delaySyncNames(), 10);
     addFloat  (layout, ids::pDelayFree, "Delay Time Free", skewed (0.0f, 1000.0f, 120.0f, 0.01f), 119.2f, "ms");
     addFloat  (layout, ids::pDelayFb,   "Delay Feedback", Range (0.0f, 0.99f, 0.01f), 0.3f);
+    // Width: the echos alternate between right and left (the first one is louder on the right), as in Stacker.
+    addFloat  (layout, ids::pDelayWidth, "Delay Width", Range (0.0f, 1.0f, 0.0f), 0.0f);
     addFloat  (layout, ids::pDelayTone, "Delay Tone", skewed (500.0f, 20000.0f, 4000.0f), 6000.0f, "Hz");
     addFloat  (layout, ids::pDelayMix,  "Delay Mix", Range (0.0f, 1.0f, 0.01f), 0.0f);
     addFloat  (layout, ids::pDuck,      "Pump Duck", Range (0.0f, 1.0f, 0.01f), 0.5f);

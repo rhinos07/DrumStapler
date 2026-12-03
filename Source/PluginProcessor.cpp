@@ -584,6 +584,7 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     s.delaySeconds = param (ids::pDelaySyncOn) > 0.5f ? delaySyncBeats ((int) param (ids::pDelaySync)) * 60.0 / getTempo()
                                                       : param (ids::pDelayFree) * 0.001;
     s.delayFeedback = param (ids::pDelayFb);
+    s.delayWidth = param (ids::pDelayWidth);
     s.delayTone = param (ids::pDelayTone);
     s.delayMix = param (ids::pDelayMix);
     s.duck = param (ids::pDuck);

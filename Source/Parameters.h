@@ -108,6 +108,7 @@ namespace ids
     inline const juce::String pDelaySyncOn { "P_dsyncon" };
     inline const juce::String pDelayFree { "P_dfree" };
     inline const juce::String pDelayFb   { "P_dfb" };
+    inline const juce::String pDelayWidth { "P_dwidth" };
     inline const juce::String pDelayTone { "P_dtone" };
     inline const juce::String pDelayMix  { "P_dmix" };
     inline const juce::String pDuck      { "P_duck" };

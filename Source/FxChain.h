@@ -15,6 +15,7 @@ struct FxSettings
 
     double delaySeconds = 0.125;        // 0 = no echo
     float delayFeedback = 0.3f, delayTone = 6000.0f, delayMix = 0.0f;
+    float delayWidth = 0.0f;            // 0 = echos in the middle, 1 = each echo on one side only
     float duck = 0.5f, duckReleaseMs = 150.0f;
     float roomSize = 0.3f, roomDamp = 0.5f, roomMix = 0.0f;
 
@@ -69,11 +70,12 @@ private:
     juce::AudioBuffer<float> dryBuffer;
     juce::AudioBuffer<float> wetBuffer;
 
-    // Delay
+    // Delay: channel 0 and 1 are left and right, channel 2 is the side part that Width adds (its sign flips
+    // with each echo).
     juce::AudioBuffer<float> delayLine;
     int delayWrite = 0;
     juce::SmoothedValue<float> delayTimeSmoothed;
-    float toneState[2] { 0.0f, 0.0f };
+    float toneState[3] { 0.0f, 0.0f, 0.0f };
 
     // Ducking envelope
     float duckEnv = 0.0f;
