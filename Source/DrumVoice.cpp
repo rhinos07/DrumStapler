@@ -1,4 +1,5 @@
 #include "DrumVoice.h"
+#include "StackerCalibration.h"
 #include <limits>
 
 namespace ds
@@ -333,6 +334,7 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
     const double invSr = 1.0 / sampleRate;
     const float driveK = 1.0f + p.drive * 8.0f;
     const float driveNorm = 1.0f / std::tanh (driveK);
+    const float stackerDriveK = stacker::synthDrivePreGain (p.drive);
     const float clickFreq = 3000.0f;
 
     for (int i = 0; i < numSamples; ++i)
@@ -420,9 +422,19 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
             y.clickEnv *= y.clickCoef;
         }
 
-        float x = body + noise + click;
-        if (p.drive > 0.001f)
-            x = std::tanh (x * driveK) * driveNorm;
+        float x = 0.0f;
+        if (stackerCurves && p.drive > 0.001f)
+        {
+            // As in Stacker: the drive works on oscillator + click and depends on the envelope value;
+            // the noise is added after it.
+            x = stacker::synthDriveShape ((body + click) * std::max (1.0f, stackerDriveK * amp)) + noise;
+        }
+        else
+        {
+            x = body + noise + click;
+            if (p.drive > 0.001f)
+                x = std::tanh (x * driveK) * driveNorm;
+        }
 
         float l = x, r = x;
         y.filter.process (l, r);

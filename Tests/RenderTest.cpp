@@ -4381,6 +4381,7 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
             setParam (*p, channelId (3, ids::mute), 0.0f);
             setParam (*p, ids::synOn, 1.0f);
             setParam (*p, ids::synNoise, 0.5f);
+            setParam (*p, ids::synDrive, 0.0f);   // the drive differs with the switch (step 7)
             p->setTestSeed (11);
             p->releaseResources();
             p->prepareToPlay (sr, blockSize);
@@ -4448,6 +4449,89 @@ void testCalibrationSynthAmp()
                + ") and " + juce::String (oscOff, 2) + " dB without it (" + juce::String (want, 2) + ")");
     check (std::abs (noiseOn - want) < 0.3,
            "calibration synth amp: the noise keeps the gain of a sample layer: " + juce::String (noiseOn, 2) + " dB (" + juce::String (want, 2) + ")");
+}
+
+// Calibration, step 7: the drive of the synth as measured (DR1 to DR13, Y6 to Y10, Z1 to Z4, P1 to P4).
+// Only with stackerCurves on; without it the old tanh drive stays.
+void testCalibrationSynthDrive()
+{
+    namespace sc = ds::stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+
+    {
+        juce::StringArray wrong;
+        auto expect = [&] (const juce::String& what, double got, double want, double tolerance)
+        {
+            if (! (std::abs (got - want) <= tolerance))
+                wrong.add (what + " = " + juce::String (got, 5) + " instead of " + juce::String (want, 5));
+        };
+        expect ("pre-gain (0)", sc::synthDrivePreGain (0.0f), 1.0, 1.0e-6);
+        expect ("pre-gain (0.5)", sc::synthDrivePreGain (0.5f), 2.87, 1.0e-5);
+        expect ("pre-gain (0.625)", sc::synthDrivePreGain (0.625f), 3.2, 1.0e-5);
+        expect ("pre-gain (1)", sc::synthDrivePreGain (1.0f), 3.93, 1.0e-5);
+        expect ("shape (0.05)", sc::synthDriveShape (0.05f), 0.04995, 1.0e-5);
+        expect ("shape (1)", sc::synthDriveShape (1.0f), 0.8021, 1.0e-5);
+        expect ("shape (-2)", sc::synthDriveShape (-2.0f), -1.0036, 1.0e-5);
+        expect ("shape (3.55)", sc::synthDriveShape (3.55f), 0.8587, 1.0e-5);
+        expect ("shape (9)", sc::synthDriveShape (9.0f), 0.799, 1.0e-5);
+        check (wrong.isEmpty(), "calibration synth drive: pre-gain and shape" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString ("; ")));
+    }
+
+    // Synth alone, amp envelope held at 'held' (gain of a sample layer), drive 'drive'. RMS in dB from
+    // 0.2 to 1.5 s.
+    auto level = [&] (bool stackerCurves, bool noise, float held, float drive)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        for (const int ch : { 0, 1, 2 })
+            setParam (*p, channelId (ch, ids::mute), 1.0f);
+        setParam (*p, ids::synOn, 1.0f);
+        setParam (*p, ids::synOsc, noise ? 0.0f : 1.0f);
+        setParam (*p, ids::synNoise, noise ? 1.0f : 0.0f);
+        setParam (*p, ids::synDrive, drive);
+        setParam (*p, ids::synClick, 0.0f);
+        setParam (*p, ids::synGain, -12.0f);
+        EnvelopeSet envs;
+        envs.stackerCurves = stackerCurves;
+        auto& amp = envs.amp[3];
+        amp.mode = EnvelopeMode::shape;
+        amp.lengthMs = 2000.0f;
+        amp.shape.numPoints = 3;
+        amp.shape.level = { held, held, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        amp.shape.pos   = { 0.0f, 0.95f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        amp.shape.curve = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        p->setEnvelopes (envs);
+        p->setTestSeed (31);
+        p->prepareToPlay (sr, blockSize);
+        const auto out = renderNotes (*p, sr, blockSize, 1.6, { 0.0 }, 127);
+        double e = 0.0;
+        const int a = (int) (0.2 * sr), b = (int) (1.5 * sr);
+        for (int i = a; i < b; ++i)
+            e += (double) out.getSample (0, i) * out.getSample (0, i);
+        return 10.0 * std::log10 (e / (b - a) + 1.0e-30);
+    };
+    auto gain = [&] (bool stackerCurves, bool noise, float held, float drive)
+    {
+        return level (stackerCurves, noise, held, drive) - level (stackerCurves, noise, held, 0.0f);
+    };
+
+    // Stacker: +1.58 (level 1), +4.87 (level 0.8), +2.36 (level 0.7), 0 (level 0.6); drive 0.5 at level 0.8: +3.13.
+    juce::StringArray wrong;
+    for (const auto& [lv, drive, want] : std::vector<std::tuple<float, float, double>> { { 1.0f, 1.0f, 1.58 }, { 0.8f, 1.0f, 4.87 }, { 0.7f, 1.0f, 2.36 },
+                                                                                         { 0.6f, 1.0f, -0.03 }, { 0.8f, 0.5f, 3.13 } })
+    {
+        const double got = gain (true, false, sc::ampEnvGain (lv), drive);
+        if (std::abs (got - want) > 0.2)
+            wrong.add ("level " + juce::String (lv) + ", drive " + juce::String (drive) + ": " + juce::String (got, 2) + " dB instead of " + juce::String (want, 2));
+    }
+    check (wrong.isEmpty(), "calibration synth drive: gain at a held level as measured" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString ("; ")));
+
+    const double noiseOn = gain (true, true, 1.0f, 1.0f);
+    const double oldQuiet = gain (false, false, sc::ampEnvGain (0.6f), 1.0f);
+    check (std::abs (noiseOn) < 0.01 && oldQuiet > 5.0,
+           "calibration synth drive: the noise does not go through it with the switch (" + juce::String (noiseOn, 3)
+               + " dB); without the switch the old drive raises a quiet level (" + juce::String (oldQuiet, 2) + " dB)");
 }
 
 void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stackerFolder, const juce::String& samplePath)
@@ -5743,6 +5827,7 @@ int main (int argc, char* argv[])
     // 9p. Calibration: velocity and macros on the layer filters
     testCalibrationVelocityFilter (outDir);
     testCalibrationSynthAmp();
+    testCalibrationSynthDrive();
 
     // 10. Editor screenshot
     {

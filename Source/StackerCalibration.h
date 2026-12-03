@@ -254,4 +254,33 @@ constexpr float modTuneAmountScale = 0.5f;
 // manual says 1,000 ms). The default 0.378664 gives 60 ms. ESTIMATE: the offset of a layer is
 // 'ScatterPos' x this range.
 inline float scatterRangeMs (float timeRange) { return 10.0f + 990.0f * expShape (clamp01 (timeRange), 4.5f); }
+
+// Drive of the synth (measured on DR1 to DR5, 440 Hz, see phase0/cal-step6/README.md). Order in Stacker:
+// oscillator + click -> amp envelope -> drive -> SynthAmp -> fader; the noise does not go through it.
+// The drive is a waveshaper on k x, with x in full scale (oscillator 1 at envelope 1) and
+// k = max (1, K u), u = the gain of the synth amp envelope. So the drive does nothing while K u <= 1.
+// K: VERIFIED for drive 0.25 / 0.5 / 0.75 / 1, straight between them and to K = 1 at drive 0 (ESTIMATE).
+inline float synthDrivePreGain (float drive)
+{
+    static constexpr std::array<float, 5> k { 1.0f, 1.79f, 2.87f, 3.53f, 3.93f };
+    const float x = clamp01 (drive) * 4.0f;
+    const int i = std::min (3, (int) x);
+    return k[(size_t) i] + (k[(size_t) i + 1] - k[(size_t) i]) * (x - (float) i);
+}
+
+// The waveshaper: odd, table in steps of 0.1 from 0 to 4 (VERIFIED, all four drive values on one curve,
+// RMS error 0.003 of full scale), straight between the values. Above 4 it holds the last value (ESTIMATE).
+inline float synthDriveShape (float v)
+{
+    static constexpr std::array<float, 41> y {
+        0.0000f, 0.0999f, 0.1985f, 0.2944f, 0.3859f, 0.4717f, 0.5516f, 0.6250f, 0.6913f, 0.7503f,
+        0.8021f, 0.8468f, 0.8848f, 0.9166f, 0.9424f, 0.9630f, 0.9788f, 0.9903f, 0.9979f, 1.0022f,
+        1.0036f, 1.0025f, 0.9993f, 0.9941f, 0.9873f, 0.9793f, 0.9706f, 0.9604f, 0.9496f, 0.9390f,
+        0.9267f, 0.9150f, 0.9031f, 0.8893f, 0.8783f, 0.8635f, 0.8539f, 0.8390f, 0.8294f, 0.8123f,
+        0.7990f };
+    const float a = std::min (std::abs (v), 4.0f) * 10.0f;
+    const int i = std::min (39, (int) a);
+    const float out = y[(size_t) i] + (y[(size_t) i + 1] - y[(size_t) i]) * (a - (float) i);
+    return v < 0.0f ? -out : out;
+}
 } // namespace ds::stacker
