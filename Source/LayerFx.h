@@ -3,10 +3,11 @@
 #include <juce_dsp/juce_dsp.h>
 #include <array>
 #include "Flanger.h"
+#include "ModShift.h"
 
-// Insert effects of one layer: 2-band EQ, Clip Filter (multi-mode filter + distortion) and Flanger.
-// Signal order: Clip Filter, EQ, Flanger (calibration, packages 41 and 42: the EQ is behind the Clip Filter;
-// package 47: the Flanger follows the EQ).
+// Insert effects of one layer: 2-band EQ, Clip Filter (multi-mode filter + distortion), Flanger and Mod Shift.
+// Signal order: Clip Filter, EQ, Flanger, Mod Shift (calibration, packages 41 and 42: the EQ is behind the Clip Filter;
+// package 47: the Flanger follows the EQ; packages 45 and 46: Mod Shift after the Flanger, before the layer filter).
 namespace ds
 {
 enum class EqMode { lowShelf = 0, highShelf, peak };
@@ -37,6 +38,7 @@ struct LayerFxSetup
     float mix = 1.0f;                   // 0 = dry, 1 = wet
 
     FlangerSetup flanger;
+    ModShiftSetup modShift;
 };
 
 // Biquad for one EQ band (transposed direct form 2), stereo.
@@ -64,7 +66,7 @@ public:
     void prepare (const juce::dsp::ProcessSpec& spec);
     void start (const LayerFxSetup& setup, double sampleRate);
     void process (float& left, float& right) noexcept;
-    bool isActive() const noexcept { return eqActive || clipActive || flanger.isActive(); }
+    bool isActive() const noexcept { return eqActive || clipActive || flanger.isActive() || modShift.isActive(); }
     // Samples the effects keep sounding after the input ends (the flanger echoes).
     int tailSamples() const noexcept { return flanger.tailSamples(); }
 
@@ -79,5 +81,6 @@ private:
     std::array<EqBand, 2> bands;
     juce::dsp::StateVariableTPTFilter<float> filter;
     Flanger flanger;
+    ModShift modShift;
 };
 } // namespace ds

@@ -461,6 +461,13 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
             fl.startPhase = clock - std::floor (clock);
         fl.feedback = stacker::flangerFeedbackGain (param (channelId (ch, ids::flFeedback)), param (channelId (ch, ids::flNegative)) > 0.5f);
         fl.mix = param (channelId (ch, ids::flMix));
+
+        auto& ms = f.modShift;
+        ms.on = param (channelId (ch, ids::msOn)) > 0.5f;
+        ms.mode = (ModShiftMode) (int) param (channelId (ch, ids::msMode));
+        ms.carrierHz = (float) modShiftCarrierHz (ch);
+        ms.startPhase = modShiftClock[(size_t) ch];
+        ms.mix = param (channelId (ch, ids::msMix));
         return f;
     };
 
@@ -591,11 +598,25 @@ double DrumStaplerProcessor::flangerPeriodSeconds (int ch) const
     return juce::jmax (0.001, (double) param (channelId (ch, ids::flPeriod)));
 }
 
+double DrumStaplerProcessor::modShiftCarrierHz (int ch) const
+{
+    if ((int) param (channelId (ch, ids::msSource)) == 1)
+        return juce::MidiMessage::getMidiNoteInHertz ((int) param (channelId (ch, ids::msNote)));
+    return (double) param (channelId (ch, ids::msFreq));
+}
+
 void DrumStaplerProcessor::renderVoices (juce::AudioBuffer<float>& buffer, int start, int num)
 {
     for (int ch = 0; ch < numChannels; ++ch)
+    {
         if (param (channelId (ch, ids::flOn)) > 0.5f)
             flangerClock[(size_t) ch] = std::fmod (flangerClock[(size_t) ch] + num / (flangerPeriodSeconds (ch) * currentSampleRate), 1.0e9);
+        if (param (channelId (ch, ids::msOn)) > 0.5f)
+        {
+            const double c = modShiftClock[(size_t) ch] + num * modShiftCarrierHz (ch) / currentSampleRate;
+            modShiftClock[(size_t) ch] = c - std::floor (c);
+        }
+    }
 
     // Voices have a scratch buffer of the prepared block size; render in chunks.
     while (num > 0)

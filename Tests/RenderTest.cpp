@@ -4457,6 +4457,116 @@ void testFlanger (const juce::File& outDir)
     check (ok, "flanger: import of all controls; defaults of Stacker give the defaults of DrumStapler; low pass below 1 is a note");
 }
 
+// Mod Shift (ERGEBNIS-OFFEN-28, -31, -32): sidebands of the ring, single sideband shift, conversions, import.
+void testModShift (const juce::File& outDir)
+{
+    const double sr = 48000.0;
+    namespace sc = ds::stacker;
+    const double twoPi = 6.283185307179586;
+    // Amplitudes at the given frequencies of a 1 kHz sine through Mod Shift (after 2000 samples, 4800 samples long).
+    auto lines = [&] (const ds::ModShiftSetup& setup, std::initializer_list<double> freqs)
+    {
+        ds::ModShift m;
+        m.start (setup, sr);
+        std::vector<float> out (6800);
+        for (int i = 0; i < 6800; ++i)
+        {
+            float l = (float) std::sin (twoPi * 1000.0 * i / sr), r = l;
+            m.process (l, r);
+            out[(size_t) i] = l;
+        }
+        std::vector<double> a;
+        for (double f : freqs)
+        {
+            double re = 0.0, im = 0.0;
+            for (int i = 2000; i < 6800; ++i)
+            {
+                re += out[(size_t) i] * std::cos (twoPi * f * i / sr);
+                im += out[(size_t) i] * std::sin (twoPi * f * i / sr);
+            }
+            a.push_back (2.0 * std::sqrt (re * re + im * im) / 4800.0);
+        }
+        return a;
+    };
+    auto db = [] (double v) { return 20.0 * std::log10 (std::max (v, 1e-12)); };
+
+    ds::ModShiftSetup s;
+    s.on = true; s.carrierHz = 500.0f; s.mix = 0.5f;
+    const auto ring = lines (s, { 500.0, 1000.0, 1500.0 });
+    check (std::abs (db (ring[0]) + 12.04) < 0.05 && std::abs (db (ring[2]) + 12.04) < 0.05 && std::abs (db (ring[1]) + 6.02) < 0.05,
+           "mod shift: ring at mix 0.5 keeps the dry line at -6 dB and gives both sidebands at -12 dB ("
+               + juce::String (db (ring[0]), 2) + " / " + juce::String (db (ring[1]), 2) + " / " + juce::String (db (ring[2]), 2) + " dB)");
+
+    // The carrier is a sine (silent at 0 Hz, RC5) and starts at the given phase of the free-running clock.
+    {
+        ds::ModShiftSetup q;
+        q.on = true; q.mix = 1.0f; q.carrierHz = 0.0f;
+        ds::ModShift m;
+        m.start (q, sr);
+        float l0 = 1.0f, r0 = 1.0f;
+        m.process (l0, r0);
+        q.carrierHz = 100.0f; q.startPhase = 3.25;
+        m.start (q, sr);
+        float l1 = 1.0f, r1 = 1.0f;
+        m.process (l1, r1);
+        check (l0 == 0.0f && std::abs (l1 - 1.0f) < 1e-6f, "mod shift: sine carrier, silent at 0 Hz; starts at the phase of the free-running clock");
+    }
+
+    s.mode = ds::ModShiftMode::shiftUp; s.mix = 1.0f;
+    const auto up = lines (s, { 500.0, 1000.0, 1500.0 });
+    check (std::abs (db (up[2])) < 0.1 && db (up[0]) < -55.0 && db (up[1]) < -55.0,
+           "mod shift: shift up keeps only f + fc, the lower sideband at " + juce::String (db (up[0]), 1) + " dB");
+
+    s.mix = 0.5f;
+    const auto upHalf = lines (s, { 1000.0 });
+    check (std::abs (db (upHalf[0]) + 6.02) < 0.05, "mod shift: shift up at mix 0.5 keeps the dry line at -6 dB");
+
+    // Conversions
+    juce::StringArray wrong;
+    if (std::abs (sc::modShiftCarrierHz (0.5f) - 1192.03f) > 0.01f || std::abs (sc::modShiftCarrierHz (0.8f) - 4390.55f) > 0.02f
+        || std::abs (sc::modShiftCarrierHz (0.25f) - 320.6f) > 0.5f || std::abs (sc::modShiftCarrierHz (0.32572189f) - 500.0f) > 0.05f
+        || std::abs (sc::modShiftCarrierHz (0.6f) - 1870.0f) > 2.0f || sc::modShiftCarrierHz (1.0f) != 10000.0f) wrong.add ("frequency");
+    if (sc::modShiftModeIndex (0.0f) != 0 || sc::modShiftModeIndex (0.3f) != 1 || sc::modShiftModeIndex (0.5f) != 1 || sc::modShiftModeIndex (0.8f) != 2) wrong.add ("mode");
+    if (sc::modShiftNote (0.47244096f) != 60 || sc::modShiftNote (0.25f) != 31 || sc::modShiftNote (0.75f) != 95) wrong.add ("note");
+    check (wrong.isEmpty(), "mod shift: frequency, mode and note as measured" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
+
+    // Import
+    const auto folder = outDir.getChildFile ("modshift");
+    folder.createDirectory();
+    auto import = [&] (const juce::String& name, const juce::String& attributes, std::vector<ds::ImportNote>& notes)
+    {
+        const auto file = folder.getChildFile (name + ".sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" " + attributes + "/>\n");
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        return p->importStackerPreset (file, notes) ? std::move (p) : std::unique_ptr<DrumStaplerProcessor>();
+    };
+    auto value = [] (DrumStaplerProcessor& p, const juce::String& id) { return p.apvts.getRawParameterValue (channelId (0, id))->load(); };
+    std::vector<ds::ImportNote> notes, defaultNotes, offNotes;
+    auto all = import ("all", "RingModSwitch1=\"1\" RingModMode1=\"0.5\" RingModFrequency1=\"0.6\" RingModMIDISwitch1=\"0\" "
+                              "RingModMIDINote1=\"0.5670\" RingModMix1=\"0.3\"", notes);
+    auto defaults = import ("defaults", "RingModSwitch1=\"1\"", defaultNotes);
+    auto off = import ("off", "RingModSwitch1=\"1\" RingModMode1=\"1\"", offNotes);
+    auto hasNote = [] (const std::vector<ds::ImportNote>& n, const juce::String& text)
+    {
+        for (const auto& note : n)
+            if (note.text.contains (text))
+                return true;
+        return false;
+    };
+    const bool ok = all != nullptr && defaults != nullptr && off != nullptr && value (*all, ids::msOn) > 0.5f && (int) value (*all, ids::msMode) == 1
+                    && (int) value (*all, ids::msSource) == 1 && std::abs (value (*all, ids::msFreq) - sc::modShiftCarrierHz (0.6f)) < 0.01f
+                    && (int) value (*all, ids::msNote) == 72 && std::abs (value (*all, ids::msMix) - 0.3f) < 1e-6f
+                    && value (*defaults, ids::msOn) > 0.5f && (int) value (*defaults, ids::msMode) == 0 && (int) value (*defaults, ids::msSource) == 0
+                    && std::abs (value (*defaults, ids::msFreq) - 500.0f) < 1e-3f && (int) value (*defaults, ids::msNote) == 60 && value (*defaults, ids::msMix) == 0.5f
+                    && value (*off, ids::msOn) < 0.5f && ! hasNote (notes, "Mod Shift") && ! hasNote (defaultNotes, "Mod Shift");
+    juce::String got;
+    if (all != nullptr && defaults != nullptr && off != nullptr)
+        for (auto* id : { &ids::msOn, &ids::msMode, &ids::msSource, &ids::msFreq, &ids::msNote, &ids::msMix })
+            got << *id << " " << value (*all, *id) << "/" << value (*defaults, *id) << "/" << value (*off, *id) << "  ";
+    check (ok, "mod shift: import of all controls; defaults of Stacker give the defaults of DrumStapler; mode 2 imports as off"
+                   + (ok ? juce::String() : " (" + got + ")"));
+}
+
 // Filter slope (B7): 12 / 24 / 48 dB are 1 / 2 / 4 Butterworth stages on the same frequency. FT1 to FT6: -3 dB
 // points of the low cut and the high cut at 967.6 Hz; the resonance acts only with 12 dB; the import maps
 // 'FilterBandSlope' 0 / 1 / 2 / 3 (x 3) to 12 / 24 / 48 / 12 dB.
@@ -6781,6 +6891,7 @@ int main (int argc, char* argv[])
     testInsertOrder();
     testStereoTools (outDir);
     testFlanger (outDir);
+    testModShift (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

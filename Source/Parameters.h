@@ -56,6 +56,13 @@ namespace ids
     inline const juce::String flFeedback { "flfb" };
     inline const juce::String flNegative { "flneg" };      // feedback with inverted sign
     inline const juce::String flMix      { "flmix" };
+    // Mod Shift per channel (Stacker: ring modulator)
+    inline const juce::String msOn      { "mson" };
+    inline const juce::String msMode    { "msmode" };     // Ring / Shift Up
+    inline const juce::String msSource  { "mssrc" };      // Freq (the frequency control) / Note
+    inline const juce::String msFreq    { "msfreq" };     // Hz
+    inline const juce::String msNote    { "msnote" };     // MIDI note of the carrier
+    inline const juce::String msMix     { "msmix" };
 
     // Key tracking per channel. A channel follows the note if this or the switch for all
     // channels (keyTrack) is on.
@@ -171,6 +178,8 @@ juce::StringArray stereoModeNames();
 juce::StringArray flangerModeNames();
 juce::StringArray flangerShapeNames();
 juce::StringArray flangerNoteNames();
+juce::StringArray modShiftModeNames();
+juce::StringArray modShiftSourceNames();
 double delaySyncBeats (int index);
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
