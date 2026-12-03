@@ -4395,6 +4395,61 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
 }
 
 // Calibration step 3: envelopes with the curves of Stacker (switch 'stackerCurves').
+// Calibration, step 6: the amp envelope of the synth oscillator drops twice as many dB as that of a
+// sample layer (measured, G1 to G14). The noise keeps the gain of a sample layer (ESTIMATE). Only with
+// stackerCurves on; without it the synth computes as before.
+void testCalibrationSynthAmp()
+{
+    namespace sc = ds::stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+
+    // Synth alone, amp envelope SHAPE: 'held' from 0 to 95 % of 2 s, then 0. Returns the RMS in dB
+    // from 0.2 to 1.5 s.
+    auto level = [&] (bool stackerCurves, bool noise, float held)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        for (const int ch : { 0, 1, 2 })
+            setParam (*p, channelId (ch, ids::mute), 1.0f);
+        setParam (*p, ids::synOn, 1.0f);
+        setParam (*p, ids::synOsc, noise ? 0.0f : 1.0f);
+        setParam (*p, ids::synNoise, noise ? 1.0f : 0.0f);
+        setParam (*p, ids::synDrive, 0.0f);   // the drive and the click would change the level
+        setParam (*p, ids::synClick, 0.0f);
+        setParam (*p, ids::synGain, -12.0f);
+        EnvelopeSet envs;
+        envs.stackerCurves = stackerCurves;
+        auto& amp = envs.amp[3];
+        amp.mode = EnvelopeMode::shape;
+        amp.lengthMs = 2000.0f;
+        amp.shape.numPoints = 3;
+        amp.shape.level = { held, held, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        amp.shape.pos   = { 0.0f, 0.95f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        amp.shape.curve = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        p->setEnvelopes (envs);
+        p->setTestSeed (21);
+        p->prepareToPlay (sr, blockSize);
+        const auto out = renderNotes (*p, sr, blockSize, 1.6, { 0.0 }, 127);
+        double e = 0.0;
+        const int a = (int) (0.2 * sr), b = (int) (1.5 * sr);
+        for (int i = a; i < b; ++i)
+            e += (double) out.getSample (0, i) * out.getSample (0, i);
+        return 10.0 * std::log10 (e / (b - a) + 1.0e-30);
+    };
+
+    const float g = sc::ampEnvGain (0.5f);   // -12.41 dB on a sample layer
+    const double oscOn = level (true, false, g) - level (true, false, 1.0f);
+    const double oscOff = level (false, false, g) - level (false, false, 1.0f);
+    const double noiseOn = level (true, true, g) - level (true, true, 1.0f);
+    const double want = 20.0 * std::log10 ((double) g);
+    check (std::abs (oscOn - 2.0 * want) < 0.05 && std::abs (oscOff - want) < 0.05,
+           "calibration synth amp: level 0.5 gives " + juce::String (oscOn, 2) + " dB with the switch (" + juce::String (2.0 * want, 2)
+               + ") and " + juce::String (oscOff, 2) + " dB without it (" + juce::String (want, 2) + ")");
+    check (std::abs (noiseOn - want) < 0.3,
+           "calibration synth amp: the noise keeps the gain of a sample layer: " + juce::String (noiseOn, 2) + " dB (" + juce::String (want, 2) + ")");
+}
+
 void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stackerFolder, const juce::String& samplePath)
 {
     namespace sc = ds::stacker;
@@ -5687,6 +5742,7 @@ int main (int argc, char* argv[])
 
     // 9p. Calibration: velocity and macros on the layer filters
     testCalibrationVelocityFilter (outDir);
+    testCalibrationSynthAmp();
 
     // 10. Editor screenshot
     {

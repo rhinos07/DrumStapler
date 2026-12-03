@@ -76,7 +76,7 @@ original (Stacker 1.0.1), the rest are estimates:
 
 Measured and converted: frequency and resonance of the low and high cut, EQ frequency, gain and Q, channel and
 master fader, scatter range, macro sources and the amount of tune macros, noise filter type, envelope warp and
-curves, amp levels, the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve and
+curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve and
 macros on the low and high cut. Still estimated: the Clip Filter, noise frequency and level, oscillator level, drive,
 click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different
 from Stacker.

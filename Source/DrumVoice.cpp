@@ -368,13 +368,26 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         y.phase -= std::floor (y.phase);
 
         float amp = 0.0f;
+        float noiseAmp = 0.0f;   // gain of the noise; with a multi-point amp envelope it follows it
         if (customAmp)
         {
             if (y.t < bodyEnd)
             {
                 const float phase = (float) y.t * ampStep;
-                amp = (stackerCurves ? p.ampEnv.shape.stackerGainAt (phase) : p.ampEnv.shape.valueAt (phase))
-                      * envEndFade (y.t, bodyEnd);
+                const float fade = envEndFade (y.t, bodyEnd);
+                if (stackerCurves)
+                {
+                    // Oscillator: VERIFIED (G1 to G14), it drops twice as many dB as a sample layer.
+                    // Noise: ESTIMATE, the gain of a sample layer (closer to R5 than the square).
+                    const float g = p.ampEnv.shape.stackerGainAt (phase);
+                    amp = g * g * fade;
+                    noiseAmp = g * fade;
+                }
+                else
+                {
+                    amp = p.ampEnv.shape.valueAt (phase) * fade;
+                    noiseAmp = amp;
+                }
             }
         }
         else if (y.t < p.attackSamples)
@@ -393,7 +406,7 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         {
             const float white = y.random.nextFloat() * 2.0f - 1.0f;
             // With a multi-point amp envelope the noise follows it; else it has its own decay.
-            noise = y.noiseFilter.processSample (0, white) * (customAmp ? amp : y.noiseEnv) * p.noise * 2.0f;
+            noise = y.noiseFilter.processSample (0, white) * (customAmp ? noiseAmp : y.noiseEnv) * p.noise * 2.0f;
             y.noiseEnv *= y.noiseCoef;
         }
 
