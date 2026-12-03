@@ -343,7 +343,7 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
       eq (p, "EQ", masterColour, 4),
       compressor (p, "COMPRESSOR", masterColour, 6),
       exportSection (p, "EXPORT", masterColour, 1),
-      space (p, "SPACE", masterColour, 11),
+      space (p, "SPACE", masterColour, 12),
       impulse (p, "IMPULSE RESPONSE", masterColour, 1)
 {
     drive.addKnob (ids::fxDrive, "Drive");
@@ -366,6 +366,7 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
     space.addChoice (ids::pDelaySync, "Delay Time", delaySyncNames());
     delayFree = &space.addKnob (ids::pDelayFree, "Time Free");
     space.addKnob (ids::pDelayFb, "Feedback");
+    space.addKnob (ids::pDelayWidth, "Width");
     space.addKnob (ids::pDelayTone, "Tone");
     space.addKnob (ids::pDelayMix, "Delay Mix");
     space.addKnob (ids::pDuck, "Ducking");

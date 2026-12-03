@@ -16,7 +16,7 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
     dryBuffer.setSize (2, maxBlockSize);
     wetBuffer.setSize (2, maxBlockSize);
 
-    delayLine.setSize (2, (int) (sampleRate * maxDelaySeconds) + 4);
+    delayLine.setSize (3, (int) (sampleRate * maxDelaySeconds) + 4);
     delayTimeSmoothed.reset (sampleRate, 0.05);
     outputGain.reset (sampleRate, 0.02);
     outputGainStarted = false;
@@ -37,7 +37,7 @@ void FxChain::reset()
     compressor.reset();
     delayLine.clear();
     delayWrite = 0;
-    toneState[0] = toneState[1] = 0.0f;
+    toneState[0] = toneState[1] = toneState[2] = 0.0f;
     duckEnv = 0.0f;
     reverb.reset();
     convolution.reset();
@@ -171,6 +171,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
 
         float* dlL = delayLine.getWritePointer (0);
         float* dlR = delayLine.getWritePointer (1);
+        float* dlW = delayLine.getWritePointer (2);
 
         // Room input is the dry signal; the room runs in its own buffer.
         if (useRoom && impulseLoaded.load())
@@ -221,17 +222,23 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
                 const float frac = readPos - (float) i0;
                 const float dL = dlL[i0] + frac * (dlL[i1] - dlL[i0]);
                 const float dR = dlR[i0] + frac * (dlR[i1] - dlR[i0]);
+                const float dW = dlW[i0] + frac * (dlW[i1] - dlW[i0]);
 
                 // Tone filter in the feedback path (one-pole low pass)
                 toneState[0] = dL + toneCoef * (toneState[0] - dL);
                 toneState[1] = dR + toneCoef * (toneState[1] - dR);
+                toneState[2] = dW + toneCoef * (toneState[2] - dW);
 
+                // Width (calibration, packages 23, 24, 39, 40): echo k is L = M (1 - w c), R = M (1 + w c) with
+                // c = +1, -1, +1 ... (the first echo is louder on the right); the middle stays the same. The side
+                // part runs in its own line and changes its sign with each pass.
                 dlL[delayWrite] = inL + toneState[0] * s.delayFeedback;
                 dlR[delayWrite] = inR + toneState[1] * s.delayFeedback;
+                dlW[delayWrite] = s.delayWidth * 0.5f * (inL + inR) - toneState[2] * s.delayFeedback;
                 delayWrite = (delayWrite + 1) % delayLen;
 
-                wetL[i] += toneState[0] * s.delayMix;
-                wetR[i] += toneState[1] * s.delayMix;
+                wetL[i] += (toneState[0] - toneState[2]) * s.delayMix;
+                wetR[i] += (toneState[1] + toneState[2]) * s.delayMix;
             }
 
             if (useRoom)
