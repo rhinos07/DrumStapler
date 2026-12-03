@@ -4797,6 +4797,60 @@ void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stack
     }
 }
 
+// Renders Stacker presets as the recordings of the original in stacker-messung/ (R1 to R7): 48 kHz, 120 BPM,
+// note 60 with velocity 127 at 1.0 s (the note-off at 1.1 s has no effect in DrumStapler), 10 s in all.
+// Usage: DrumStaplerTest --render-reference <stacker folder> <output folder> <preset>...
+// Writes <preset name>.wav (32-bit float) and prints the sample files that the import loaded.
+int renderReference (const juce::File& stackerFolder, const juce::File& outDir, const juce::StringArray& presets)
+{
+    const double sr = 48000.0;
+    const int blockSize = 512;
+    outDir.createDirectory();
+    int failed = 0;
+    for (const auto& path : presets)
+    {
+        const juce::File file (path);
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        if (p->getStackerFolder() != stackerFolder)
+            p->setStackerFolder (stackerFolder);
+        if (! p->loadPresetFile (file))
+        {
+            std::cout << "FAILED " << file.getFullPathName() << std::endl;
+            ++failed;
+            continue;
+        }
+        if (p->getImpulseFile().existsAsFile())
+            for (int i = 0; i < 60; ++i)
+            {
+                juce::Thread::sleep (10);
+                renderNotes (*p, sr, blockSize, (double) blockSize / sr, {});
+            }
+        p->releaseResources();
+        p->prepareToPlay (sr, blockSize);
+        p->setTestSeed (12345);
+        const auto out = renderNotes (*p, sr, blockSize, 10.0, { 1.0 }, 127, 60);
+        juce::String files;
+        for (int i = 0; i < numSampleLayers; ++i)
+            if (auto data = p->getLayerSample (i))
+                files << " | S" << (i + 1) << " " << data->file.getFullPathName();
+        std::cout << file.getFileNameWithoutExtension() << files << std::endl;
+
+        const auto wavFile = outDir.getChildFile (file.getFileNameWithoutExtension() + ".wav");
+        wavFile.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream (wavFile.createOutputStream());
+        juce::WavAudioFormat wav;
+        const auto options = juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                 .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        if (auto writer = wav.createWriterFor (stream, options))
+            writer->writeFromAudioSampleBuffer (out, 0, out.getNumSamples());
+        else
+            ++failed;
+    }
+    return failed == 0 ? 0 : 1;
+}
+
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -4812,6 +4866,13 @@ int main (int argc, char* argv[])
             withVelocity = withVelocity || juce::String (argv[i]) == "--velocity";
         }
         return renderPresets (fileArg (2), fileArg (3), fileArg (4), writeWav, withVelocity);
+    }
+    if (argc > 4 && juce::String (argv[1]) == "--render-reference")
+    {
+        juce::StringArray presets;
+        for (int i = 4; i < argc; ++i)
+            presets.add (juce::String::fromUTF8 (argv[i]));
+        return renderReference (fileArg (2), fileArg (3), presets);
     }
     if (argc > 2 && juce::String (argv[1]) == "--dump-params")
     {

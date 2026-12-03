@@ -58,12 +58,13 @@ DrumStapler can load Sample Magic Stacker presets (`.sk`).
 2. In PRESETS, select the source **Stacker**. Double-click a preset to load it.
 3. Use **Save** to keep the result as a DrumStapler preset.
 
-The import is an **approximation**. Stacker does not document its value ranges, so the conversion uses estimates:
+The import is an **approximation**. Stacker does not document its value ranges; most of them were measured on the
+original (Stacker 1.0.1), the rest are estimates:
 
 | Converted | Not converted |
 |---|---|
 | Samples and impulse response (also found by file name in the library and Stacker folders) | Digitize, Zero Flanger, Mod Shift and the Clip Filter option |
-| Mixer fader, mute, solo, master fader (limited to 0 dB) | Stereo tools |
+| Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | Stereo tools |
 | Filter on/off, low cut, high cut, resonance | Filter slope |
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer | Sample end point, loop mode, normalise, gate mode |
@@ -73,8 +74,12 @@ The import is an **approximation**. Stacker does not document its value ranges, 
 | Scatter positions (as time offsets) | Scatter tempo sync; global length, tune and width |
 | Delay and impulse: the highest send level (used for all layers), delay time and low pass, impulse size and damping (approximate) | Send levels per layer, other delay settings, impulse high pass, tune, start, end, reverse and width |
 
-Many conversions are measured on the original (filters, EQ, faders, scatter range, envelopes); others are still
-estimates. A preset without notes can also sound different from Stacker.
+Measured and converted: frequency and resonance of the low and high cut, EQ frequency, gain and Q, channel and
+master fader, scatter range, macro sources and the amount of tune macros, noise filter type, envelope warp and
+curves, amp levels, the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve and
+macros on the low and high cut. Still estimated: the Clip Filter, noise frequency and level, oscillator level, drive,
+click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different
+from Stacker.
 
 An imported sound uses the curves of Stacker: the amp envelope fades as in the original and ends at its
 last point, the pitch envelope of a sample layer runs straight in playback speed, and the pitch envelope of the
