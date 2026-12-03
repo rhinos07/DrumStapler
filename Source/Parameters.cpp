@@ -17,6 +17,10 @@ juce::StringArray clipModelNames()  { return { "Tube", "Soft Clip", "Fold" }; }
 juce::StringArray clipFilterModeNames() { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
 // The 22 note values of the Stacker delay (calibration, package 40), short to long.
 juce::StringArray stereoModeNames() { return { "Stereo", "Swap", "Mono L", "Mono R" }; }
+juce::StringArray flangerModeNames()  { return { "Normal", "Through-Zero" }; }
+juce::StringArray flangerShapeNames() { return { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random" }; }
+// The 11 note values of the flanger sync (calibration, package 57), short to long.
+juce::StringArray flangerNoteNames()  { return { "1/128", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "3 bars", "4 bars" }; }
 
 juce::StringArray delaySyncNames()
 {
@@ -97,6 +101,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat  (layout, channelId (ch, ids::clipRes),        n + "Clip Resonance", skewed (0.3f, 10.0f, 1.0f), 0.707f);
         addBool   (layout, channelId (ch, ids::clipPost),       n + "Clip Filter Post", false);
         addFloat  (layout, channelId (ch, ids::clipMix),        n + "Clip Mix", Range (0.0f, 1.0f, 0.01f), 1.0f);
+
+        // Flanger (calibration, packages 50 to 60). Defaults as in Stacker, except Retrigger (on: the same
+        // movement on every hit).
+        addBool   (layout, channelId (ch, ids::flOn),       n + "Flanger On", false);
+        addChoice (layout, channelId (ch, ids::flMode),     n + "Flanger Mode", flangerModeNames(), 0);
+        addFloat  (layout, channelId (ch, ids::flDelay),    n + "Flanger Delay", skewed (0.0f, 25.0f, 1.0f), 1.0f, "ms");
+        addFloat  (layout, channelId (ch, ids::flDepth),    n + "Flanger Depth", Range (0.0f, 1.0f, 0.0f), 0.1f);
+        addChoice (layout, channelId (ch, ids::flShape),    n + "Flanger Shape", flangerShapeNames(), 0);
+        addFloat  (layout, channelId (ch, ids::flPeriod),   n + "Flanger Period", skewed (0.05f, 60.0f, 1.128273f), 1.128273f, "s");
+        addBool   (layout, channelId (ch, ids::flSync),     n + "Flanger Sync", false);
+        addChoice (layout, channelId (ch, ids::flNote),     n + "Flanger Note", flangerNoteNames(), 5);
+        addBool   (layout, channelId (ch, ids::flTriplet),  n + "Flanger Triplet", false);
+        addBool   (layout, channelId (ch, ids::flRetrig),   n + "Flanger Retrigger", true);
+        addFloat  (layout, channelId (ch, ids::flPhase),    n + "Flanger Phase", Range (0.0f, 1.0f, 0.0f), 0.0f);
+        addFloat  (layout, channelId (ch, ids::flFeedback), n + "Flanger Feedback", Range (0.0f, 1.0f, 0.0f), 0.5f);
+        addBool   (layout, channelId (ch, ids::flNegative), n + "Flanger Negative", false);
+        addFloat  (layout, channelId (ch, ids::flMix),      n + "Flanger Mix", Range (0.0f, 1.0f, 0.0f), 0.5f);
     }
 
     for (int i = 0; i < numSampleLayers; ++i)

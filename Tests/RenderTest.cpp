@@ -1326,7 +1326,8 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
     bool shots = true;
     for (const auto& shot : { Shot { "view_s1_edit", 0, "tab-amp", "right-presets" }, Shot { "view_s2_fx", 1, "page-fx", "right-assignments" },
                               Shot { "view_sy_edit_pitch", 3, "tab-pitch", "right-assignments" }, Shot { "view_master", master, "tab-scatter", "right-presets" },
-                              Shot { "view_global", 0, "tab-global", "right-presets" }, Shot { "view_sy_noise", 3, "tab-noise", "right-assignments" } })
+                              Shot { "view_global", 0, "tab-global", "right-presets" }, Shot { "view_sy_noise", 3, "tab-noise", "right-assignments" },
+                              Shot { "view_s1_mod", 0, "page-mod", "right-presets" } })
     {
         if (juce::String (shot.name) == "view_sy_noise")
         {
@@ -4333,6 +4334,129 @@ void testStereoTools (const juce::File& outDir)
            "stereo tools: import of matrix, phase, width with Global Width, mono limit and sample delay");
 }
 
+// Flanger (ERGEBNIS-OFFEN-31, -33 to -41): echoes, negative feedback, through-zero, shapes, conversions, import.
+void testFlanger (const juce::File& outDir)
+{
+    const double sr = 48000.0;
+    namespace sc = ds::stacker;
+    auto impulse = [&] (const ds::FlangerSetup& setup, int n)
+    {
+        ds::Flanger f;
+        f.prepare (sr);
+        f.start (setup, sr);
+        std::vector<float> out ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            float l = i == 0 ? 1.0f : 0.0f, r = l;
+            f.process (l, r);
+            out[(size_t) i] = l;
+        }
+        return out;
+    };
+
+    // FW1 / FW2: depth 0, D = 1 ms (48 samples), feedback 0.5 (displayed 0.4995), mix 0.5.
+    ds::FlangerSetup s;
+    s.on = true; s.depth = 0.0f; s.delayMs = 1.0f; s.mix = 0.5f;
+    s.feedback = sc::flangerFeedbackGain (0.4995f, false);
+    const auto pos = impulse (s, 200);
+    s.feedback = sc::flangerFeedbackGain (0.4995f, true);
+    const auto neg = impulse (s, 200);
+    const bool echoes = std::abs (pos[0] - 0.5f) < 1e-6f && std::abs (pos[48] - 0.5f) < 1e-6f && std::abs (pos[96] - 0.3736f) < 0.001f
+                        && std::abs (pos[144] - 0.2791f) < 0.001f && std::abs (pos[47]) < 1e-6f && std::abs (neg[96] + pos[96]) < 1e-6f
+                        && std::abs (neg[144] - pos[144]) < 1e-6f;
+    check (echoes, "flanger: echoes every D with g = f^0.42 per round trip, the negative switch turns the sign (96: "
+                       + juce::String (pos[96], 4) + " / " + juce::String (neg[96], 4) + ", 144: " + juce::String (pos[144], 4) + ")");
+
+    // FX5B: through-zero delays the dry signal by D as well; with depth 0 both arrive at 48.
+    s.throughZero = true; s.feedback = 0.0f;
+    const auto tz = impulse (s, 100);
+    s.throughZero = false;
+    const auto normal = impulse (s, 100);
+    check (std::abs (tz[0]) < 1e-6f && std::abs (tz[48] - 1.0f) < 1e-6f && std::abs (normal[0] - 0.5f) < 1e-6f && std::abs (normal[48] - 0.5f) < 1e-6f,
+           "flanger: Normal keeps the dry signal, Through-Zero delays it by D");
+
+    // Shapes at the start of a period (FZ1 to FZ6) and in the middle.
+    using Sh = ds::FlangerShape;
+    auto mv = [] (Sh sh, double p) { return ds::Flanger::movement (sh, p, 0.8f); };
+    const bool shapes = std::abs (mv (Sh::sine, 0.0) - 0.5f) < 1e-6f && mv (Sh::sine, 0.01) > 0.5f && std::abs (mv (Sh::sine, 0.25) - 1.0f) < 1e-6f
+                        && std::abs (mv (Sh::triangle, 0.0) - 0.5f) < 1e-6f && std::abs (mv (Sh::triangle, 0.25) - 1.0f) < 1e-6f
+                        && std::abs (mv (Sh::triangle, 0.75)) < 1e-6f && mv (Sh::sawUp, 0.0) == 0.0f && std::abs (mv (Sh::sawUp, 0.5) - 0.5f) < 1e-6f
+                        && mv (Sh::sawDown, 0.0) == 1.0f && mv (Sh::square, 0.25) == 0.0f && mv (Sh::square, 0.75) == 1.0f
+                        && mv (Sh::random, 0.3) == 0.8f;
+    float lo = 1.0f, hi = 0.0f;
+    for (std::uint32_t i = 0; i < 1000; ++i)
+    {
+        lo = std::min (lo, ds::Flanger::randomStep (i));
+        hi = std::max (hi, ds::Flanger::randomStep (i));
+    }
+    check (shapes && lo >= 0.5f && lo < 0.51f && hi <= 1.0f && hi > 0.99f && ds::Flanger::randomStep (7) == ds::Flanger::randomStep (7),
+           "flanger: six shapes start as measured; random steps from a fixed sequence between 0.5 and 1");
+
+    // Movement in Normal mode: delay from D to D + 25 ms * depth (FY1: 48 to 89.58 samples).
+    {
+        ds::FlangerSetup m;
+        m.on = true; m.delayMs = 1.0f; m.depth = sc::flangerDepth (0.1f); m.mix = 1.0f; m.periodSeconds = 0.05;
+        ds::Flanger f; f.prepare (sr); f.start (m, sr);
+        // A ramp shows the delay: out = in (t - d) for a slope of 1 per sample.
+        double dMin = 1e9, dMax = -1e9;
+        for (int i = 0; i < 9600; ++i)
+        {
+            float l = (float) i, r = l;
+            f.process (l, r);
+            if (i > 200) { dMin = std::min (dMin, i - (double) l); dMax = std::max (dMax, i - (double) l); }
+        }
+        check (std::abs (dMin - 48.0) < 0.01 && std::abs (dMax - 89.58) < 0.02,
+               "flanger: Normal moves from D to D + 1200 a samples (" + juce::String (dMin, 2) + " to " + juce::String (dMax, 2) + ")");
+    }
+
+    // Conversions of the stored values.
+    juce::StringArray wrong;
+    if (std::abs (sc::flangerDelayMs (0.28636807f) - 1.0f) > 1e-5f || std::abs (sc::flangerDelayMs (0.5f) - 2.98007f) > 1e-4f) wrong.add ("delay");
+    if (std::abs (sc::flangerDepth (0.1f) - 0.0346534f) > 1e-6f || std::abs (sc::flangerDepth (0.5f) - 0.268941f) > 1e-6f) wrong.add ("depth");
+    if (std::abs (sc::flangerPeriodSeconds (0.0f) - 0.05) > 1e-9 || std::abs (sc::flangerPeriodSeconds (0.5f) - 1.1283) > 1e-4
+        || std::abs (sc::flangerPeriodSeconds (1.0f) - 60.0) > 1e-9) wrong.add ("period");
+    if (sc::flangerSyncStep (0.45f) != 4 || sc::flangerSyncStep (0.59f) != 5 || sc::flangerSyncStep (0.99f) != 9 || sc::flangerSyncStep (1.0f) != 10
+        || sc::flangerSyncQuarters (5) != 1.0 || sc::flangerSyncQuarters (10) != 16.0) wrong.add ("sync");
+    if (std::abs (sc::flangerFeedbackGain (0.24975f, false) - 0.5584f) > 3e-4f || std::abs (sc::flangerFeedbackGain (0.8991f, true) + 0.9563f) > 3e-4f) wrong.add ("feedback");
+    if (sc::flangerShapeIndex (0.2f) != 1 || sc::flangerShapeIndex (1.0f) != 5) wrong.add ("shape");
+    check (wrong.isEmpty(), "flanger: delay, depth, period, sync, feedback and shape as measured" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
+
+    // Import
+    const auto folder = outDir.getChildFile ("flanger");
+    folder.createDirectory();
+    auto import = [&] (const juce::String& name, const juce::String& attributes, std::vector<ds::ImportNote>& notes)
+    {
+        const auto file = folder.getChildFile (name + ".sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" " + attributes + "/>\n");
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        return p->importStackerPreset (file, notes) ? std::move (p) : std::unique_ptr<DrumStaplerProcessor>();
+    };
+    auto value = [] (DrumStaplerProcessor& p, const juce::String& id) { return p.apvts.getRawParameterValue (channelId (0, id))->load(); };
+    std::vector<ds::ImportNote> notes, defaultNotes, lowPassNotes;
+    auto all = import ("all", "FlangerSwitch1=\"1\" FlangerMode1=\"1\" FlangerDelay1=\"0.5\" FlangerModRate1=\"0.5\" FlangerModSource1=\"0.4\" "
+                              "FlangerModSpeed1=\"0.55\" FlangerSync1=\"1\" FlangerTriplet1=\"1\" FlangerOscRetrigger1=\"1\" FlangerModPhase1=\"0.25\" "
+                              "FlangerFeedback1=\"0.9\" FlangerFeedbackMode1=\"1\" FlangerMix1=\"0.26\"", notes);
+    auto defaults = import ("defaults", "FlangerSwitch1=\"1\"", defaultNotes);
+    auto lowPass = import ("lowpass", "FlangerSwitch1=\"1\" FlangerLowPass1=\"0.5\"", lowPassNotes);
+    auto hasNote = [] (const std::vector<ds::ImportNote>& n, const juce::String& text)
+    {
+        for (const auto& note : n)
+            if (note.text.contains (text))
+                return true;
+        return false;
+    };
+    const bool ok = all != nullptr && defaults != nullptr && lowPass != nullptr && value (*all, ids::flOn) > 0.5f && (int) value (*all, ids::flMode) == 1
+                    && std::abs (value (*all, ids::flDelay) - 2.98007f) < 1e-4f && std::abs (value (*all, ids::flDepth) - 0.268941f) < 1e-5f
+                    && (int) value (*all, ids::flShape) == 2 && (int) value (*all, ids::flNote) == 5 && value (*all, ids::flSync) > 0.5f
+                    && value (*all, ids::flTriplet) > 0.5f && value (*all, ids::flRetrig) > 0.5f && std::abs (value (*all, ids::flPhase) - 0.25f) < 1e-6f
+                    && std::abs (value (*all, ids::flFeedback) - 0.8991f) < 1e-5f && value (*all, ids::flNegative) > 0.5f
+                    && std::abs (value (*all, ids::flMix) - 0.26f) < 1e-6f
+                    && value (*defaults, ids::flDelay) == 1.0f && std::abs (value (*defaults, ids::flDepth) - 0.1f) < 1e-7f
+                    && value (*defaults, ids::flRetrig) < 0.5f && std::abs (value (*defaults, ids::flPeriod) - 1.128273f) < 1e-6f
+                    && ! hasNote (notes, "Flanger") && ! hasNote (defaultNotes, "low pass") && hasNote (lowPassNotes, "flanger low pass");
+    check (ok, "flanger: import of all controls; defaults of Stacker give the defaults of DrumStapler; low pass below 1 is a note");
+}
+
 // Filter slope (B7): 12 / 24 / 48 dB are 1 / 2 / 4 Butterworth stages on the same frequency. FT1 to FT6: -3 dB
 // points of the low cut and the high cut at 967.6 Hz; the resonance acts only with 12 dB; the import maps
 // 'FilterBandSlope' 0 / 1 / 2 / 3 (x 3) to 12 / 24 / 48 / 12 dB.
@@ -6656,6 +6780,7 @@ int main (int argc, char* argv[])
     testDelay (outDir);
     testInsertOrder();
     testStereoTools (outDir);
+    testFlanger (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

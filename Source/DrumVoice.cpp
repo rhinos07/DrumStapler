@@ -299,11 +299,11 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         if (! s.ending && (s.pos >= lastPos || s.t >= end))
         {
             s.ending = true;
-            s.tail = s.stereo.tailSamples();
+            s.tail = s.fx.tailSamples() + s.stereo.tailSamples();
         }
         if (s.ending)
         {
-            // The source has ended; only the delayed side of the stereo tools is left.
+            // The source has ended; the flanger echoes and the delayed side of the stereo tools are left.
             if (s.tail <= 0)
             {
                 s.running = false;
@@ -312,6 +312,8 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
             }
             --s.tail;
             float l = 0.0f, r = 0.0f;
+            s.fx.process (l, r);
+            s.filter.process (l, r);
             s.stereo.process (l, r);
             l *= s.setup.gainL;
             r *= s.setup.gainR;
@@ -342,7 +344,7 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         float l = readHermite (srcL, frames, readPos);
         float r = readHermite (srcR, frames, readPos);
 
-        // As in Stacker (calibration, packages 41, 45, 47, 48): envelope -> Clip Filter -> EQ -> layer filter ->
+        // As in Stacker (calibration, packages 41, 45, 47, 48): envelope -> Clip Filter -> EQ -> Flanger -> layer filter ->
         // stereo tools -> pan and fader. The envelope acts before the insert effects (the distortion follows it).
         l *= s.env;
         r *= s.env;

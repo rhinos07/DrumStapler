@@ -100,6 +100,17 @@ public:
 private:
     ControlSection clip, eq;
 };
+
+// MOD of every sound channel: the Flanger (later also Digitize and Mod Shift).
+class ChannelModPage : public juce::Component
+{
+public:
+    ChannelModPage (DrumStaplerProcessor& p, int channel);
+    void resized() override;
+
+private:
+    ControlSection flanger;
+};
 // Middle area of MASTER: Drive, EQ, Compressor, SPACE (delay, ducking, room, impulse response) and
 // Export WAV. These effects have no on/off parameter.
 class MasterPage : public juce::Component

@@ -41,6 +41,21 @@ namespace ids
     inline const juce::String clipRes   { "clres" };
     inline const juce::String clipPost  { "clpost" };
     inline const juce::String clipMix   { "clmix" };
+    // Flanger per channel (Stacker: "Zero Flanger")
+    inline const juce::String flOn       { "flon" };
+    inline const juce::String flMode     { "flmode" };     // Normal / Through-Zero
+    inline const juce::String flDelay    { "fldelay" };    // ms
+    inline const juce::String flDepth    { "fldepth" };    // 0..1, 1 = 25 ms
+    inline const juce::String flShape    { "flshape" };
+    inline const juce::String flPeriod   { "flperiod" };   // s, without sync
+    inline const juce::String flSync     { "flsync" };
+    inline const juce::String flNote     { "flnote" };     // note value with sync
+    inline const juce::String flTriplet  { "fltrip" };
+    inline const juce::String flRetrig   { "flretrig" };
+    inline const juce::String flPhase    { "flphase" };    // start phase with retrigger
+    inline const juce::String flFeedback { "flfb" };
+    inline const juce::String flNegative { "flneg" };      // feedback with inverted sign
+    inline const juce::String flMix      { "flmix" };
 
     // Key tracking per channel. A channel follows the note if this or the switch for all
     // channels (keyTrack) is on.
@@ -153,6 +168,9 @@ juce::StringArray clipModelNames();
 juce::StringArray clipFilterModeNames();
 juce::StringArray delaySyncNames();
 juce::StringArray stereoModeNames();
+juce::StringArray flangerModeNames();
+juce::StringArray flangerShapeNames();
+juce::StringArray flangerNoteNames();
 double delaySyncBeats (int index);
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

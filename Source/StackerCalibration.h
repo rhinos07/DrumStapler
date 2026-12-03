@@ -519,4 +519,31 @@ inline int sampleDelaySamples (float x)
 inline float panGainLeft (float p)  { return std::clamp (1.0f - p, 0.0f, 1.0f); }
 inline float panGainRight (float p) { return std::clamp (1.0f + p, 0.0f, 1.0f); }
 
+// Flanger (ERGEBNIS-OFFEN-31, -33 to -41).
+// ESTIMATE (exact at the two measured points, round constants): 'FlangerDelay' x -> D = 25 ms (e^(4x) - 1) / (e^4 - 1)
+// (0.2864 -> 1 ms, 0.5 -> 2.98007 ms); 'FlangerModRate' (depth) x -> a = (e^(2x) - 1) / (e^2 - 1) (0.1 -> 0.0346534,
+// 0.5 -> 0.268941, the default 0.247 -> 0.1).
+inline float flangerDelayMs (float x) { return 25.0f * std::expm1 (4.0f * clamp01 (x)) / std::expm1 (4.0f); }
+inline float flangerDepth (float x)   { return std::expm1 (2.0f * clamp01 (x)) / std::expm1 (2.0f); }
+// VERIFIED (21 points on 0.035 %): 'FlangerModSpeed' is the period, T = 0.05 s + 59.95 s (e^(8x) - 1) / (e^8 - 1).
+inline double flangerPeriodSeconds (float x) { return 0.05 + 59.95 * std::expm1 (8.0 * (double) clamp01 (x)) / std::expm1 (8.0); }
+// VERIFIED (25 points): with Sync the note value is floor (10 x): 1/128 ... 4 bars, in quarters; Triplet x 2/3,
+// Dotted has no effect.
+inline int flangerSyncStep (float x) { return std::clamp ((int) std::floor (10.0f * clamp01 (x)), 0, 10); }
+inline double flangerSyncQuarters (int step)
+{
+    static constexpr double quarters[] = { 1.0 / 32, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2, 1, 2, 4, 8, 12, 16 };
+    return quarters[std::clamp (step, 0, 10)];
+}
+// VERIFIED (three points, exponent 0.420): each round trip multiplies by f^0.42, f = displayed feedback (about
+// 0.999 x); 'FlangerFeedbackMode' 1 turns the sign. Above 0.9 not measured.
+inline float flangerFeedbackDisplay (float x) { return 0.999f * clamp01 (x); }
+inline float flangerFeedbackGain (float f, bool negative)
+{
+    const float g = f > 0.0f ? std::pow (std::min (f, 1.0f), 0.42f) : 0.0f;
+    return negative ? -g : g;
+}
+// VERIFIED: 'FlangerModSource' round (5 x): sine, triangle, saw up, saw down, square, random steps.
+inline int flangerShapeIndex (float x) { return std::clamp ((int) std::lround (5.0f * x), 0, 5); }
+
 } // namespace ds::stacker

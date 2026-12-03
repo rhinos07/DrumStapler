@@ -349,6 +349,31 @@ void ChannelFxPage::resized()
 }
 
 //==============================================================================
+ChannelModPage::ChannelModPage (DrumStaplerProcessor& p, int ch)
+    : flanger (p, "FLANGER", channelColour (ch), 7, channelId (ch, ids::flOn))
+{
+    flanger.addChoice (channelId (ch, ids::flMode), "Mode", flangerModeNames());
+    flanger.addKnob (channelId (ch, ids::flDelay), "Delay");
+    flanger.addKnob (channelId (ch, ids::flDepth), "Depth");
+    flanger.addKnob (channelId (ch, ids::flFeedback), "Feedback");
+    flanger.addToggle (channelId (ch, ids::flNegative), "Negative");
+    flanger.addKnob (channelId (ch, ids::flMix), "Mix");
+    flanger.addToggle (channelId (ch, ids::flRetrig), "Retrigger");
+    flanger.addChoice (channelId (ch, ids::flShape), "Shape", flangerShapeNames());
+    flanger.addKnob (channelId (ch, ids::flPeriod), "Period");
+    flanger.addToggle (channelId (ch, ids::flSync), "Sync");
+    flanger.addChoice (channelId (ch, ids::flNote), "Note", flangerNoteNames());
+    flanger.addToggle (channelId (ch, ids::flTriplet), "Triplet");
+    flanger.addKnob (channelId (ch, ids::flPhase), "Phase");
+    addAndMakeVisible (flanger);
+}
+
+void ChannelModPage::resized()
+{
+    flanger.setBounds (getLocalBounds().reduced (10, 6));
+}
+
+//==============================================================================
 namespace
 {
     const juce::Colour& masterColour = theme::text;

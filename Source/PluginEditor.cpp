@@ -967,7 +967,7 @@ juce::String HelpPage::helpText()
         + "NOISE " + dot + " SY\nThe own envelope of the synth noise, as in Stacker. Its length is a note value of the host tempo (T = triplet). OFF: the noise uses DECAY, or follows the AMP shape of the synth.\n\n"
         + "MOVING A CONTROL SWITCHES ITS UNIT ON\nAs in Stacker, the filter, EQ, Clip Filter and the synth switch on when you move one of their controls. Automation and loading do not switch anything on.\n\n"
         + "STACKER IMPORT\nThe line below the preset name shows the import status. Click it to see the notes by channel: not converted, approximated or missing file. Click a note to open its channel. Every import is an approximation, also without notes. The notes are not saved with a project.\n\n"
-        + "NOT THERE YET\nDigitize, Zero Flanger, Mod Shift, stereo tools, gate, loop and normalise, the waveform editor, the return channels DL and RV with sends and pump, MOD 1-4 and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
+        + "NOT THERE YET\nDigitize, Mod Shift, gate, loop and normalise, the waveform editor, the return channels DL and RV with sends and pump, MOD 1-4 and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
 }
 
 HelpPage::HelpPage()
@@ -1095,10 +1095,13 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
             sampleEditPages.add (page);
         }
         fxPages.add (new ChannelFxPage (p, ch));
+        modPages.add (new ChannelModPage (p, ch));
         editPages[ch]->setComponentID ("edit-" + channelShortName (ch));
         fxPages[ch]->setComponentID ("fx-" + channelShortName (ch));
+        modPages[ch]->setComponentID ("mod-" + channelShortName (ch));
         root.addChildComponent (editPages[ch]);
         root.addChildComponent (fxPages[ch]);
+        root.addChildComponent (modPages[ch]);
     }
 
     masterPage = std::make_unique<MasterPage> (p);
@@ -1323,12 +1326,14 @@ void DrumStaplerEditor::layoutContent()
 
     // Lower area
     auto bar = juce::Rectangle<int> (0, lowerY, leftWidth, tabBarHeight).reduced (0, 2);
-    const int tabWidth = juce::jmin (140, (bar.getWidth() - 2 * 120 - 8) / juce::jmax (1, tabButtons.size()));
+    const int pageWidth = 80;                // EDIT, FX, MOD
+    const int pagesWidth = pageWidth * pageButtons.size();
+    const int tabWidth = juce::jmin (140, (bar.getWidth() - pagesWidth - 8) / juce::jmax (1, tabButtons.size()));
     for (auto* b : tabButtons)
         b->setBounds (bar.removeFromLeft (tabWidth).reduced (1, 0));
-    bar.removeFromLeft (bar.getWidth() - 2 * 120);
+    bar.removeFromLeft (bar.getWidth() - pagesWidth);
     for (auto* b : pageButtons)
-        b->setBounds (bar.removeFromLeft (120).reduced (1, 0));
+        b->setBounds (bar.removeFromLeft (pageWidth).reduced (1, 0));
     juce::Rectangle<int> content (0, lowerY + tabBarHeight, leftWidth, root.getHeight() - lowerY - tabBarHeight);
     macroPanel->setBounds (content.removeFromRight (macroWidth));
     for (auto* c : { (juce::Component*) scatterPage.get(), (juce::Component*) globalPage.get(), (juce::Component*) envelopePage.get() })
@@ -1384,6 +1389,7 @@ void DrumStaplerEditor::createNavigation()
     addButton (tabButtons, "tab-noise",   "NOISE",   [] (View& v) { v.clickTab (View::Tab::noise); });
     addButton (pageButtons, "page-edit",  "EDIT",    [] (View& v) { v.clickPage (View::Page::edit); });
     addButton (pageButtons, "page-fx",    "FX",      [] (View& v) { v.clickPage (View::Page::fx); });
+    addButton (pageButtons, "page-mod",   "MOD",     [] (View& v) { v.clickPage (View::Page::mod); });
     addButton (rightButtons, "right-assignments", "ASSIGNMENTS", [] (View& v) { v.right = View::RightPanel::assignments; });
     addButton (rightButtons, "right-presets",     "PRESETS",     [] (View& v) { v.right = View::RightPanel::presets; });
 
@@ -1477,8 +1483,10 @@ void DrumStaplerEditor::applyView()
         const bool shown = view.isSelected (ch);
         editPages[ch]->setVisible (shown && view.page == View::Page::edit);
         fxPages[ch]->setVisible (shown && view.page == View::Page::fx);
+        modPages[ch]->setVisible (shown && view.page == View::Page::mod);
         editPages[ch]->setBounds (middleArea.withTrimmedRight (filterWidth));
         fxPages[ch]->setBounds (middleArea.withTrimmedRight (filterWidth));
+        modPages[ch]->setBounds (middleArea.withTrimmedRight (filterWidth));
     }
     masterPage->setVisible (view.isMaster());
     masterPage->setBounds (middleArea);
@@ -1505,7 +1513,7 @@ void DrumStaplerEditor::updateHeading()
             const auto data = processor.getLayerSample (view.selected);
             name = data != nullptr ? data->file.getFileNameWithoutExtension().toUpperCase() : juce::String ("NO SAMPLE");
         }
-        text = channelShortName (view.selected) + dot + name + dot + (view.page == EditorViewState::Page::fx ? "FX" : "EDIT");
+        text = channelShortName (view.selected) + dot + name + dot + (view.page == EditorViewState::Page::fx ? "FX" : view.page == EditorViewState::Page::mod ? "MOD" : "EDIT");
         colour = channelColour (view.selected);
     }
     heading.setText (text, juce::dontSendNotification);
