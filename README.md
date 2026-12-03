@@ -85,12 +85,10 @@ imported sound; it has no control. Still estimated: the Clip Filter, noise filte
 click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different
 from Stacker.
 
-An imported sound uses the curves of Stacker: the amp envelope fades as in the original and ends at its
-last point, the pitch envelope of a sample layer runs straight in playback speed, and the pitch envelope of the
-synth sets the frequency directly. Velocity follows the measured curve of Stacker, and a macro on the low or high
-cut moves the position of the control, as in Stacker. The sound keeps this when you edit it and save it as a DrumStapler preset;
-other presets and new sounds use the curves of DrumStapler as before. There is no control for it.
-Older versions of DrumStapler do not know it: a sound imported with this version sounds different there.
+Every sound uses the measured curves of Stacker, imported or not: the amp envelope fades as in the original and
+ends at its last point, the pitch envelope of a sample layer runs straight in playback speed, and the pitch envelope
+of the synth sets the frequency directly. Velocity, the synth drive and levels, and macros on the low and high cut and
+on EQ gain work as measured. Sounds saved with an older version of DrumStapler load, but can sound different.
 
 After an import, the line below the preset name shows the import status: `Stacker import · N notes`, or
 `Stacker import · approximate` without notes. A click lists the notes by channel, each as *not converted*,

@@ -17,8 +17,8 @@ namespace
     const juce::Identifier envModeProp ("mode");
     const juce::Identifier envMsProp ("ms");
     const juce::Identifier envPointsProp ("points");
-    const juce::Identifier stackerCurvesProp ("stackerCurves");   // only written when on
-    const juce::Identifier stackerSynthAmpProp ("stackerSynthAmp"); // only written with stackerCurves and below 1
+    // Older states may still have the property 'stackerCurves'; it is ignored (the curves of Stacker always apply).
+    const juce::Identifier stackerSynthAmpProp ("stackerSynthAmp"); // only written below 1
 
     const juce::Identifier macrosTag ("Macros");
     const juce::Identifier slotTag ("Slot");
@@ -317,9 +317,8 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     const double sr = currentSampleRate;
     const float vel = (float) velocity / 127.0f;
     const auto envs = getEnvelopes();
-    // With the curves of Stacker (imported sounds): the measured velocity curve and macros on the layer
-    // filters that move the control position (calibration step 4). Else as before: v squared, factor 1000.
-    const float velCurve = envs.stackerCurves ? stacker::velocityCurve (vel) : vel * vel;
+    // The measured velocity curve of Stacker (calibration step 4).
+    const float velCurve = stacker::velocityCurve (vel);
     const bool keyTrackAll = param (ids::keyTrack) > 0.5f;
     const float noteSemis = (float) (note - (int) param (ids::rootNote));
     auto keySemis = [&] (int ch)
@@ -364,10 +363,10 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     {
         ChannelFilterSetup f;
         f.on = param (channelId (ch, ids::filterOn)) > 0.5f;
+        // Macros on the layer filters move the control position of Stacker (calibration step 4).
         auto cutoff = [&] (ModTarget t, const juce::String& id)
         {
-            return envs.stackerCurves ? stacker::modulatedFilterHz (param (channelId (ch, id)), mod.get (ch, t))
-                                      : mod.frequency (ch, t, param (channelId (ch, id)));
+            return stacker::modulatedFilterHz (param (channelId (ch, id)), mod.get (ch, t));
         };
         f.lowCut = cutoff (ModTarget::lowCut, ids::lowCut);
         f.lowRes = param (channelId (ch, ids::lowRes));
@@ -380,11 +379,10 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     {
         LayerFxSetup f;
         f.eqOn = param (channelId (ch, ids::eqOn)) > 0.5f;
-        // With the switch a macro moves the stored value of Stacker (step 9); else +/-24 dB as before.
+        // A macro moves the stored value of Stacker (calibration step 9).
         auto eqGain = [&] (ModTarget t, const juce::String& id)
         {
-            return envs.stackerCurves ? stacker::modulatedEqGainDb (param (channelId (ch, id)), mod.get (ch, t))
-                                      : mod.gainDb (ch, t, param (channelId (ch, id)));
+            return stacker::modulatedEqGainDb (param (channelId (ch, id)), mod.get (ch, t));
         };
         f.bands[0] = { (EqMode) (int) param (channelId (ch, ids::eq1Mode)), param (channelId (ch, ids::eq1Freq)),
                        eqGain (ModTarget::eq1Gain, ids::eq1Gain), param (channelId (ch, ids::eq1Q)) };
@@ -433,7 +431,6 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         L.filter = filterSetup (i);
         L.ampEnv = envs.amp[(size_t) i];
         L.pitchEnv = envs.pitch[(size_t) i];
-        L.stackerCurves = envs.stackerCurves;
         L.fx = fxSetup (i);
     }
 
@@ -465,8 +462,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.filter = filterSetup (synthChannel);
         S.ampEnv = envs.amp[(size_t) synthChannel];
         S.pitchEnv = envs.pitch[(size_t) synthChannel];
-        S.stackerCurves = envs.stackerCurves;
-        S.oscOutGain = envs.stackerCurves ? stacker::synthAmpGain (envs.stackerSynthAmp) : 1.0f;
+        S.oscOutGain = stacker::synthAmpGain (envs.stackerSynthAmp);
         S.fx = fxSetup (synthChannel);
     }
 }
@@ -664,10 +660,7 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
         envTree.appendChild (envelopeToTree (envelopeTag (false, ch), envs.amp[(size_t) ch]), nullptr);
         envTree.appendChild (envelopeToTree (envelopeTag (true, ch), envs.pitch[(size_t) ch]), nullptr);
     }
-    // Only when on, so that the states of sounds without it stay as before.
-    if (envs.stackerCurves)
-        envTree.setProperty (stackerCurvesProp, true, nullptr);
-    if (envs.stackerCurves && envs.stackerSynthAmp < 1.0f)
+    if (envs.stackerSynthAmp < 1.0f)
         envTree.setProperty (stackerSynthAmpProp, envs.stackerSynthAmp, nullptr);
     state.appendChild (envTree, nullptr);
 
@@ -716,8 +709,6 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
         envs.amp[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (false, ch)), false, ch);
         envs.pitch[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (true, ch)), true, ch);
     }
-    // Missing (older state or preset): off.
-    envs.stackerCurves = (bool) envTree.getProperty (stackerCurvesProp, false);
     envs.stackerSynthAmp = juce::jlimit (0.0f, 1.0f, (float) envTree.getProperty (stackerSynthAmpProp, 1.0f));
     setEnvelopes (envs);
 

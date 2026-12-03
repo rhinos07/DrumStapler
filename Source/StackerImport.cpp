@@ -4,8 +4,7 @@
 // Index 1-3 = sample layers, 4 = synth, 5 = delay return, 6 = impulse return.
 //
 // The conversions to physical units are in StackerCalibration.h. Most of them are estimates;
-// the envelope shapes and lengths are exact. An import switches on the curves of Stacker for the
-// envelopes (EnvelopeSet::stackerCurves).
+// the envelope shapes and lengths are exact. The sound always uses the curves of Stacker.
 
 #include "PluginProcessor.h"
 #include "StackerCalibration.h"
@@ -48,7 +47,7 @@ namespace
 
     // Reads an envelope ("AmpEnv2", "PitchEnv4"). 'TimeN' is the position of point N + 1 and
     // 'CurveN' the curve of the segment after point N. Without 'EndPoint' the envelope has 3 points
-    // (the Stacker default). The values are for the curves of Stacker (EnvelopeSet::stackerCurves):
+    // (the Stacker default). The values are for the curves of Stacker:
     //   positions with the warp ('Skew') applied, so the sound does not apply it again
     //   amp: gains from the measured table; with more than one point the last point is 0
     //   pitch of a sample layer: whole semitones (+/-36); pitch of the synth: see synthPitchEnvSemitones
@@ -350,7 +349,6 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     loadImpulse ({});
 
     EnvelopeSet envs;
-    envs.stackerCurves = true;
     envs.stackerSynthAmp = std::clamp (sk.f ("SynthAmp", 1.0f), 0.0f, 1.0f);
 
     // Stacker mixer channel index (1-based) for each DrumStapler channel.

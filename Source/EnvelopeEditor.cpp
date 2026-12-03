@@ -49,12 +49,11 @@ EnvelopeGraph::EnvelopeGraph()
     setMouseCursor (juce::MouseCursor::CrosshairCursor);
 }
 
-void EnvelopeGraph::setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour c, bool stackerCurves, bool synth)
+void EnvelopeGraph::setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour c, bool synth)
 {
     env = envelope;
     env.shape.sanitise();
     pitch = isPitch;
-    stacker = stackerCurves;
     synthEnvelope = synth;
     colour = c;
     repaint();
@@ -85,8 +84,6 @@ float EnvelopeGraph::levelMax() const
 
 float EnvelopeGraph::lineValueAt (float phase) const
 {
-    if (! stacker)
-        return env.shape.valueAt (phase);
     if (! pitch)
         return env.shape.stackerGainAt (phase);
     if (synthEnvelope)
@@ -490,7 +487,7 @@ void EnvelopePage::refresh()
 
     // While the user drags, the graph has the newest values.
     if (! graph.isDragging())
-        graph.setEnvelope (e, pitch, colour, set.stackerCurves, channel == synthChannel);
+        graph.setEnvelope (e, pitch, colour, channel == synthChannel);
     else
         graph.repaint();
 }
