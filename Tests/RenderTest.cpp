@@ -3701,6 +3701,102 @@ void testFinalScreenshots (const juce::File& outDir, const juce::File& sample, c
     check (ok, "final screenshots: " + juce::String ((int) shots.size() + 1) + " views with synthetic content, import status visible");
 }
 
+// Screenshots for the documentation (docs/screenshots): one image per main view with fixed names and synthetic
+// content only (test tones, an example import with a missing file). Run with --docs-screenshots <folder>.
+int writeDocsScreenshots (const juce::File& folder)
+{
+    using View = EditorViewState;
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+    folder.createDirectory();
+    const auto work = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DrumStaplerDocs");
+    work.createDirectory();
+    const auto kick  = writeTestSample (work, "Kick.wav", 60.0f, 0.15f, false);
+    const auto snare = writeTestSample (work, "Snare.wav", 200.0f, 0.08f, true);
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+
+    // An example import (not a Stacker preset): the status line shows a note for the missing sample.
+    const auto sk = work.getChildFile ("Example Import.sk");
+    sk.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker SampleLayerPath1="C:\Nowhere\Missing Kick.wav" MixerFader1="0.76" SynthActive="1" SynthWaveform="0.3"
+  MixerFader4="0.76" SynthNoiseActive="1" SynthNoiseAmp="0.4" MixerSendA4="0.5" MixerFader5="0.76" EQSwitch5="1"/>
+)");
+    bool ok = p->loadPresetFile (sk);
+    p->loadSampleIntoLayer (0, kick);
+    p->loadSampleIntoLayer (1, snare);
+    p->loadSampleIntoLayer (2, kick);
+    p->setMacroName (0, "PUNCH");
+    p->setMacroName (1, "BODY");
+    p->setMacroName (2, "SPACE");
+    ModSlots slots;
+    slots.add ({ 0, 0, ModTarget::tune, 0.25f, false });
+    slots.add ({ 0, 3, ModTarget::clipMix, 0.5f, false });
+    slots.add ({ 1, 1, ModTarget::highCut, -0.4f, true });
+    slots.add ({ 1, 0, ModTarget::flangerDepth, 0.3f, false });
+    slots.add ({ 2, delayModChannel, ModTarget::delayTime, 0.5f, false });
+    p->setModSlots (slots);
+
+    EnvelopeSet envelopes;
+    LayerEnvelope shaped;
+    shaped.mode = EnvelopeMode::shape;
+    shaped.lengthMs = 800.0f;
+    shaped.shape.numPoints = 4;
+    shaped.shape.level = { 1.0f, 0.55f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    shaped.shape.pos   = { 0.0f, 0.15f, 0.45f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+    shaped.shape.curve = { 0.3f, 0.6f, 0.7f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+    envelopes.amp[0].mode = EnvelopeMode::simple;
+    envelopes.amp[1] = shaped;
+    envelopes.pitch[1] = shaped;
+    envelopes.pitch[1].shape.level = { 6.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    envelopes.pitch[3].mode = EnvelopeMode::simple;
+    envelopes.noise.mode = EnvelopeMode::shape;
+    envelopes.noise.shape.curve[0] = 0.3f;
+    p->setEnvelopes (envelopes);
+    setParam (*p, channelId (0, ids::flOn), 1.0f);
+    setParam (*p, channelId (0, ids::flDepth), 0.4f);
+    setParam (*p, channelId (0, ids::flMix), 0.5f);
+    setParam (*p, channelId (0, ids::msOn), 1.0f);
+    setParam (*p, channelId (0, ids::msMix), 0.3f);
+    setParam (*p, ids::fxLow, 2.0f);
+    setParam (*p, ids::pDelayMix, 0.3f);
+    p->dispatchPendingMessages();
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    auto& view = p->getEditorViewState();
+    struct Shot { const char* name; int channel; const char* tab; const char* page; const char* panel; };
+    const std::vector<Shot> shots {
+        { "s1-edit",        0, "tab-amp",     "page-edit", "right-presets" },
+        { "s1-fx",          0, "tab-amp",     "page-fx",   "right-assignments" },
+        { "s1-mod",         0, "tab-amp",     "page-mod",  "right-assignments" },
+        { "s2-amp-shape",   1, "tab-amp",     "page-edit", "right-assignments" },
+        { "s2-pitch-shape", 1, "tab-pitch",   "page-edit", "right-assignments" },
+        { "synth-edit",     3, "tab-amp",     "page-edit", "right-assignments" },
+        { "synth-noise",    3, "tab-noise",   "page-edit", "right-assignments" },
+        { "master",         View::master, "tab-scatter", "page-edit", "right-assignments" },
+        { "scatter",        0, "tab-scatter", "page-edit", "right-assignments" },
+        { "global",         0, "tab-global",  "page-edit", "right-presets" } };
+    for (const auto& shot : shots)
+    {
+        view = {};
+        view.selected = view.lastSound = shot.channel == 0 ? 1 : 0;
+        clickWithMouse (*findById (*editor, "channel-" + ds::ui::channelShortName (shot.channel)), left);
+        clickButton (*editor, shot.tab);
+        clickButton (*editor, shot.page);
+        clickButton (*editor, shot.panel);
+        p->dispatchPendingMessages();
+        const auto file = folder.getChildFile (juce::String (shot.name) + ".png");
+        ok = ok && writeScreenshot (*editor, file);
+        std::cout << (ok ? "wrote " : "FAILED ") << file.getFullPathName() << std::endl;
+    }
+    clickButton (*editor, "help-button");
+    ok = ok && writeScreenshot (*editor, folder.getChildFile ("help.png"));
+    editor.reset();
+    work.deleteRecursively();
+    return ok ? 0 : 1;
+}
+
 // Calibration, step 1: the measured conversions of the import. The expected values are copied from
 // KALIBRIERUNG-AUFTRAG-MAC.md (tolerance 0.1 %, dB values 0.01 dB); they do not come from the code.
 void testCalibrationImport (const juce::File& outDir)
@@ -6272,6 +6368,8 @@ int main (int argc, char* argv[])
         }
         return 0;
     }
+    if (argc > 2 && juce::String (argv[1]) == "--docs-screenshots")
+        return writeDocsScreenshots (fileArg (2));
     if (argc > 2 && juce::String (argv[1]) == "--make-presets")
         return makeComparisonPresets (fileArg (2));
 
