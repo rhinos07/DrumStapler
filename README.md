@@ -77,18 +77,18 @@ original (Stacker 1.0.1), the rest are estimates:
 Measured and converted: frequency and resonance of the low and high cut (the resonance acts only with the type
 Rez; the 24 and 48 dB types play as 12 dB), EQ frequency, gain and Q, channel and
 master fader, scatter range, macro sources and the amount of tune macros, noise filter type, frequency and resonance (the tone control
-ends at 200 Hz and 16 kHz), noise colour (sample and hold) and width, envelope warp and
+has the full range of Stacker, 20 Hz to 22 kHz), noise colour (sample and hold) and width, envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
-macros on the low and high cut and on EQ gain (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
+macros on the low and high cut, EQ gain, synth drive and click, noise tone, colour and width, and the Clip Filter
+(all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), and the oscillator and noise levels of the synth. The oscillator level is kept with the
 imported sound; it has no control. Still estimated: the Clip Filter, the order of noise colour, filter and width,
-click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different
+click, the delay and impulse returns, the curve of the Clip Filter cutoff, and macros on other targets. A preset without notes can also sound different
 from Stacker.
 
 Every sound uses the measured curves of Stacker, imported or not: the amp envelope fades as in the original and
 ends at its last point, the pitch envelope of a sample layer runs straight in playback speed, and the pitch envelope
-of the synth sets the frequency directly. Velocity, the synth drive and levels, and macros on the low and high cut and
-on EQ gain work as measured. Sounds saved with an older version of DrumStapler load, but can sound different.
+of the synth sets the frequency directly. Velocity, the synth drive and levels, and the macros work as measured. Sounds saved with an older version of DrumStapler load, but can sound different.
 
 After an import, the line below the preset name shows the import status: `Stacker import · N notes`, or
 `Stacker import · approximate` without notes. A click lists the notes by channel, each as *not converted*,

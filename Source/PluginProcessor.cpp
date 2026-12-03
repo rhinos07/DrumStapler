@@ -455,10 +455,12 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.noiseDecaySamples = (float) juce::jmax (1, msToSamples (param (ids::synNoiseDecay), sr));
         S.noiseMode = (int) param (ids::synNoiseMode);
         S.noiseResonance = stacker::noiseFilterResonance (param (ids::synNoiseRes));
-        S.noiseHold = stacker::noiseColourHoldSamples (param (ids::synNoiseColour), sr);
-        S.noiseWidth = param (ids::synNoiseWidth);
+        S.noiseHold = stacker::noiseColourHoldSamples (mod.unit (synthChannel, ModTarget::noiseColour, param (ids::synNoiseColour)), sr);
+        S.noiseWidth = juce::jlimit (0.0f, 1.0f, param (ids::synNoiseWidth)
+                                                     + stacker::modNoiseWidthStrength * mod.get (synthChannel, ModTarget::noiseWidth));
         S.oscLevel = param (ids::synOsc);
-        S.noiseTone = mod.frequency (synthChannel, ModTarget::noiseTone, param (ids::synNoiseTone));
+        // A macro moves the control position of Stacker (calibration step 11).
+        S.noiseTone = stacker::modulatedNoiseFilterHz (param (ids::synNoiseTone), mod.get (synthChannel, ModTarget::noiseTone));
         S.click = mod.unit (synthChannel, ModTarget::synthClick, param (ids::synClick));
         S.drive = mod.unit (synthChannel, ModTarget::synthDrive, param (ids::synDrive));
         S.delaySamples = msToSamples (param (ids::synOffset) + scatterDelayMs (numSampleLayers), sr);

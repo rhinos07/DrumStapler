@@ -495,10 +495,6 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
             setParamValue (ids::synNoiseMode, (float) stacker::noiseFilterMode (sk.f ("SynthNoiseFilterMode")));
             const float noiseHz = stacker::noiseFilterHz (sk.f ("SynthNoiseFilterFreq", 0.6f));
             setParamValue (ids::synNoiseTone, noiseHz);
-            const auto toneRange = apvts.getParameter (ids::synNoiseTone)->getNormalisableRange();
-            if (stacker::noiseFilterStep (sk.f ("SynthNoiseFilterMode")) != 0 && sounds[(size_t) synthChannel]
-                && (noiseHz < toneRange.start || noiseHz > toneRange.end))
-                notes.add (synthChannel, Kind::approximated, "Synth: noise filter frequency is limited to the range of the tone control");
             setParamValue (ids::synNoiseRes, stacker::clamp01 (sk.f ("SynthNoiseFilterQ")));
             setParamValue (ids::synNoiseColour, stacker::clamp01 (sk.f ("SynthNoiseColour")));
             setParamValue (ids::synNoiseWidth, stacker::clamp01 (sk.f ("SynthNoiseWidth")));
@@ -601,7 +597,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
             case 0:  return ModTarget::tune;
             case 2:  return synth ? ModTarget::synthDrive : ModTarget::none;
             case 3:  return synth ? ModTarget::synthClick : ModTarget::none;
+            case 4:  return synth ? ModTarget::noiseColour : ModTarget::none;
             case 5:  return synth ? ModTarget::noiseTone : ModTarget::none;
+            case 6:  return synth ? ModTarget::noiseWidth : ModTarget::none;
             case 11: return ModTarget::clipCutoff;
             case 12: return ModTarget::clipDrive;
             case 13: return ModTarget::clipMix;
@@ -635,7 +633,10 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         s.bipolar = sk.on (m + "Polarity");
         if (s.macro < 0)                 { ++otherSource; continue; }
         if (s.channel >= numChannels)    { ++otherTarget; continue; }
-        s.target = modTarget (stacker::modTargetIndex (sk.f (m + "Target")), s.channel == synthChannel);
+        const int targetIndex = stacker::modTargetIndex (sk.f (m + "Target"));
+        if (targetIndex == 9 || targetIndex == 16)
+            continue;   // VERIFIED (packages 22, 23): these targets have no effect in Stacker
+        s.target = modTarget (targetIndex, s.channel == synthChannel);
         if (s.target == ModTarget::none) { ++otherTarget; continue; }
         if (s.target == ModTarget::tune)
             s.amount *= stacker::modTuneAmountScale;
