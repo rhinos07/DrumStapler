@@ -1,5 +1,6 @@
 #include "EnvelopeEditor.h"
 #include "PluginEditor.h"
+#include "StackerCalibration.h"
 
 using namespace ds;
 using namespace ds::ui;
@@ -49,12 +50,13 @@ EnvelopeGraph::EnvelopeGraph()
     setMouseCursor (juce::MouseCursor::CrosshairCursor);
 }
 
-void EnvelopeGraph::setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour c, bool synth)
+void EnvelopeGraph::setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour c, bool synth, bool linear)
 {
     env = envelope;
     env.shape.sanitise();
     pitch = isPitch;
     synthEnvelope = synth;
+    linearGain = linear && ! isPitch;
     colour = c;
     repaint();
 }
@@ -84,6 +86,8 @@ float EnvelopeGraph::levelMax() const
 
 float EnvelopeGraph::lineValueAt (float phase) const
 {
+    if (linearGain)
+        return env.shape.stackerLinearAt (phase);
     if (! pitch)
         return env.shape.stackerGainAt (phase);
     if (synthEnvelope)
@@ -367,33 +371,53 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
         b->setTooltip (modeTips[(int) mode]);
         b->setColour (juce::TextButton::textColourOnId, theme::darkText);
         b->onClick = [this, mode] { store ([mode] (LayerEnvelope& e) { e.mode = mode; }); };
+        if (mode == EnvelopeMode::off)
+            b->setTooltip ("Amp: the sample plays to its end. Pitch: no pitch envelope. Noise: the noise uses DECAY or the AMP shape.");
         addChildComponent (b);
     }
 
     resetButton.setTooltip ("Sets the shape back to the default");
     resetButton.onClick = [this]
     {
-        const bool isPitch = pitch;
-        store ([isPitch] (LayerEnvelope& e)
+        const bool isPitch = pitch, isNoiseEnvelope = noise;
+        store ([isPitch, isNoiseEnvelope] (LayerEnvelope& e)
         {
             const auto mode = e.mode;
             const float length = e.lengthMs;
             e = defaultEnvelope (isPitch);
+            if (isNoiseEnvelope)
+                e.shape = NoiseEnvelope().shape;
             e.mode = mode;
             e.lengthMs = length;
         });
     };
     addChildComponent (resetButton);
 
-    lengthSlider.setRange (minLengthMs, maxLengthMs, 1.0);
-    lengthSlider.setSkewFactorFromMidPoint (500.0);
     lengthSlider.setVelocityBasedMode (false);
-    lengthSlider.textFromValueFunction = [] (double v) { return "Length " + msText (v); };
+    setLengthRange();
+    lengthSlider.textFromValueFunction = [this] (double v)
+    {
+        if (! lengthIsDivision)
+            return "Length " + msText (v);
+        const int step = juce::roundToInt (v);
+        return "Length " + juce::String (stacker::noiseDivisionName (step)) + " "
+               + msText (stacker::noiseEnvelopeBeats (step) * 60000.0 / processor.getTempo());
+    };
     lengthSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     lengthSlider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     lengthSlider.setTooltip ("Total length of the envelope");
     lengthSlider.onValueChange = [this]
     {
+        if (lengthIsDivision)
+        {
+            const int step = juce::roundToInt (lengthSlider.getValue());
+            auto set = processor.getEnvelopes();
+            set.noise.division = step;
+            processor.setEnvelopes (set);
+            processor.updateHostDisplay (juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged (true));
+            refresh();
+            return;
+        }
         const float ms = (float) lengthSlider.getValue();
         store ([ms] (LayerEnvelope& e) { e.lengthMs = ms; });
     };
@@ -434,31 +458,65 @@ void EnvelopePage::addSimple (int ch, bool isPitchEnvelope, const juce::String& 
     simpleControls.push_back ({ ch, isPitchEnvelope, alsoInShape, std::move (knob) });
 }
 
-const LayerEnvelope& EnvelopePage::current (const EnvelopeSet& set) const
+LayerEnvelope EnvelopePage::current (const EnvelopeSet& set) const
 {
-    return pitch ? set.pitch[(size_t) channel] : set.amp[(size_t) channel];
+    if (! noise)
+        return pitch ? set.pitch[(size_t) channel] : set.amp[(size_t) channel];
+    LayerEnvelope e;
+    e.mode = set.noise.mode;
+    e.shape = set.noise.shape;
+    e.lengthMs = (float) (stacker::noiseEnvelopeBeats (set.noise.division) * 60000.0 / processor.getTempo());
+    return e;
+}
+
+void EnvelopePage::setLengthRange()
+{
+    lengthIsDivision = noise;
+    if (noise)
+    {
+        lengthSlider.setSkewFactor (1.0);
+        lengthSlider.setRange (0.0, (double) (numNoiseDivisions - 1), 1.0);
+        lengthSlider.setTooltip ("Length of the noise envelope as a note value of the host tempo");
+    }
+    else
+    {
+        lengthSlider.setRange (minLengthMs, maxLengthMs, 1.0);
+        lengthSlider.setSkewFactorFromMidPoint (500.0);
+        lengthSlider.setTooltip ("Total length of the envelope");
+    }
 }
 
 void EnvelopePage::store (const std::function<void (LayerEnvelope&)>& edit)
 {
     auto set = processor.getEnvelopes();
-    edit (pitch ? set.pitch[(size_t) channel] : set.amp[(size_t) channel]);
+    if (noise)
+    {
+        auto e = current (set);
+        edit (e);
+        set.noise.mode = e.mode == EnvelopeMode::shape ? EnvelopeMode::shape : EnvelopeMode::off;
+        set.noise.shape = e.shape;
+    }
+    else
+        edit (pitch ? set.pitch[(size_t) channel] : set.amp[(size_t) channel]);
     processor.setEnvelopes (set);
     processor.updateHostDisplay (juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged (true));
     refresh();
 }
 
-void EnvelopePage::select (int newChannel, bool pitchEnvelope)
+void EnvelopePage::select (int newChannel, bool pitchEnvelope, bool noiseEnvelope)
 {
     channel = juce::jlimit (0, numChannels - 1, newChannel);
-    pitch = pitchEnvelope;
+    noise = noiseEnvelope && channel == synthChannel;
+    pitch = pitchEnvelope && ! noise;
+    if (lengthIsDivision != noise)
+        setLengthRange();
     refresh();
 }
 
 void EnvelopePage::refresh()
 {
     const auto set = processor.getEnvelopes();
-    const auto& e = current (set);
+    const auto e = current (set);
     const auto colour = channelColour (channel);
     shownMode = e.mode;
     const bool shape = shownMode == EnvelopeMode::shape;
@@ -468,26 +526,28 @@ void EnvelopePage::refresh()
         auto* b = modeButtons[i];
         b->setColour (juce::TextButton::buttonOnColourId, colour);
         b->setToggleState (i == (int) shownMode, juce::dontSendNotification);
-        b->setVisible (isEnvelopeModeAllowed (pitch, channel, (EnvelopeMode) i));
+        b->setVisible (noise ? (EnvelopeMode) i != EnvelopeMode::simple : isEnvelopeModeAllowed (pitch, channel, (EnvelopeMode) i));
     }
     for (auto& c : simpleControls)
-        c.knob->setVisible (c.channel == channel && c.pitch == pitch
+        c.knob->setVisible (! noise && c.channel == channel && c.pitch == pitch
                             && (shownMode == EnvelopeMode::simple || (shape && c.alsoInShape)));
     for (auto* c : std::initializer_list<juce::Component*> { &graph, &hintLabel, &lengthSlider, &resetButton })
         c->setVisible (shape);
 
     const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
-    offLabel.setText ("OFF" + dot + (pitch ? "No pitch envelope" : "Sample plays to its end"), juce::dontSendNotification);
+    offLabel.setText ("OFF" + dot + (noise ? "Noise uses DECAY, or the AMP shape" : pitch ? "No pitch envelope" : "Sample plays to its end"),
+                      juce::dontSendNotification);
     offLabel.setVisible (shownMode == EnvelopeMode::off);
 
     lengthSlider.setColour (juce::Slider::thumbColourId, colour);
     lengthSlider.setColour (juce::Slider::textBoxTextColourId, colour);
-    lengthSlider.setValue (e.lengthMs, juce::dontSendNotification);
+    lengthSlider.setValue (noise ? (double) set.noise.division : (double) e.lengthMs, juce::dontSendNotification);
+    lengthSlider.updateText();
     resized();      // the visible parts depend on the mode
 
     // While the user drags, the graph has the newest values.
     if (! graph.isDragging())
-        graph.setEnvelope (e, pitch, colour, channel == synthChannel);
+        graph.setEnvelope (e, pitch, colour, channel == synthChannel, noise);
     else
         graph.repaint();
 }

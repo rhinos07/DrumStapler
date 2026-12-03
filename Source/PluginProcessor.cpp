@@ -17,6 +17,8 @@ namespace
     const juce::Identifier envModeProp ("mode");
     const juce::Identifier envMsProp ("ms");
     const juce::Identifier envPointsProp ("points");
+    const juce::Identifier noiseEnvTag ("Noise4");
+    const juce::Identifier envDivisionProp ("division");
     // Older states may still have the property 'stackerCurves'; it is ignored (the curves of Stacker always apply).
     const juce::Identifier stackerSynthAmpProp ("stackerSynthAmp"); // only written below 1
 
@@ -73,6 +75,44 @@ namespace
         t.setProperty (envMsProp, e.lengthMs, nullptr);
         t.setProperty (envPointsProp, points.joinIntoString (";"), nullptr);
         return t;
+    }
+
+    juce::ValueTree noiseEnvelopeToTree (const NoiseEnvelope& n)
+    {
+        LayerEnvelope e;
+        e.mode = n.mode;
+        e.shape = n.shape;
+        auto t = envelopeToTree (noiseEnvTag, e);
+        t.removeProperty (envMsProp, nullptr);
+        t.removeProperty (envOnProp, nullptr);
+        t.setProperty (envDivisionProp, n.division, nullptr);
+        return t;
+    }
+
+    // Without the child (older states) the noise envelope is off.
+    NoiseEnvelope noiseEnvelopeFromTree (const juce::ValueTree& t)
+    {
+        NoiseEnvelope n;
+        if (! t.isValid())
+            return n;
+        n.mode = t.getProperty (envModeProp).toString() == envelopeModeName (EnvelopeMode::shape) ? EnvelopeMode::shape
+                                                                                                    : EnvelopeMode::off;
+        n.division = (int) t.getProperty (envDivisionProp, 4);
+        const auto points = juce::StringArray::fromTokens (t.getProperty (envPointsProp).toString(), ";", "");
+        const int count = juce::jmin (maxEnvPoints, points.size());
+        if (count > 0)
+        {
+            n.shape.numPoints = count;
+            for (int i = 0; i < count; ++i)
+            {
+                const auto v = juce::StringArray::fromTokens (points[i], ",", "");
+                n.shape.level[(size_t) i] = v[0].getFloatValue();
+                n.shape.pos[(size_t) i]   = v[1].getFloatValue();
+                n.shape.curve[(size_t) i] = v.size() > 2 ? v[2].getFloatValue() : 0.5f;
+            }
+        }
+        n.sanitise();
+        return n;
     }
 
     LayerEnvelope envelopeFromTree (const juce::ValueTree& t, bool pitch, int channel)
@@ -467,6 +507,10 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.filter = filterSetup (synthChannel);
         S.ampEnv = envs.amp[(size_t) synthChannel];
         S.pitchEnv = envs.pitch[(size_t) synthChannel];
+        S.noiseEnvelope = envs.noise;
+        // VERIFIED (NT1 to NT6, NR9): the length follows the host tempo and is the same at every sample rate.
+        S.noiseEnvSamples = juce::jmax (1, (int) std::lround (stacker::noiseEnvelopeBeats (envs.noise.division) * 60.0
+                                                              / getTempo() * sr));
         S.oscOutGain = stacker::synthAmpGain (envs.stackerSynthAmp);
         S.fx = fxSetup (synthChannel);
     }
@@ -532,7 +576,7 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     s.compRelease = param (ids::fxCompRel);
     s.compMakeupDb = param (ids::fxCompMakeup);
     s.compMix = param (ids::fxCompMix);
-    s.delaySeconds = delaySyncBeats ((int) param (ids::pDelaySync)) * 60.0 / juce::jlimit (20.0, 400.0, currentBpm);
+    s.delaySeconds = delaySyncBeats ((int) param (ids::pDelaySync)) * 60.0 / getTempo();
     s.delayFeedback = param (ids::pDelayFb);
     s.delayTone = param (ids::pDelayTone);
     s.delayMix = param (ids::pDelayMix);
@@ -665,6 +709,7 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
         envTree.appendChild (envelopeToTree (envelopeTag (false, ch), envs.amp[(size_t) ch]), nullptr);
         envTree.appendChild (envelopeToTree (envelopeTag (true, ch), envs.pitch[(size_t) ch]), nullptr);
     }
+    envTree.appendChild (noiseEnvelopeToTree (envs.noise), nullptr);
     if (envs.stackerSynthAmp < 1.0f)
         envTree.setProperty (stackerSynthAmpProp, envs.stackerSynthAmp, nullptr);
     state.appendChild (envTree, nullptr);
@@ -714,6 +759,7 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
         envs.amp[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (false, ch)), false, ch);
         envs.pitch[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (true, ch)), true, ch);
     }
+    envs.noise = noiseEnvelopeFromTree (envTree.getChildWithName (noiseEnvTag));
     envs.stackerSynthAmp = juce::jlimit (0.0f, 1.0f, (float) envTree.getProperty (stackerSynthAmpProp, 1.0f));
     setEnvelopes (envs);
 

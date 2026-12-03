@@ -383,11 +383,8 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     for (const auto& [attribute, item] : Attributes { { "SynthNoiseColour", "colour" }, { "SynthNoiseWidth", "width" },
                                                       { "SynthNoiseFilterQ", "filter resonance" } })
         expect (with (noise, { { attribute, "0.2" } }), "Synth noise", item, false, "converted");
-    expect (with (noise, { { "FXBPMEnv1Switch", "1" } }), "Synth noise", "own envelope", true, "envelope 1 on");
-    expect (with (noise, { { "FXBPMEnv1Switch", "0" }, { "FXBPMEnv2Switch", "1" }, { "FXBPMEnv3Switch", "1" } }),
-            "Synth noise", "own envelope", false, "only the pump envelopes 2 and 3 on");
-    expect ({ { "FXBPMEnv1Switch", "1" } }, "Synth noise", "own envelope", false, "noise off");
-    expect (with (noise, { { "SynthActive", "0" }, { "FXBPMEnv1Switch", "1" } }), "Synth noise", "own envelope", true, "noise without oscillator");
+    // The noise envelope is converted since stage B (B5a): no note.
+    expect (with (noise, { { "FXBPMEnv1Switch", "1" } }), "Synth noise", "own envelope", false, "converted");
 
     // Oscillator level: converted since calibration step 8, so no note; the import keeps the exact value.
     expect ({ { "SynthAmp", "0.919" } }, "Synth", "oscillator level", false, "0.919 is converted");
@@ -459,7 +456,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     const auto base = with (with (with (noise, delay), impulse),
                             { { "AmpEnv2Switch", "1" }, { "AmpEnv4Switch", "1" }, { "PitchEnv2Switch", "1" }, { "PitchEnv4Switch", "1" },
                               { "FilterBandSwitch2", "1" }, { "DistSwitch2", "1" } });
-    const Attributes unread { { "FXBPMEnv1Switch", "1" }, { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
+    const Attributes unread { { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
                               { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" }, { "FilterBandSlope2", "0.6667" },
                               { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
                               { "GlobalWidth", "0.4" }, { "DelayLength", "0.9" }, { "DelayMode", "1" }, { "DelayShape", "0.9" },
@@ -948,6 +945,24 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
         v.clickChannel (3);
         check (is (v, 3, 3, Page::edit, Tab::scatter), "view: a channel name leads back from MASTER");
     }
+    {
+        // NOISE belongs to SY: only there it can be clicked; another channel goes back to AMP.
+        View v;
+        v.clickTab (Tab::noise);
+        const bool notOnS1 = v.tab == Tab::amp && ! v.isTabEnabled (Tab::noise);
+        v.clickChannel (3);
+        v.clickTab (Tab::noise);
+        const bool onSy = v.tab == Tab::noise && v.isTabEnabled (Tab::noise);
+        v.clickChannel (3);
+        const bool fx = is (v, 3, 3, Page::fx, Tab::noise);
+        v.clickChannel (1);
+        const bool back = is (v, 1, 1, Page::edit, Tab::amp);
+        v.clickChannel (3);
+        v.clickTab (Tab::noise);
+        v.clickChannel (master);
+        check (notOnS1 && onSy && fx && back && is (v, master, 3, Page::edit, Tab::scatter) && ! v.isTabEnabled (Tab::noise),
+               "view: NOISE only for SY; another channel shows AMP, MASTER shows SCATTER");
+    }
     for (const bool fromMaster : { false, true })
         for (const auto page : { Page::edit, Page::fx })
         {
@@ -992,7 +1007,7 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
         std::vector<std::function<void (View&)>> clicks;
         for (int ch = -1; ch <= master + 1; ++ch)
             clicks.push_back ([ch] (View& v) { v.clickChannel (ch); });
-        for (const auto tab : { Tab::scatter, Tab::global, Tab::amp, Tab::pitch })
+        for (const auto tab : { Tab::scatter, Tab::global, Tab::amp, Tab::pitch, Tab::noise })
             clicks.push_back ([tab] (View& v) { v.clickTab (tab); });
         clicks.push_back ([] (View& v) { v.clickPage (Page::edit); });
         clicks.push_back ([] (View& v) { v.clickPage (Page::fx); });
@@ -1052,9 +1067,9 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
         return l != nullptr ? l->getText() : juce::String();
     };
     auto* pages = findById (*editor, "master-page");
-    const juce::StringArray tabIds { "tab-scatter", "tab-global", "tab-amp", "tab-pitch" };
+    const juce::StringArray tabIds { "tab-scatter", "tab-global", "tab-amp", "tab-pitch", "tab-noise" };
     const juce::StringArray allIds { "channel-S1", "channel-S2", "channel-S3", "channel-SY", "channel-MASTER", "tab-scatter", "tab-global",
-                                     "tab-amp", "tab-pitch", "page-edit", "page-fx", "right-assignments", "right-presets", "master-page",
+                                     "tab-amp", "tab-pitch", "tab-noise", "page-edit", "page-fx", "right-assignments", "right-presets", "master-page",
                                      "lower-scatter", "lower-global", "lower-envelope", "macros", "right-assignment-list", "filter-S1", "filter-S2",
                                      "filter-S3", "filter-SY", "edit-S1", "edit-S2", "edit-S3", "edit-SY",
                                      "fx-S1", "fx-S2", "fx-S3", "fx-SY", "channel-menu-S1", "channel-menu-S2", "channel-menu-S3", "heading" };
@@ -1091,7 +1106,7 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
             ok = ok && b->getToggleState() == view.isPageActive (page) && b->isEnabled() == view.isPageEnabled (page)
                  && b->getTooltip().isEmpty() == b->isEnabled();
         }
-        const bool envelope = view.tab == Tab::amp || view.tab == Tab::pitch;
+        const bool envelope = view.tab == Tab::amp || view.tab == Tab::pitch || view.tab == Tab::noise;
         const bool presets = view.right == View::RightPanel::presets;
         const auto shortName = ds::ui::channelShortName (view.lastSound);
         ok = ok && pages->isVisible() == view.isMaster() && visible ("lower-scatter") == (view.tab == Tab::scatter)
@@ -1101,7 +1116,8 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
         if (envelope)
         {
             auto* page = dynamic_cast<ds::ui::EnvelopePage*> (findById (*editor, "lower-envelope"));
-            ok = ok && page != nullptr && page->getChannel() == view.lastSound && page->isPitch() == (view.tab == Tab::pitch);
+            ok = ok && page != nullptr && page->getChannel() == view.lastSound && page->isPitch() == (view.tab == Tab::pitch)
+                 && page->isNoise() == (view.tab == Tab::noise) && (view.tab != Tab::noise || view.lastSound == 3);
         }
         const auto heading = headingText();
         if (view.isGlobal())      ok = ok && heading.startsWith ("GLOBAL");
@@ -1302,8 +1318,15 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
     bool shots = true;
     for (const auto& shot : { Shot { "view_s1_edit", 0, "tab-amp", "right-presets" }, Shot { "view_s2_fx", 1, "page-fx", "right-assignments" },
                               Shot { "view_sy_edit_pitch", 3, "tab-pitch", "right-assignments" }, Shot { "view_master", master, "tab-scatter", "right-presets" },
-                              Shot { "view_global", 0, "tab-global", "right-presets" } })
+                              Shot { "view_global", 0, "tab-global", "right-presets" }, Shot { "view_sy_noise", 3, "tab-noise", "right-assignments" } })
     {
+        if (juce::String (shot.name) == "view_sy_noise")
+        {
+            auto envs = p->getEnvelopes();
+            envs.noise.mode = EnvelopeMode::shape;
+            envs.noise.shape.curve[0] = 0.3f;
+            p->setEnvelopes (envs);
+        }
         view = {};
         view.selected = view.lastSound = shot.channel == 0 ? 1 : 0;
         clickWithMouse (*nameButton (shot.channel), left);
@@ -4694,6 +4717,135 @@ void testCalibrationSynthLevels()
 
 // Calibration, step 10: the noise filter as measured (NF1 to NF12, NG2 to NG5) and the Q of the layer filters,
 // which acts only with the type Rez (FT7, FT8, FQ1 to FQ4).
+// Stage B, B5a: the own envelope of the synth noise ('FXBPMEnv1' of Stacker).
+void testNoiseEnvelope (const juce::File& outDir)
+{
+    namespace sc = ds::stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+
+    // Lengths in beats (ERGEBNIS-OFFEN-3): 1/48 .. 16/3, 8, 32/3; at 120 BPM step 4 is 166.7 ms, step 7 1333 ms.
+    check (std::abs (sc::noiseEnvelopeBeats (0) - 1.0 / 48.0) < 1.0e-9 && std::abs (sc::noiseEnvelopeBeats (4) - 1.0 / 3.0) < 1.0e-9
+               && std::abs (sc::noiseEnvelopeBeats (8) - 16.0 / 3.0) < 1.0e-9 && sc::noiseEnvelopeBeats (9) == 8.0
+               && std::abs (sc::noiseEnvelopeBeats (10) - 32.0 / 3.0) < 1.0e-9
+               && sc::noiseDivisionStep (0.106f) == 1 && sc::noiseDivisionStep (0.428f) == 4 && sc::noiseDivisionStep (0.527f) == 5
+               && sc::noiseDivisionStep (0.75f) == 7 && sc::noiseDivisionStep (1.0f) == 10 && sc::noiseDivisionStep (0.0f) == 0,
+           "noise envelope: division steps and lengths in beats as measured");
+
+    // Line (NU2, NU3, NU5): curve 0.25 rises fast, 0.75 slow; three points 1 -> 0.5 -> 0.
+    {
+        ds::EnvelopeShape up;
+        up.numPoints = 2;
+        up.level = { 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        up.curve[0] = 0.25f;
+        ds::EnvelopeShape slow = up;
+        slow.curve[0] = 0.75f;
+        ds::EnvelopeShape three;
+        three.numPoints = 3;
+        three.level = { 1.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        three.pos = { 0.0f, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        three.curve = { 0.25f, 0.75f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        ds::EnvelopeShape held = up;
+        held.level[1] = 0.8f;
+        held.level[0] = 0.2f;
+        check (std::abs (up.stackerLinearAt (0.25f) - 0.645f) < 0.003f && std::abs (up.stackerLinearAt (0.5f) - 0.882f) < 0.003f
+                   && std::abs (slow.stackerLinearAt (0.5f) - 0.119f) < 0.003f && std::abs (slow.stackerLinearAt (0.9f) - 0.665f) < 0.003f
+                   && std::abs (three.stackerLinearAt (0.1f) - 0.720f) < 0.003f && std::abs (three.stackerLinearAt (0.75f) - 0.441f) < 0.003f
+                   && std::abs (held.stackerLinearAt (2.0f) - 0.8f) < 1.0e-6f,
+               "noise envelope: line as measured (NU2, NU3, NU4, NU5 within 0.003), the last level holds");
+    }
+
+    // Import: switch, division, points, levels, times and curves.
+    const auto folder = outDir.getChildFile ("noise-envelope");
+    folder.createDirectory();
+    auto import = [&] (const juce::String& name, const juce::String& attributes)
+    {
+        const auto file = folder.getChildFile (name + ".sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker " + attributes + "/>\n");
+        std::vector<ds::ImportNote> notes;
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        if (! p->importStackerPreset (file, notes))
+            return std::unique_ptr<DrumStaplerProcessor>();
+        return p;
+    };
+    const juce::String noiseOnly = "SynthActive=\"0\" SynthNoiseActive=\"1\" SynthNoiseAmp=\"1\" MixerFader4=\"0.76\" ";
+    {
+        auto p = import ("env on", noiseOnly + "FXBPMEnv1Switch=\"1\" FXBPMEnv1Division=\"0.75\" FXBPMEnv1EndPoint=\"0.2857143\" "
+                                               "FXBPMEnv1Level1=\"1\" FXBPMEnv1Time1=\"0.5\" FXBPMEnv1Curve1=\"0.25\" "
+                                               "FXBPMEnv1Level2=\"0.5\" FXBPMEnv1Time2=\"1\" FXBPMEnv1Curve2=\"0.75\" FXBPMEnv1Level3=\"0\"");
+        auto q = import ("env off", noiseOnly + "FXBPMEnv1Switch=\"0\" FXBPMEnv1Division=\"0.106\"");
+        const auto e = p != nullptr ? p->getEnvelopes().noise : ds::NoiseEnvelope();
+        const auto f = q != nullptr ? q->getEnvelopes().noise : ds::NoiseEnvelope();
+        check (p != nullptr && q != nullptr && e.usesShape() && e.division == 7 && e.shape.numPoints == 3
+                   && e.shape.level[1] == 0.5f && e.shape.pos[1] == 0.5f && e.shape.pos[2] == 1.0f && e.shape.curve[0] == 0.25f
+                   && e.shape.curve[1] == 0.75f && ! f.usesShape() && f.division == 1,
+               "noise envelope import: switch, division step, points, levels, times and curves");
+
+        // State: kept through save and load.
+        DrumStaplerProcessor r;
+        if (p != nullptr)
+        {
+            juce::MemoryBlock state;
+            p->getStateInformation (state);
+            r.setStateInformation (state.getData(), (int) state.getSize());
+        }
+        const auto g = r.getEnvelopes().noise;
+        check (g.usesShape() && g.division == 7 && g.shape.numPoints == 3 && std::abs (g.shape.curve[1] - 0.75f) < 1.0e-6f,
+               "noise envelope: kept in the state");
+    }
+
+    // Sound: noise alone, filter off. The ratio to the same noise with a flat envelope is the envelope.
+    auto render = [&] (bool on, float last, int division, double bpm)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        for (const int ch : { 0, 1, 2 })
+            setParam (*p, channelId (ch, ids::mute), 1.0f);
+        setParam (*p, ids::synOn, 1.0f);
+        setParam (*p, ids::synOsc, 0.0f);
+        setParam (*p, ids::synClick, 0.0f);
+        setParam (*p, ids::synNoise, 1.0f);
+        setParam (*p, ids::synNoiseMode, 0.0f);
+        ds::EnvelopeSet envs;
+        auto& amp = envs.amp[3];
+        amp.mode = ds::EnvelopeMode::shape;
+        amp.lengthMs = 3000.0f;
+        amp.shape.numPoints = 3;
+        amp.shape.level = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        amp.shape.pos   = { 0.0f, 0.95f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        envs.noise.mode = on ? ds::EnvelopeMode::shape : ds::EnvelopeMode::off;
+        envs.noise.division = division;
+        envs.noise.shape.numPoints = 2;
+        envs.noise.shape.level = { 1.0f, last, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        envs.noise.shape.pos   = { 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        p->setEnvelopes (envs);
+        p->setTestSeed (41);
+        p->setTestBpm (bpm);
+        p->prepareToPlay (sr, blockSize);
+        return renderNotes (*p, sr, blockSize, 3.5, { 0.0 }, 127);
+    };
+    auto rms = [&] (const juce::AudioBuffer<float>& b, double from, double to)
+    {
+        double e = 0.0;
+        const int a = (int) (from * sr), z = (int) (to * sr);
+        for (int i = a; i < z; ++i)
+            e += (double) b.getSample (0, i) * b.getSample (0, i);
+        return std::sqrt (e / juce::jmax (1, z - a));
+    };
+    const auto flat = render (false, 0.0f, 4, 120.0);
+    const auto line = render (true, 0.0f, 4, 120.0);          // 1 -> 0 in 166.7 ms
+    const auto slow = render (true, 0.0f, 4, 60.0);           // 333.3 ms at 60 BPM
+    const auto hold = render (true, 0.5f, 4, 120.0);          // 1 -> 0.5, then 0.5 until the amp envelope ends
+    const double r25 = rms (line, 0.040, 0.044) / rms (flat, 0.040, 0.044);    // about 0.75
+    const double after = rms (line, 0.170, 0.5);
+    const double r60 = rms (slow, 0.164, 0.170) / rms (flat, 0.164, 0.170);    // about 0.5
+    const double held = rms (hold, 1.0, 2.0) / rms (flat, 1.0, 2.0);
+    const double heldEnd = rms (hold, 3.0, 3.4);
+    check (std::abs (r25 - 0.75) < 0.02 && after < 1.0e-9 && std::abs (r60 - 0.5) < 0.02 && std::abs (held - 0.5) < 0.01 && heldEnd < 1.0e-9,
+           "noise envelope: 1 -> 0 over 1/8T is " + juce::String (r25, 3) + " at a quarter, silent after it; at 60 BPM twice as long ("
+               + juce::String (r60, 3) + " at the middle); a last level 0.5 holds (" + juce::String (held, 3) + ") until the amp envelope ends");
+}
+
 void testCalibrationNoiseFilter (const juce::File& outDir)
 {
     namespace sc = ds::stacker;
@@ -5187,10 +5339,14 @@ int renderReference (const juce::File& stackerFolder, const juce::File& outDir, 
     const int blockSize = 512;
     outDir.createDirectory();
     int failed = 0;
-    for (const auto& path : presets)
+    for (const auto& entry : presets)
     {
+        // "file.sk@90": render with the host tempo 90 BPM (default 120).
+        const auto path = entry.containsChar ('@') ? entry.upToLastOccurrenceOf ("@", false, false) : entry;
+        const double bpm = entry.containsChar ('@') ? entry.fromLastOccurrenceOf ("@", false, false).getDoubleValue() : 120.0;
         const juce::File file (path);
         auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setTestBpm (bpm);
         p->setPlayConfigDetails (0, 2, sr, blockSize);
         p->prepareToPlay (sr, blockSize);
         if (p->getStackerFolder() != stackerFolder)
@@ -6071,6 +6227,7 @@ int main (int argc, char* argv[])
     testCalibrationSynthDrive();
     testCalibrationSynthLevels();
     testCalibrationNoiseFilter (outDir);
+    testNoiseEnvelope (outDir);
 
     // 10. Editor screenshot
     {

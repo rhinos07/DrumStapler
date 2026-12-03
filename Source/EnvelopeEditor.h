@@ -16,7 +16,8 @@ public:
     EnvelopeGraph();
 
     // The line shows the curves of Stacker, as the sound uses them. 'synth': the pitch envelope of the synth.
-    void setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour colour, bool synth = false);
+    // 'linear': the noise envelope (gains 0..1, straight in the gain).
+    void setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour colour, bool synth = false, bool linear = false);
     // Value of the line at 'phase' in the unit of the levels (gain or semitones).
     float lineValueAt (float phase) const;
     float getLevelMax() const { return levelMax(); }
@@ -51,6 +52,7 @@ private:
     LayerEnvelope env;
     bool pitch = false;
     bool synthEnvelope = false;
+    bool linearGain = false;
     float dragLevelMax = 0.0f;        // range while a point is dragged (it must not change then)
     juce::Colour colour { juce::Colours::white };
     int dragPoint = -1, dragSegment = -1, hoverPoint = -1;
@@ -59,10 +61,11 @@ private:
 
 class Knob;
 
-// AMP or PITCH of one channel. The editor selects the channel and the envelope. The page shows the
-// allowed modes and only what belongs to the mode:
+// AMP or PITCH of one channel, or NOISE of the synth. The editor selects the channel and the envelope. The page
+// shows the allowed modes and only what belongs to the mode:
 //   SIMPLE: simple controls. SHAPE: graph, length and reset (and End Freq for the pitch of the synth).
 //   OFF: a short text.
+// NOISE has SHAPE and OFF; its length is a note value of the host tempo (the slider has 11 steps).
 // A change of the mode keeps the shape and the simple values.
 // The mode buttons have the component IDs "env-mode-simple", "env-mode-shape" and "env-mode-off".
 class EnvelopePage : public juce::Component
@@ -74,9 +77,10 @@ public:
     void resized() override;
     void refresh();
 
-    void select (int channel, bool pitchEnvelope);
+    void select (int channel, bool pitchEnvelope, bool noiseEnvelope = false);
     int getChannel() const noexcept { return channel; }
     bool isPitch() const noexcept { return pitch; }
+    bool isNoise() const noexcept { return noise; }
     EnvelopeGraph& getGraph() noexcept { return graph; }
 
 private:
@@ -90,12 +94,16 @@ private:
     };
 
     void addSimple (int channel, bool pitch, const juce::String& paramId, const juce::String& name, bool alsoInShape = false);
-    const LayerEnvelope& current (const EnvelopeSet& set) const;
+    // The shown envelope. For NOISE: its mode and shape, and the length at the tempo of the host.
+    LayerEnvelope current (const EnvelopeSet& set) const;
     void store (const std::function<void (LayerEnvelope&)>& edit);
+    void setLengthRange();
 
     DrumStaplerProcessor& processor;
     int channel = 0;
     bool pitch = false;
+    bool noise = false;
+    bool lengthIsDivision = false;
     EnvelopeMode shownMode = EnvelopeMode::simple;
 
     std::vector<SimpleControl> simpleControls;
