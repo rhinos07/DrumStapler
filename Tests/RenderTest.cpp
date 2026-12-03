@@ -4856,24 +4856,54 @@ int renderPresets (const juce::File& stackerFolder, const juce::File& listFile, 
     outDir.createDirectory();
 
     enum class Pattern { single, twoNotes, velocity };
-    auto renderOne = [&] (const juce::File& file, Pattern pattern, juce::AudioBuffer<float>& out)
+    // Loads the preset into a new processor. Returns nullptr if the preset does not load ('loaded' false) or if
+    // the room's impulse was not in use in time.
+    auto makeProcessor = [&] (const juce::File& file, bool& loaded) -> std::unique_ptr<DrumStaplerProcessor>
     {
+        loaded = false;
         auto p = std::make_unique<DrumStaplerProcessor>();
         p->setPlayConfigDetails (0, 2, sr, blockSize);
         p->prepareToPlay (sr, blockSize);
         if (p->getStackerFolder() != stackerFolder)
             p->setStackerFolder (stackerFolder);
         if (! p->loadPresetFile (file))
-            return false;
+            return nullptr;
+        loaded = true;
 
-        // The convolution loads the impulse on a background thread and then fades to it. It takes the
-        // impulse over only while it processes audio, so process silence until this is done.
+        // The convolution loads the impulse on a background thread and then fades to it (0.05 s, 5 blocks). It
+        // takes the impulse over only while it processes audio, so process 60 blocks of silence. The render
+        // depends on the time this takes only if the fade has not ended by then (a slow computer).
         if (p->getImpulseFile().existsAsFile() && p->apvts.getRawParameterValue (ids::pRoomMix)->load() > 0.001f)
-            for (int i = 0; i < 60; ++i)
+        {
+            constexpr int waitBlocks = 60, fadeBlocks = 6;
+            int takenAt = -1;
+            for (int i = 0; i < waitBlocks; ++i)
             {
                 juce::Thread::sleep (10);
                 renderNotes (*p, sr, blockSize, (double) blockSize / sr, {});
+                if (takenAt < 0 && p->getTestImpulseSize() > 1)
+                    takenAt = i;
             }
+            if (takenAt < 0 || takenAt > waitBlocks - fadeBlocks)
+                return nullptr;
+        }
+        return p;
+    };
+
+    auto renderOne = [&] (const juce::File& file, Pattern pattern, juce::AudioBuffer<float>& out)
+    {
+        std::unique_ptr<DrumStaplerProcessor> p;
+        for (int attempt = 0; attempt < 5 && p == nullptr; ++attempt)
+        {
+            bool loaded = false;
+            p = makeProcessor (file, loaded);
+            if (! loaded)
+                return false;
+            if (p == nullptr)
+                std::cerr << "render: the impulse was not in use in time, again: " << file.getFileName() << std::endl;
+        }
+        if (p == nullptr)
+            return false;
 
         p->setTestSeed (12345);
         if (pattern == Pattern::velocity)
@@ -6245,11 +6275,23 @@ int renderReference (const juce::File& stackerFolder, const juce::File& outDir, 
             continue;
         }
         if (p->getImpulseFile().existsAsFile())
+        {
+            // As in renderPresets: the impulse must be in use and its fade (5 blocks) over.
+            int takenAt = -1;
             for (int i = 0; i < 60; ++i)
             {
                 juce::Thread::sleep (10);
                 renderNotes (*p, sr, blockSize, (double) blockSize / sr, {});
+                if (takenAt < 0 && p->getTestImpulseSize() > 1)
+                    takenAt = i;
             }
+            if (p->apvts.getRawParameterValue (ids::pRoomMix)->load() > 0.001f && (takenAt < 0 || takenAt > 54))
+            {
+                std::cout << "FAILED (the impulse was not in use in time) " << file.getFullPathName() << std::endl;
+                ++failed;
+                continue;
+            }
+        }
         p->releaseResources();
         p->prepareToPlay (sr, blockSize);
         p->setTestSeed (12345);
