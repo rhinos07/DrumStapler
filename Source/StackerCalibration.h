@@ -189,11 +189,25 @@ inline float modulatedEqGainDb (float db, float shift)
 
 // EQ Q of the peak: bandwidth B = 10 - 9.75 x octaves, Q = 1 / (2 sinh (ln 2 / 2 * B)).
 // VERIFIED within about 0.3 % at 1062 Hz with 5 positions (measured 0.0312, 0.0730, 0.1740, 0.4655,
-// 5.746). The shelves keep their fixed slope (Q 0.707); their form is not measured.
+// 5.746). The shelves use another Q of the same control, see eqShelfQ.
 inline float eqQ (float x)
 {
     const double octaves = 10.0 - 9.75 * (double) clamp01 (x);
     return (float) (1.0 / (2.0 * std::sinh (std::log (2.0) / 2.0 * octaves)));
+}
+
+// Q of the shelves for the stored Q of the peak (eqQ): the same control position x, but bandwidth
+// B = 7.6 - 7.125 x octaves, Q = 1 / (2 sinh (ln 2 / 2 * B)), used in the shelf of the Audio EQ Cookbook.
+// So Q 0.072 / 0.263 / 3.02 at x = 0 / 0.5 / 1. VERIFIED (QS1 to QS12: low and high shelf, gain 0 to 1, Q 0,
+// 0.5 and 1): high shelf within 0.001 dB from 20 Hz to 20 kHz, low shelf within 0.02 dB (0.2 dB at the peak of
+// Q 1). Half of the gain lies at the band frequency, cut and boost are mirror images.
+inline double eqShelfQ (double peakQ)
+{
+    const double ln2half = std::log (2.0) / 2.0;
+    const double peakOctaves = std::asinh (1.0 / (2.0 * std::max (peakQ, 1.0e-3))) / ln2half;
+    const double x = (10.0 - peakOctaves) / 9.75;
+    const double octaves = std::max (0.05, 7.6 - 7.125 * x);
+    return 1.0 / (2.0 * std::sinh (ln2half * octaves));
 }
 
 // VERIFIED. EQ type: 3 steps in the order low shelf, high shelf, peak (2 is the Stacker default).
@@ -324,6 +338,14 @@ inline int noiseColourHoldSamples (float x, double sampleRate)
 // VERIFIED (FT7, FT8, FQ1 to FQ4): the Q of the layer filters acts only with the type Rez ('FilterBandSlope'
 // 1). The types 12, 24 and 48 dB are Butterworth stages; 12 dB is the same as Rez with Q 0 (FT1, FT4).
 inline bool filterSlopeIsRez (float slope) { return std::lround (clamp01 (slope) * 3.0f) == 3; }
+
+// VERIFIED (FT1 to FT6). 'FilterBandSlope' 0 / 1 / 2 / 3 (stored x 3) = 12 / 24 / 48 dB / Rez. Returns the index
+// of filterSlopeNames() (12, 24, 48 dB); Rez plays as 12 dB with its Q.
+inline int filterSlopeIndex (float slope)
+{
+    const auto step = std::lround (clamp01 (slope) * 3.0f);
+    return step == 1 ? 1 : step == 2 ? 2 : 0;
+}
 inline int noiseFilterStep (float x) { return std::clamp ((int) std::lround (clamp01 (x) * 3.0f), 0, 3); }
 
 // Index of noiseModeNames() (Off, Low Pass, Band Pass, High Pass) for a step.

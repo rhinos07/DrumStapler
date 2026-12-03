@@ -167,7 +167,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
-// Filter section of a channel: power, low cut and high cut sliders, two resonance knobs.
+// Filter section of a channel: power, slope, low cut and high cut sliders, two resonance knobs.
 class FilterStrip : public juce::Component
 {
 public:
@@ -183,6 +183,8 @@ private:
     UnitSlider lowSlider, highSlider;
     std::unique_ptr<SliderAttachment> lowAttachment, highAttachment;
     Knob lowRes, highRes;
+    Choice slope;
+    std::unique_ptr<juce::ParameterAttachment> slopeWatcher;   // greys out the resonance with 24 and 48 dB
 };
 
 //==============================================================================

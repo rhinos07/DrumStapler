@@ -21,6 +21,7 @@ namespace ids
     inline const juce::String lowRes    { "hpres" };
     inline const juce::String highCut   { "lp" };
     inline const juce::String highRes   { "lpres" };
+    inline const juce::String filterSlope { "fslope" };   // 12 / 24 / 48 dB per octave
 
     // Insert effects per channel: 2-band EQ and Clip Filter
     inline const juce::String eqOn      { "eqon" };
@@ -133,6 +134,7 @@ juce::String channelId (int channel, const juce::String& id);
 juce::String macroId (int macro);                                  // 0 -> "MAC_1"
 
 juce::StringArray waveNames();
+juce::StringArray filterSlopeNames();
 juce::StringArray eqModeNames();
 juce::StringArray noiseModeNames();
 juce::StringArray clipModelNames();

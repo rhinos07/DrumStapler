@@ -151,8 +151,6 @@ namespace
 
             const auto n = juce::String (ch + 1);
             juce::StringArray items;
-            if (sk.on ("FilterBandSwitch" + n) && differs (sk.f ("FilterBandSlope" + n, 1.0f), 1.0f))
-                items.add ("filter slope");
             if (ch != synthChannel && sk.on ("SampleNormalize" + n))
                 items.add ("normalise");
             if (sk.on ("DistSwitch" + n) && sk.on ("DistOption" + n))
@@ -372,7 +370,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         setParamValue (channelId (ch, ids::filterOn), sk.on ("FilterBandSwitch" + n) ? 1.0f : 0.0f);
         setParamValue (channelId (ch, ids::lowCut),  stacker::filterFrequencyHz (sk.f ("FilterBandLo" + n, 0.0f)));
         setParamValue (channelId (ch, ids::highCut), stacker::filterFrequencyHz (sk.f ("FilterBandHi" + n, 1.0f)));
-        // The Q acts only with the type Rez; the other types play here with Q 0 (24 and 48 dB get a note).
+        // The Q acts only with the type Rez; the other types play with Q 0. Rez is 12 dB with resonance.
+        setParamValue (channelId (ch, ids::filterSlope), (float) stacker::filterSlopeIndex (sk.f ("FilterBandSlope" + n, 1.0f)));
         const bool rez = stacker::filterSlopeIsRez (sk.f ("FilterBandSlope" + n, 1.0f));
         const float lowQ = stacker::filterResonanceQ (rez ? sk.f ("FilterBandLoQ" + n) : 0.0f);
         const float highQ = stacker::filterResonanceQ (rez ? sk.f ("FilterBandHiQ" + n) : 0.0f);

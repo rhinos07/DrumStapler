@@ -1,4 +1,5 @@
 #include "LayerFx.h"
+#include "StackerCalibration.h"
 
 namespace ds
 {
@@ -26,8 +27,8 @@ void EqBand::set (const EqBandSetup& setup, double sampleRate) noexcept
     }
     else
     {
-        // The shelves use a fixed slope (Q 0.707); the Q control acts only on the peak mode.
-        const double shelfAlpha = sinW / (2.0 * 0.7071);
+        // The shelves take their own Q from the same control (calibration B7).
+        const double shelfAlpha = sinW / (2.0 * stacker::eqShelfQ ((double) setup.q));
         const double k = 2.0 * std::sqrt (a) * shelfAlpha;
         const double sign = setup.mode == EqMode::lowShelf ? 1.0 : -1.0;
         nb0 = a * ((a + 1.0) - sign * (a - 1.0) * cosW + k);

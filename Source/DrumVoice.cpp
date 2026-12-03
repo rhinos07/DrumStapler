@@ -43,33 +43,52 @@ namespace
 
 void ChannelFilter::prepare (const juce::dsp::ProcessSpec& spec)
 {
-    highPass.prepare (spec);
-    lowPass.prepare (spec);
-    highPass.setType (juce::dsp::StateVariableTPTFilterType::highpass);
-    lowPass.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+    for (int i = 0; i < maxStages; ++i)
+    {
+        highPass[(size_t) i].prepare (spec);
+        lowPass[(size_t) i].prepare (spec);
+        highPass[(size_t) i].setType (juce::dsp::StateVariableTPTFilterType::highpass);
+        lowPass[(size_t) i].setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+    }
 }
 
+// VERIFIED (FT1 to FT6, FQ1 to FQ4): 12 / 24 / 48 dB are 1 / 2 / 4 Butterworth stages on the same frequency;
+// the -3 dB points and slopes match. The Q of Stacker acts only with its type Rez, which is 12 dB here.
 void ChannelFilter::start (const ChannelFilterSetup& setup, double sampleRate)
 {
     active = setup.on;
-    highPass.reset();
-    lowPass.reset();
+    stages = setup.stages == 4 ? 4 : setup.stages == 2 ? 2 : 1;
+    for (int i = 0; i < maxStages; ++i)
+    {
+        highPass[(size_t) i].reset();
+        lowPass[(size_t) i].reset();
+    }
     if (! active)
         return;
 
     const float limit = (float) (sampleRate * 0.45);
-    highPass.setCutoffFrequency (juce::jlimit (20.0f, limit, setup.lowCut));
-    highPass.setResonance (setup.lowRes);
-    lowPass.setCutoffFrequency (juce::jlimit (20.0f, limit, setup.highCut));
-    lowPass.setResonance (setup.highRes);
+    const float butterworth = 1.0f / juce::MathConstants<float>::sqrt2;
+    for (int i = 0; i < stages; ++i)
+    {
+        highPass[(size_t) i].setCutoffFrequency (juce::jlimit (20.0f, limit, setup.lowCut));
+        highPass[(size_t) i].setResonance (stages == 1 ? setup.lowRes : butterworth);
+        lowPass[(size_t) i].setCutoffFrequency (juce::jlimit (20.0f, limit, setup.highCut));
+        lowPass[(size_t) i].setResonance (stages == 1 ? setup.highRes : butterworth);
+    }
 }
 
 void ChannelFilter::process (float& left, float& right) noexcept
 {
     if (! active)
         return;
-    left  = lowPass.processSample (0, highPass.processSample (0, left));
-    right = lowPass.processSample (1, highPass.processSample (1, right));
+    for (int i = 0; i < stages; ++i)
+        left = highPass[(size_t) i].processSample (0, left);
+    for (int i = 0; i < stages; ++i)
+        left = lowPass[(size_t) i].processSample (0, left);
+    for (int i = 0; i < stages; ++i)
+        right = highPass[(size_t) i].processSample (1, right);
+    for (int i = 0; i < stages; ++i)
+        right = lowPass[(size_t) i].processSample (1, right);
 }
 
 void DrumVoice::prepare (double newSampleRate, int maxBlockSize)
