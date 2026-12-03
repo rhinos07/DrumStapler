@@ -74,12 +74,14 @@ original (Stacker 1.0.1), the rest are estimates:
 | Scatter positions (as time offsets) | Scatter tempo sync; global length, tune and width |
 | Delay and impulse: the highest send level (used for all layers), delay time and low pass, impulse size and damping (approximate) | Send levels per layer, other delay settings, impulse high pass, tune, start, end, reverse and width |
 
-Measured and converted: frequency and resonance of the low and high cut, EQ frequency, gain and Q, channel and
-master fader, scatter range, macro sources and the amount of tune macros, noise filter type, envelope warp and
+Measured and converted: frequency and resonance of the low and high cut (the resonance acts only with the type
+Rez; the 24 and 48 dB types play as 12 dB), EQ frequency, gain and Q, channel and
+master fader, scatter range, macro sources and the amount of tune macros, noise filter type and frequency (the tone control
+ends at 200 Hz and 16 kHz), envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
 macros on the low and high cut, the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), and the oscillator and noise levels of the synth. The oscillator level is kept with the
-imported sound; it has no control. Still estimated: the Clip Filter, noise frequency and filter shape,
+imported sound; it has no control. Still estimated: the Clip Filter, noise filter off (a low pass at 16 kHz),
 click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different
 from Stacker.
 

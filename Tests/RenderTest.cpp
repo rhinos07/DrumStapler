@@ -3752,7 +3752,7 @@ void testCalibrationImport (const juce::File& outDir)
                                                              "SynthNoiseFilterFreq=\"0.5\" SynthNoiseFilterMode=\"" + juce::String (step / 3.0, 6) + "\"", notes);
             ok = ok && p != nullptr && (int) value (*p, ids::synNoiseMode) == mode[(size_t) step]
                  && hasNote (notes, "Synth: noise filter off is approximated") == (step == 0)
-                 && std::abs (value (*p, ids::synNoiseTone) - (step == 0 ? 16000.0f : sc::frequencyHz (0.5f))) < 1.0f;
+                 && std::abs (value (*p, ids::synNoiseTone) - (step == 0 ? 16000.0f : sc::noiseFilterHz (0.5f))) < 1.0f;
         }
         // Off on a muted synth: the same setting, but no note.
         std::vector<ds::ImportNote> muted;
@@ -3789,10 +3789,10 @@ void testCalibrationImport (const juce::File& outDir)
                    && std::abs (value (*p, ids::outGain) + 8.6f) < 0.051f && std::abs (value (*p, channelId (0, ids::offset)) - 30.0f) < 0.05f
                    && std::abs (value (*p, channelId (0, ids::clipCutoff)) - sc::frequencyHz (0.4f)) < 1.0f
                    && std::abs (value (*p, channelId (0, ids::clipRes)) - sc::resonanceQ (0.3f)) < 0.01f
-                   && std::abs (value (*p, ids::synNoiseTone) - sc::frequencyHz (0.7f)) < 1.0f
+                   && std::abs (value (*p, ids::synNoiseTone) - sc::noiseFilterHz (0.7f)) < 1.0f
                    && std::abs (value (*p, ids::pDelayTone) - sc::frequencyHz (0.8f)) < 2.0f
                    && std::abs (value (*p, ids::pDelayMix) - 0.5f * juce::Decibels::decibelsToGain (sc::faderDb (0.6f))) < 0.01f,
-               "calibration: channel and master fader as measured, scatter range 60 ms; Clip Filter, noise frequency, delay and returns as before");
+               "calibration: channel and master fader as measured, scatter range 60 ms, noise frequency as measured (step 10); Clip Filter, delay and returns as before");
     }
 
     // Pump notes: 2 = delay, 3 = impulse; 1 is the noise envelope
@@ -4592,6 +4592,8 @@ void testCalibrationSynthLevels()
         setParam (*p, ids::synOn, 1.0f);
         setParam (*p, ids::synOsc, noise ? 0.0f : 1.0f);
         setParam (*p, ids::synNoise, noise ? noiseAmp : 0.0f);
+        setParam (*p, ids::synNoiseMode, 0.0f);         // as NE1: filter off, played as a low pass at 16 kHz
+        setParam (*p, ids::synNoiseTone, 16000.0f);
         setParam (*p, ids::synDrive, drive);
         setParam (*p, ids::synClick, 0.0f);
         setParam (*p, ids::synGain, -12.0f);
@@ -4664,6 +4666,116 @@ void testCalibrationSynthLevels()
     check (std::abs (kept - 0.819f) < 1.0e-6f && w1 && ! w2 && ! w3,
            "calibration synth levels: SynthAmp is saved with the sound (only with the switch and below 1): kept "
                + juce::String (kept, 4) + ", written " + juce::String ((int) w1) + juce::String ((int) w2) + juce::String ((int) w3));
+}
+
+// Calibration, step 10: the noise filter as measured (NF1 to NF12, NG2 to NG5) and the Q of the layer filters,
+// which acts only with the type Rez (FT7, FT8, FQ1 to FQ4).
+void testCalibrationNoiseFilter (const juce::File& outDir)
+{
+    namespace sc = ds::stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+
+    bool formulaOk = true;
+    for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.0f, 20.0 }, { 0.1f, 64.90 }, { 0.25f, 210.164 }, { 0.5f, 1062.42 },
+                                                                         { 0.603f, 2000.62 }, { 0.804f, 6763.29 }, { 1.0f, 22000.0 } })
+        formulaOk = formulaOk && std::abs (sc::noiseFilterHz (x) - want) <= want * 0.0005;
+    formulaOk = formulaOk && sc::filterSlopeIsRez (1.0f) && ! sc::filterSlopeIsRez (0.0f) && ! sc::filterSlopeIsRez (1.0f / 3.0f)
+                && ! sc::filterSlopeIsRez (2.0f / 3.0f) && sc::filterSlopeIsRez (0.9f);
+    check (formulaOk, "calibration noise filter: frequency 20 + 21980 S(x, 6) Hz (0.5 = " + juce::String (sc::noiseFilterHz (0.5f), 2)
+                          + " Hz) and the Q only with the type Rez");
+
+    // Band pass against the low pass at 16 kHz, with and without the switch: with it the Q is 0.7071
+    // (Stacker), without it 0.9 as before. Power of a band pass with peak gain Q grows with Q, so the
+    // difference between the two is 10 log10 (0.7071 / 0.9) = -1.05 dB.
+    auto level = [&] (bool stackerCurves, int mode, float tone)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        for (const int ch : { 0, 1, 2 })
+            setParam (*p, channelId (ch, ids::mute), 1.0f);
+        setParam (*p, ids::synOn, 1.0f);
+        setParam (*p, ids::synOsc, 0.0f);
+        setParam (*p, ids::synClick, 0.0f);
+        setParam (*p, ids::synNoise, 1.0f);
+        setParam (*p, ids::synNoiseMode, (float) mode);
+        setParam (*p, ids::synNoiseTone, tone);
+        setParam (*p, ids::synDrive, 0.0f);      // without the switch the old drive would act on the noise
+        EnvelopeSet envs;
+        envs.stackerCurves = stackerCurves;
+        auto& amp = envs.amp[3];
+        amp.mode = EnvelopeMode::shape;
+        amp.lengthMs = 3000.0f;
+        amp.shape.numPoints = 3;
+        amp.shape.level = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        amp.shape.pos   = { 0.0f, 0.95f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        amp.shape.curve = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        p->setEnvelopes (envs);
+        p->setTestSeed (31);
+        p->prepareToPlay (sr, blockSize);
+        const auto out = renderNotes (*p, sr, blockSize, 2.6, { 0.0 }, 127);
+        double e = 0.0;
+        const int a = (int) (0.1 * sr), b = (int) (2.5 * sr);
+        for (int i = a; i < b; ++i)
+            e += (double) out.getSample (0, i) * out.getSample (0, i);
+        return 10.0 * std::log10 (e / (b - a) + 1.0e-30);
+    };
+    const double on = level (true, 1, 2000.0f) - level (true, 0, 16000.0f);
+    const double off = level (false, 1, 2000.0f) - level (false, 0, 16000.0f);
+    const double lowOn = level (true, 0, 2000.0f), lowOff = level (false, 0, 2000.0f);
+    const double highOn = level (true, 2, 2000.0f), highOff = level (false, 2, 2000.0f);
+    const double lowHighOn = lowOn - highOn, lowHighOff = lowOff - highOff;
+    check (std::abs (on - off + 1.05) < 0.2 && std::abs (lowHighOn - lowHighOff) < 1.0e-6,
+           "calibration noise filter: the band pass is " + juce::String (on - off, 2)
+               + " dB against the old one (Q 0.7071 instead of 0.9); low and high pass unchanged");
+
+    // Import: noise frequency, the limit of the tone control, and the Q of the layer filters.
+    const auto folder = outDir.getChildFile ("calibration");
+    folder.createDirectory();
+    auto import = [&] (const juce::String& name, const juce::String& attributes, std::vector<ds::ImportNote>& notes)
+    {
+        const auto file = folder.getChildFile (name + ".sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker " + attributes + "/>\n");
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        if (! p->importStackerPreset (file, notes))
+            return std::unique_ptr<DrumStaplerProcessor>();
+        return p;
+    };
+    auto value = [] (DrumStaplerProcessor& p, const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+    auto limitNote = [] (const std::vector<ds::ImportNote>& notes)
+    {
+        for (const auto& n : notes)
+            if (n.text.contains ("noise filter frequency is limited"))
+                return true;
+        return false;
+    };
+    auto noise = [] (const juce::String& freq, const juce::String& mode)
+    {
+        return "SynthNoiseActive=\"1\" SynthNoiseAmp=\"1\" SynthNoiseFilterMode=\"" + mode + "\" SynthNoiseFilterFreq=\"" + freq + "\" ";
+    };
+    std::vector<ds::ImportNote> n1, n2, n3, n4;
+    auto p1 = import ("Noise 0603", noise ("0.603", "0.3333333"), n1);
+    auto p2 = import ("Noise 01", noise ("0.1", "0.3333333"), n2);
+    auto p3 = import ("Noise 01 off", noise ("0.1", "0"), n3);
+    check (p1 != nullptr && p2 != nullptr && p3 != nullptr
+               && std::abs (value (*p1, ids::synNoiseTone) - 2000.62f) < 1.0f && ! limitNote (n1)
+               && std::abs (value (*p2, ids::synNoiseTone) - 200.0f) < 0.5f && limitNote (n2) && ! limitNote (n3)
+               && std::abs (value (*p3, ids::synNoiseTone) - 16000.0f) < 0.5f,
+           "calibration noise filter: import 0.603 = " + juce::String (p1 != nullptr ? value (*p1, ids::synNoiseTone) : 0.0f, 1)
+               + " Hz; 0.1 is limited to 200 Hz with a note; filter off stays at 16 kHz without it");
+
+    const juce::String layer = "SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" MixerFader1=\"0.76\" FilterBandSwitch1=\"1\" "
+                               "FilterBandLoQ1=\"0.5\" FilterBandHiQ1=\"0.75\" ";
+    auto p5 = import ("Slope Rez", layer + "FilterBandSlope1=\"1\"", n4);
+    auto p6 = import ("Slope 12", layer + "FilterBandSlope1=\"0\"", n4);
+    auto p7 = import ("Slope 48", layer + "FilterBandSlope1=\"0.6666667\"", n4);
+    const float q0 = sc::filterResonanceQ (0.0f);
+    check (p5 != nullptr && p6 != nullptr && p7 != nullptr
+               && std::abs (value (*p5, channelId (0, ids::lowRes)) - sc::filterResonanceQ (0.5f)) < 0.01f
+               && std::abs (value (*p5, channelId (0, ids::highRes)) - std::min (sc::filterResonanceQ (0.75f), 10.0f)) < 0.01f
+               && std::abs (value (*p6, channelId (0, ids::lowRes)) - q0) < 0.01f && std::abs (value (*p6, channelId (0, ids::highRes)) - q0) < 0.01f
+               && std::abs (value (*p7, channelId (0, ids::lowRes)) - q0) < 0.01f && std::abs (value (*p7, channelId (0, ids::highRes)) - q0) < 0.01f,
+           "calibration noise filter: the Q of the layer filters is imported only with the type Rez");
 }
 
 void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stackerFolder, const juce::String& samplePath)
@@ -5961,6 +6073,7 @@ int main (int argc, char* argv[])
     testCalibrationSynthAmp();
     testCalibrationSynthDrive();
     testCalibrationSynthLevels();
+    testCalibrationNoiseFilter (outDir);
 
     // 10. Editor screenshot
     {

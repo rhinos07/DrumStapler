@@ -214,7 +214,18 @@ inline bool isSynthWaveMorph (float x)
 }
 
 // VERIFIED. Noise filter of the synth: the steps 0 to 3 are Off, LP, HP, BP (menu of Stacker 1.0.1
-// and N2 to N4). The frequency and the resonance of the noise filter stay ESTIMATE.
+// and N2 to N4). Off is no filter (NF12). The resonance of the noise filter is not converted yet.
+// VERIFIED (101 displayed values, NG2 to NG5 and NF1 to NF5): frequency 20 + 21980 S(x, 6) Hz; -3 dB there
+// with Q 0, at every sample rate.
+inline float noiseFilterHz (float x) { return 20.0f + 21980.0f * expShape (clamp01 (x), 6.0f); }
+
+// VERIFIED (NF6): with Q 0 the noise filter is a state variable filter with Q 0.7071; its band pass is not
+// normalised (-3 dB in the centre), as the band pass of juce::dsp::StateVariableTPTFilter with this Q.
+constexpr float noiseFilterQ = 0.7071f;
+
+// VERIFIED (FT7, FT8, FQ1 to FQ4): the Q of the layer filters acts only with the type Rez ('FilterBandSlope'
+// 1). The types 12, 24 and 48 dB are Butterworth stages; 12 dB is the same as Rez with Q 0 (FT1, FT4).
+inline bool filterSlopeIsRez (float slope) { return std::lround (clamp01 (slope) * 3.0f) == 3; }
 inline int noiseFilterStep (float x) { return std::clamp ((int) std::lround (clamp01 (x) * 3.0f), 0, 3); }
 
 // Index of noiseModeNames() (low pass, band pass, high pass) for a step. Off has no index: the import

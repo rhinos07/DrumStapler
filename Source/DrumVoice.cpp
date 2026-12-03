@@ -155,7 +155,8 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
                                : y.setup.noiseMode == 2 ? juce::dsp::StateVariableTPTFilterType::highpass
                                                         : juce::dsp::StateVariableTPTFilterType::bandpass);
         y.noiseFilter.setCutoffFrequency (juce::jlimit (20.0f, nyquistLimit, y.setup.noiseTone));
-        y.noiseFilter.setResonance (y.setup.noiseMode == 1 ? 0.9f : 0.707f);
+        // With the switch the band pass has the Q of Stacker (-3 dB in the centre); before, it was wider.
+        y.noiseFilter.setResonance (y.setup.noiseMode == 1 ? (y.setup.stackerCurves ? stacker::noiseFilterQ : 0.9f) : 0.707f);
         y.filter.start (y.setup.filter, sampleRate);
         y.fx.start (y.setup.fx, sampleRate);
         active = true;
