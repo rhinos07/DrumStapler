@@ -42,6 +42,9 @@ Other functions:
 - The sample library folder is kept for all instances.
   When a project is opened on another computer and a sample path does not exist,
   DrumStapler searches the library folder for a file with the same name.
+- The EQ of each layer has a gain of ±15.6 dB and a Q of 0.03 to 8 (before: ±12 dB, 0.25 to 8), as in Stacker.
+  Presets and projects keep their EQ values. Host automation of EQ gain or Q that was written with an older
+  version now gives other values, because the host stores the position within the range.
 - In the DAW, the parameters keep their former names, so that existing automation keeps working
   (for example *Scatter Time* is HUMANIZE Time, *Pump Duck* is Ducking).
 
@@ -55,23 +58,36 @@ DrumStapler can load Sample Magic Stacker presets (`.sk`).
 2. In PRESETS, select the source **Stacker**. Double-click a preset to load it.
 3. Use **Save** to keep the result as a DrumStapler preset.
 
-The import is an **approximation**. Stacker does not document its value ranges, so the conversion uses estimates:
+The import is an **approximation**. Stacker does not document its value ranges; most of them were measured on the
+original (Stacker 1.0.1), the rest are estimates:
 
 | Converted | Not converted |
 |---|---|
 | Samples and impulse response (also found by file name in the library and Stacker folders) | Digitize, Zero Flanger, Mod Shift and the Clip Filter option |
-| Mixer fader, mute, solo, master fader (limited to 0 dB) | Stereo tools |
+| Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | Stereo tools |
 | Filter on/off, low cut, high cut, resonance | Filter slope |
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer | Sample end point, loop mode, normalise, gate mode |
-| Amp and pitch envelopes with up to 8 points, curves and length | Envelope warp; Hz mode of the pitch envelope (read as semitones) |
+| Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
 | Synth: oscillator and noise on/off, transpose, nearest waveform, drive, click, noise level, filter type and frequency | Mixed waveforms, oscillator level, noise colour, width, filter resonance and own envelope |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
 | Scatter positions (as time offsets) | Scatter tempo sync; global length, tune and width |
 | Delay and impulse: the highest send level (used for all layers), delay time and low pass, impulse size and damping (approximate) | Send levels per layer, other delay settings, impulse high pass, tune, start, end, reverse and width |
 
-Most conversions of values (for example frequencies, resonance, levels and tuning) are still estimates.
-A preset without notes can also sound different from Stacker.
+Measured and converted: frequency and resonance of the low and high cut, EQ frequency, gain and Q, channel and
+master fader, scatter range, macro sources and the amount of tune macros, noise filter type, envelope warp and
+curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
+macros on the low and high cut, and the drive of the synth (it acts only while the amp envelope is high; the noise
+does not go through it). Still estimated: the Clip Filter, noise frequency and level, oscillator level,
+click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different
+from Stacker.
+
+An imported sound uses the curves of Stacker: the amp envelope fades as in the original and ends at its
+last point, the pitch envelope of a sample layer runs straight in playback speed, and the pitch envelope of the
+synth sets the frequency directly. Velocity follows the measured curve of Stacker, and a macro on the low or high
+cut moves the position of the control, as in Stacker. The sound keeps this when you edit it and save it as a DrumStapler preset;
+other presets and new sounds use the curves of DrumStapler as before. There is no control for it.
+Older versions of DrumStapler do not know it: a sound imported with this version sounds different there.
 
 After an import, the line below the preset name shows the import status: `Stacker import · N notes`, or
 `Stacker import · approximate` without notes. A click lists the notes by channel, each as *not converted*,

@@ -1,11 +1,14 @@
 #pragma once
 
+#include "CurveShape.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 // Conversion of the normalised values (0..1) in Stacker presets to physical units.
-// This is the only place for these conversions. Each function states if it is VERIFIED
-// (matches values that the original displays) or an ESTIMATE (to replace when measured).
+// This is the only place for these conversions. Each function states if it is VERIFIED (and for what)
+// or an ESTIMATE. The measurements of Stacker 1.0.1 are in stacker-messung/MESSPLAN.md; the work
+// order for them is KALIBRIERUNG-AUFTRAG-MAC.md.
 namespace ds::stacker
 {
 inline float clamp01 (float x) { return std::clamp (x, 0.0f, 1.0f); }
@@ -24,24 +27,127 @@ inline int envelopePoints (float endPoint)
     return std::clamp ((int) std::lround (clamp01 (endPoint) * 7.0f) + 1, 1, 8);
 }
 
-// ESTIMATE. Level of a pitch envelope point: 0.5 = no shift, 0 and 1 = -/+ 24 semitones.
-constexpr float pitchEnvRangeSemitones = 24.0f;
-inline float pitchEnvSemitones (float level) { return (clamp01 (level) - 0.5f) * 2.0f * pitchEnvRangeSemitones; }
+// VERIFIED (pitch, 30 of 30 points and 16 random envelopes). Warp of an envelope: each position
+// (also the last one) becomes S (Time, 4 Skew). A missing 'Skew' counts as 0.5.
+inline float envelopeWarp (float time, float skew) { return expShape (clamp01 (time), 4.0f * clamp01 (skew)); }
 
-// ESTIMATE. Pitch of the synth oscillator at the root key without transpose.
+// VERIFIED. Level of a pitch envelope point of a sample layer: round (72 (Level - 0.5)) semitones,
+// -36 to +36. Stacker rounds the exact middle between two semitones in no fixed way; this does not.
+inline float samplePitchEnvSemitones (float level)
+{
+    return (float) std::lround (72.0 * ((double) clamp01 (level) - 0.5));
+}
+
+// Internal reference of the synth pitch: 'synEndFreq' of an import. The original has no fixed root
+// pitch; the pitch envelope sets the frequency directly (synthPitchEnvSemitones). Do not change.
 constexpr float synthBaseHz = 55.0f;
 
-// ESTIMATE. Transpose: 0.5 = 0, 0 and 1 = -/+ 24 semitones. The display shows that the full range
-// is below 63 semitones.
+// VERIFIED (30 of 30 points). Level of a pitch envelope point of the synth: f = 20 * 1000^Level, the
+// note below it (rounded down), plus the transpose in whole semitones, then whole Hz (rounded down).
+// Returns semitones relative to synthBaseHz without the transpose, which DrumStapler adds itself.
+inline float synthPitchEnvSemitones (float level, int tune)
+{
+    const double f = 20.0 * std::pow (1000.0, (double) clamp01 (level));
+    const double note = std::floor (69.0 + 12.0 * std::log2 (f / 440.0) + 1.0e-6) + tune;
+    const double hz = std::max (1.0, std::floor (440.0 * std::exp2 ((note - 69.0) / 12.0) + 1.0e-6));
+    return (float) (12.0 * std::log2 (hz / (double) synthBaseHz) - tune);
+}
+
+// Gain g of an amp envelope point (0..1). The table is measured on S1 (VERIFIED for these values);
+// between the values y = 0.999 g + 0.001 is interpolated in log y (ESTIMATE), and level 0 gives
+// g = 0 (ESTIMATE). Not checked for the synth (ESTIMATE).
+inline float ampEnvGain (float level)
+{
+    static constexpr std::array<double, 16> lv { 0.0, 0.02, 0.05, 0.10, 0.20, 0.25, 0.30, 0.40,
+                                                 0.50, 0.60, 0.70, 0.75, 0.80, 0.90, 0.95, 1.0 };
+    static constexpr std::array<double, 16> g  { 0.0, 0.000382, 0.001208, 0.003613, 0.016028, 0.029115, 0.049460, 0.120295,
+                                                 0.239669, 0.402273, 0.584919, 0.674289, 0.757849, 0.898903, 0.954428, 1.0 };
+    const double x = (double) clamp01 (level);
+    for (size_t i = 1; i < lv.size(); ++i)
+    {
+        if (x <= lv[i])
+        {
+            const double t = (x - lv[i - 1]) / (lv[i] - lv[i - 1]);
+            const double ya = 0.999 * g[i - 1] + 0.001, yb = 0.999 * g[i] + 0.001;
+            const double y = ya * std::pow (yb / ya, t);
+            return (float) std::clamp ((y - 0.001) / 0.999, 0.0, 1.0);
+        }
+    }
+    return 1.0f;
+}
+
+// VERIFIED. Transpose: 0.5 = 0, 0 and 1 = -/+ 24 semitones. Shown for S1 to S3 and SY (0.558 gives
+// 2.78, the display rounds to 3); measured as audio for the synth (110 and 1760 Hz).
 inline float transposeSemitones (float x) { return (clamp01 (x) - 0.5f) * 48.0f; }
 
-// ESTIMATE. Logarithmic frequency: 0 -> 20 Hz, 1 -> 20 kHz.
+// ESTIMATE. Logarithmic frequency: 0 -> 20 Hz, 1 -> 20 kHz. Still used for the Clip Filter cutoff,
+// the noise filter and the delay low pass, which are not measured or not released yet.
 inline float frequencyHz (float x) { return 20.0f * std::pow (1000.0f, clamp01 (x)); }
 
-// ESTIMATE. Resonance: 0 -> Q 0.707 (no peak), 1 -> Q 8.
+// ESTIMATE. Resonance: 0 -> Q 0.707 (no peak), 1 -> Q 8. Still used for the Clip Filter.
 inline float resonanceQ (float x) { return 0.707f + clamp01 (x) * 7.3f; }
 
-// ESTIMATE. Mixer fader: 0.76 is the Stacker default and taken as 0 dB; 1.0 = +6 dB.
+// VERIFIED. Frequency of the layer filters (LowCut and HighCut): 20 + 19980 S(x, 6) Hz.
+// 101 displayed values for each control on S1; with type Rez the -3 dB point is within 0.4 %.
+inline float filterFrequencyHz (float x) { return 20.0f + 19980.0f * expShape (clamp01 (x), 6.0f); }
+
+// The inverse of filterFrequencyHz: the control position 0..1 of a frequency (limited to 20 Hz .. 20 kHz).
+inline double filterFrequencyPosition (double hz)
+{
+    const double f = std::clamp (hz, 20.0, 20000.0);
+    return std::clamp (std::log1p ((f - 20.0) / 19980.0 * std::expm1 (6.0)) / 6.0, 0.0, 1.0);
+}
+
+// A macro on LowCut or HighCut moves the stored control position, not the frequency: position + shift,
+// limited to 0..1, then filterFrequencyHz. Without a shift the frequency stays exactly as it is.
+// VERIFIED for LowCut (8 random values, UNI and BI, within 0.14 %, and the lower end); ESTIMATE for HighCut.
+// Several slots on the same target are not measured; their shifts are added.
+inline float modulatedFilterHz (float hz, float shift)
+{
+    const float f = std::clamp (hz, 20.0f, 20000.0f);
+    if (shift == 0.0f)
+        return f;
+    return filterFrequencyHz ((float) std::clamp (filterFrequencyPosition (f) + (double) shift, 0.0, 1.0));
+}
+
+// VERIFIED for S1 and the synth oscillator (20 values each, 0.0000 dB): velocity curve of Stacker,
+// 0.001 + 0.999 S(v, 2) with v = velocity / 127. ESTIMATE for the noise and with the velocity switch off.
+// DrumStapler mixes it with the velocity amount: gain = 1 - amount (1 - curve).
+inline float velocityCurve (float v) { return (float) (0.001 + 0.999 * expShape ((double) clamp01 (v), 2.0)); }
+
+// Resonance of the layer filters: Q 0.7071 + 49.2929 S(x, 6).
+// VERIFIED for LowCut with type Rez (7 positions, Q 0.707 to 50). ESTIMATE for HighCut (only 0.5 measured).
+inline float filterResonanceQ (float x) { return 0.7071f + 49.2929f * expShape (clamp01 (x), 6.0f); }
+
+// VERIFIED. Frequency of the EQ bands: 20 + 21980 S(x, 6) Hz. 101 displayed values for both bands on S1.
+inline float eqFrequencyHz (float x) { return 20.0f + 21980.0f * expShape (clamp01 (x), 6.0f); }
+
+// VERIFIED. Channel fader: straight lines in dB between the points below. 97 displayed values from
+// 0.04 on S1 and SY, 3 audio measurements on S1. Below 0.04 Stacker falls to -200 dB; DrumStapler
+// treats -60 dB as silent, so 0 to 0.04 give -60 dB.
+inline float channelFaderDb (float x)
+{
+    static constexpr std::array<float, 7> pos { 0.04f, 0.16f, 0.28f, 0.4f, 0.52f, 0.76f, 1.0f };
+    static constexpr std::array<float, 7> db  { -60.0f, -40.0f, -30.0f, -20.0f, -10.0f, 0.0f, 10.0f };
+    x = clamp01 (x);
+    if (x <= pos[0])
+        return db[0];
+    for (size_t i = 1; i < pos.size(); ++i)
+        if (x <= pos[i])
+            return db[i - 1] + (db[i] - db[i - 1]) * (x - pos[i - 1]) / (pos[i] - pos[i - 1]);
+    return db.back();
+}
+
+// VERIFIED. Master fader: gain = S(x, 4); the maximum is 0 dB and 0.76 gives -8.60 dB. 101 displayed
+// values and 2 audio measurements. 0 gives -200 dB (the import limits it to the range of the control).
+inline float masterFaderDb (float x)
+{
+    const double gain = expShape ((double) clamp01 (x), 4.0);
+    return gain > 1.0e-10 ? (float) (20.0 * std::log10 (gain)) : -200.0f;
+}
+
+// ESTIMATE. Still used for the return faders 5 and 6, which are not read out yet.
+// Mixer fader: 0.76 is the Stacker default and taken as 0 dB; 1.0 = +6 dB.
 inline float faderDb (float x)
 {
     constexpr float unity = 0.76f;
@@ -52,19 +158,32 @@ inline float faderDb (float x)
     return std::max (-60.0f, 40.0f * std::log10 (x / unity));
 }
 
-// VERIFIED. EQ gain: +/-12 dB (manual), 0.5 = 0 dB.
-inline float eqGainDb (float x) { return (clamp01 (x) - 0.5f) * 24.0f; }
+// EQ gain: d = 2x - 1; factor 1 + 5d for d >= 0, else 1 + 5d / 6; dB = 20 log10 (factor). So +/-15.56 dB
+// with a bend in the centre; the manual says 12 dB (wrong). VERIFIED for peak (band 1 with 12 positions,
+// band 2 only the maximum); for high shelf only the maximum. ESTIMATE for low shelf (the same formula).
+inline float eqGainDb (float x)
+{
+    const double d = 2.0 * (double) clamp01 (x) - 1.0;
+    const double factor = d >= 0.0 ? 1.0 + 5.0 * d : 1.0 + 5.0 * d / 6.0;
+    return (float) (20.0 * std::log10 (factor));
+}
 
-// ESTIMATE. EQ Q: 0.25 .. 4, 0.5 = 1.
-inline float eqQ (float x) { return 0.25f * std::pow (16.0f, clamp01 (x)); }
+// EQ Q of the peak: bandwidth B = 10 - 9.75 x octaves, Q = 1 / (2 sinh (ln 2 / 2 * B)).
+// VERIFIED within about 0.3 % at 1062 Hz with 5 positions (measured 0.0312, 0.0730, 0.1740, 0.4655,
+// 5.746). The shelves keep their fixed slope (Q 0.707); their form is not measured.
+inline float eqQ (float x)
+{
+    const double octaves = 10.0 - 9.75 * (double) clamp01 (x);
+    return (float) (1.0 / (2.0 * std::sinh (std::log (2.0) / 2.0 * octaves)));
+}
 
-// ESTIMATE. EQ type: 3 steps in the order low shelf, high shelf, peak (2 is the Stacker default).
+// VERIFIED. EQ type: 3 steps in the order low shelf, high shelf, peak (2 is the Stacker default).
+// Menu of Stacker 1.0.1; Q8 raises the lows, Q9 the highs.
 inline int eqMode (float x) { return std::clamp ((int) std::lround (clamp01 (x) * 2.0f), 0, 2); }
 
 // Filter of the Clip Filter: 4 steps. The result is a ClipFilterMode (off, low, band, high pass).
-// VERIFIED. Step 2 is high pass: "Stacker Kick STK 14" stores 0.6667 and Stacker shows "HP".
-// ESTIMATE. Step 0 is "off" (the value of 90 % of the factory presets), step 1 is low pass and
-// step 3 is band pass, the type that is left. The manual names only three filter types.
+// VERIFIED. Off, LP, HP, BP are the steps 0 to 3: menu of Stacker 1.0.1, and measured with the model
+// Drive at drive 0 (RBJ filters of second order, 7 settings each).
 inline int clipFilterMode (float x)
 {
     const int step = (int) std::lround (clamp01 (x) * 3.0f);
@@ -76,7 +195,7 @@ inline int clipFilterMode (float x)
 inline int clipModel (float x) { return std::clamp ((int) (clamp01 (x) * 2.999f), 0, 2); }
 
 // Waveform of the synth. The result is an index of waveNames() (sine, triangle, soft square).
-// VERIFIED. Order on the Stacker control: triangle (left), sine (centre), square (right).
+// VERIFIED for the three positions: triangle (left), sine (centre), square (right) (W1 to W5).
 // ESTIMATE. The stored value is the position of the control. Stacker morphs between the shapes;
 // the nearest one is used here, and the soft square only comes close to the square of Stacker.
 inline int synthWave (float x)
@@ -94,20 +213,29 @@ inline bool isSynthWaveMorph (float x)
     return std::abs (position - std::round (position)) * 0.5f > 0.0205f;
 }
 
-// ESTIMATE. Noise filter of the synth: 4 steps, taken as low pass, band pass, high pass; the 4th
-// step is read as band pass.
+// VERIFIED. Noise filter of the synth: the steps 0 to 3 are Off, LP, HP, BP (menu of Stacker 1.0.1
+// and N2 to N4). The frequency and the resonance of the noise filter stay ESTIMATE.
+inline int noiseFilterStep (float x) { return std::clamp ((int) std::lround (clamp01 (x) * 3.0f), 0, 3); }
+
+// Index of noiseModeNames() (low pass, band pass, high pass) for a step. Off has no index: the import
+// uses low pass with the highest tone and gives a note.
 inline int noiseFilterMode (float x)
 {
-    const int step = (int) std::lround (clamp01 (x) * 3.0f);
-    return step == 3 ? 1 : step;
+    switch (noiseFilterStep (x))
+    {
+        case 2:  return 2;      // HP
+        case 3:  return 1;      // BP
+        default: return 0;      // LP, and Off (approximated)
+    }
 }
 
 // Modulation matrix.
-// VERIFIED by the macro names of the factory presets: 'Source' 0.4 / 0.5 / 0.6 / 0.7 are the macros 1-4.
+// VERIFIED. The source number is round (Source * 10); 4 to 7 are the macros 1 to 4. Stacker 1.0.1
+// does not convert older values (shown with Default.sk). Other sources give -1.
 inline int modMacroIndex (float source)
 {
-    const int s = (int) std::lround (clamp01 (source) * 30.0f);
-    return (s == 12 || s == 15 || s == 18 || s == 21) ? (s - 12) / 3 : -1;
+    const int s = (int) std::lround (clamp01 (source) * 10.0f);
+    return s >= 4 && s <= 7 ? s - 4 : -1;
 }
 
 // Target number ('Target' * 27) and channel ('Layer' * 5; 3 = synth).
@@ -117,6 +245,42 @@ inline int modChannel (float layer) { return (int) std::lround (clamp01 (layer) 
 // ESTIMATE. 'Depth' 0.5 = none; 0 and 1 = the full range of the parameter down and up.
 inline float modAmount (float depth) { return (clamp01 (depth) - 0.5f) * 2.0f; }
 
-// ESTIMATE. Scatter: 'ScatterTimeRange' * 100 ms is the time of position 1.
-inline float scatterRangeMs (float timeRange) { return clamp01 (timeRange) * 100.0f; }
+// Stacker moves the tune by 24 semitones x depth x macro (VERIFIED for S1, also with 8 random values;
+// ESTIMATE for S2, S3 and the synth). In DrumStapler, amount 1 on ModTarget::tune is 48 semitones,
+// so the import halves the amount for this target.
+constexpr float modTuneAmountScale = 0.5f;
+
+// VERIFIED. Scatter time range: 10 + 990 S(x, 4.5); 6 displayed values (the unit is not shown, the
+// manual says 1,000 ms). The default 0.378664 gives 60 ms. ESTIMATE: the offset of a layer is
+// 'ScatterPos' x this range.
+inline float scatterRangeMs (float timeRange) { return 10.0f + 990.0f * expShape (clamp01 (timeRange), 4.5f); }
+
+// Drive of the synth (measured on DR1 to DR5, 440 Hz, see phase0/cal-step6/README.md). Order in Stacker:
+// oscillator + click -> amp envelope -> drive -> SynthAmp -> fader; the noise does not go through it.
+// The drive is a waveshaper on k x, with x in full scale (oscillator 1 at envelope 1) and
+// k = max (1, K u), u = the gain of the synth amp envelope. So the drive does nothing while K u <= 1.
+// K: VERIFIED for drive 0.25 / 0.5 / 0.75 / 1, straight between them and to K = 1 at drive 0 (ESTIMATE).
+inline float synthDrivePreGain (float drive)
+{
+    static constexpr std::array<float, 5> k { 1.0f, 1.79f, 2.87f, 3.53f, 3.93f };
+    const float x = clamp01 (drive) * 4.0f;
+    const int i = std::min (3, (int) x);
+    return k[(size_t) i] + (k[(size_t) i + 1] - k[(size_t) i]) * (x - (float) i);
+}
+
+// The waveshaper: odd, table in steps of 0.1 from 0 to 4 (VERIFIED, all four drive values on one curve,
+// RMS error 0.003 of full scale), straight between the values. Above 4 it holds the last value (ESTIMATE).
+inline float synthDriveShape (float v)
+{
+    static constexpr std::array<float, 41> y {
+        0.0000f, 0.0999f, 0.1985f, 0.2944f, 0.3859f, 0.4717f, 0.5516f, 0.6250f, 0.6913f, 0.7503f,
+        0.8021f, 0.8468f, 0.8848f, 0.9166f, 0.9424f, 0.9630f, 0.9788f, 0.9903f, 0.9979f, 1.0022f,
+        1.0036f, 1.0025f, 0.9993f, 0.9941f, 0.9873f, 0.9793f, 0.9706f, 0.9604f, 0.9496f, 0.9390f,
+        0.9267f, 0.9150f, 0.9031f, 0.8893f, 0.8783f, 0.8635f, 0.8539f, 0.8390f, 0.8294f, 0.8123f,
+        0.7990f };
+    const float a = std::min (std::abs (v), 4.0f) * 10.0f;
+    const int i = std::min (39, (int) a);
+    const float out = y[(size_t) i] + (y[(size_t) i + 1] - y[(size_t) i]) * (a - (float) i);
+    return v < 0.0f ? -out : out;
+}
 } // namespace ds::stacker

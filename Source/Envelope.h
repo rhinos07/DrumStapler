@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CurveShape.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -61,6 +62,86 @@ struct EnvelopeShape
         }
         return level[(size_t) last];
     }
+
+    //--- Curves of Stacker (switch 'stackerCurves' of the sound, see KALIBRIERUNG-AUFTRAG-MAC.md step 3)
+
+    // VERIFIED (pitch envelopes): the line of a segment is S (u, 16 (curve - 0.5)).
+    static double stackerSegment (float u, float c) noexcept
+    {
+        return expShape ((double) u, 16.0 * ((double) c - 0.5));
+    }
+
+    // Segment that contains 'phase' and the share 'u' within it.
+    // -1: at the start or with only one point (the level of the first point holds).
+    // numPoints - 1: after the last point.
+    int locate (float phase, float& u) const noexcept
+    {
+        u = 0.0f;
+        const int last = numPoints - 1;
+        if (phase <= 0.0f || last <= 0)
+            return -1;
+        for (int i = 0; i < last; ++i)
+        {
+            const float end = pos[(size_t) i + 1];
+            if (phase < end)
+            {
+                const float start = pos[(size_t) i];
+                u = (phase - start) / (end - start);   // end > start because phase >= start
+                return i;
+            }
+        }
+        return last;
+    }
+
+    // Amp envelope of Stacker (ESTIMATE, matches the measurements within 0.2 dB from level 1 to the end).
+    // The levels are gains g (0..1). Between two points y = 0.999 g + 0.001 changes geometrically along
+    // the segment line. With more than one point the last point is always 0, whatever level it stores.
+    float stackerGainAt (float phase) const noexcept
+    {
+        float u = 0.0f;
+        const int i = locate (phase, u);
+        const int last = numPoints - 1;
+        if (i < 0)
+            return level[0];
+        if (i >= last)
+            return 0.0f;
+        auto y = [this, last] (int k)
+        {
+            const double g = k == last ? 0.0 : std::clamp ((double) level[(size_t) k], 0.0, 1.0);
+            return 0.999 * g + 0.001;
+        };
+        const double ya = y (i), yb = y (i + 1);
+        const double value = ya * std::pow (yb / ya, stackerSegment (u, curve[(size_t) i]));
+        return (float) std::max (0.0, (value - 0.001) / 0.999);
+    }
+
+    // Pitch envelope of the sample layers in Stacker (VERIFIED): the levels are semitones, the line
+    // is straight in playback speed. Returns the factor of the playback speed.
+    double stackerSpeedAt (float phase) const noexcept
+    {
+        float u = 0.0f;
+        const int i = locate (phase, u);
+        if (i < 0)
+            return std::exp2 ((double) level[0] / 12.0);
+        if (i >= numPoints - 1)
+            return std::exp2 ((double) level[(size_t) i] / 12.0);
+        const double a = std::exp2 ((double) level[(size_t) i] / 12.0);
+        const double b = std::exp2 ((double) level[(size_t) i + 1] / 12.0);
+        return a + (b - a) * stackerSegment (u, curve[(size_t) i]);
+    }
+
+    // Pitch envelope of the synth in Stacker (VERIFIED): the line is straight in semitones.
+    float stackerSemitonesAt (float phase) const noexcept
+    {
+        float u = 0.0f;
+        const int i = locate (phase, u);
+        if (i < 0)
+            return level[0];
+        if (i >= numPoints - 1)
+            return level[(size_t) i];
+        const double a = level[(size_t) i], b = level[(size_t) i + 1];
+        return (float) (a + (b - a) * stackerSegment (u, curve[(size_t) i]));
+    }
 };
 
 // How a layer uses an envelope.
@@ -110,6 +191,10 @@ struct EnvelopeSet
     static constexpr int numEnvChannels = 4;
     std::array<LayerEnvelope, numEnvChannels> amp;
     std::array<LayerEnvelope, numEnvChannels> pitch;
+
+    // The envelopes use the curves of Stacker (stackerGainAt, stackerSpeedAt, stackerSemitonesAt)
+    // instead of valueAt. On after a Stacker import; off in new sounds and in states without it.
+    bool stackerCurves = false;
 
     EnvelopeSet() noexcept { sanitiseModes(); }
 

@@ -11,7 +11,8 @@ void EqBand::set (const EqBandSetup& setup, double sampleRate) noexcept
         return;
 
     const double freq = juce::jlimit (20.0, sampleRate * 0.45, (double) setup.freq);
-    const double q = juce::jlimit (0.1, 20.0, (double) setup.q);
+    // Stacker's peak EQ goes down to Q 0.03 (10 octaves); the lowest value of the control is 0.03.
+    const double q = juce::jlimit (0.02, 20.0, (double) setup.q);
     const double a = std::pow (10.0, (double) setup.gainDb / 40.0);
     const double w = juce::MathConstants<double>::twoPi * freq / sampleRate;
     const double cosW = std::cos (w), sinW = std::sin (w);

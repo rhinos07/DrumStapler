@@ -73,12 +73,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addBool   (layout, channelId (ch, ids::eqOn),    n + "EQ On", false);
         addChoice (layout, channelId (ch, ids::eq1Mode), n + "EQ 1 Type", eqModeNames(), 0);
         addFloat  (layout, channelId (ch, ids::eq1Freq), n + "EQ 1 Freq", skewed (20.0f, 20000.0f, 640.0f), 100.0f, "Hz");
-        addFloat  (layout, channelId (ch, ids::eq1Gain), n + "EQ 1 Gain", Range (-12.0f, 12.0f, 0.1f), 0.0f, "dB");
-        addFloat  (layout, channelId (ch, ids::eq1Q),    n + "EQ 1 Q", skewed (0.25f, 8.0f, 1.0f), 1.0f);
+        // EQ gain and Q cover the range of Stacker (calibration, decision E1): +/-15.6 dB in steps of 0.01 dB,
+        // Q from 0.03. Defaults, the upper end of Q and its centre 1 stay the same.
+        addFloat  (layout, channelId (ch, ids::eq1Gain), n + "EQ 1 Gain", Range (-15.6f, 15.6f, 0.01f), 0.0f, "dB");
+        addFloat  (layout, channelId (ch, ids::eq1Q),    n + "EQ 1 Q", skewed (0.03f, 8.0f, 1.0f), 1.0f);
         addChoice (layout, channelId (ch, ids::eq2Mode), n + "EQ 2 Type", eqModeNames(), 1);
         addFloat  (layout, channelId (ch, ids::eq2Freq), n + "EQ 2 Freq", skewed (20.0f, 20000.0f, 640.0f), 5000.0f, "Hz");
-        addFloat  (layout, channelId (ch, ids::eq2Gain), n + "EQ 2 Gain", Range (-12.0f, 12.0f, 0.1f), 0.0f, "dB");
-        addFloat  (layout, channelId (ch, ids::eq2Q),    n + "EQ 2 Q", skewed (0.25f, 8.0f, 1.0f), 1.0f);
+        addFloat  (layout, channelId (ch, ids::eq2Gain), n + "EQ 2 Gain", Range (-15.6f, 15.6f, 0.01f), 0.0f, "dB");
+        addFloat  (layout, channelId (ch, ids::eq2Q),    n + "EQ 2 Q", skewed (0.03f, 8.0f, 1.0f), 1.0f);
 
         addBool   (layout, channelId (ch, ids::clipOn),         n + "Clip On", false);
         addFloat  (layout, channelId (ch, ids::clipDrive),      n + "Clip Drive", Range (0.0f, 1.0f, 0.01f), 0.0f);

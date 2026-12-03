@@ -15,7 +15,13 @@ class EnvelopeGraph : public juce::Component
 public:
     EnvelopeGraph();
 
-    void setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour colour);
+    // 'stackerCurves' and 'synth': the line shows the curves of Stacker (EnvelopeSet::stackerCurves),
+    // as the sound uses them.
+    void setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour colour,
+                      bool stackerCurves = false, bool synth = false);
+    // Value of the line at 'phase' in the unit of the levels (gain or semitones).
+    float lineValueAt (float phase) const;
+    float getLevelMax() const { return levelMax(); }
     const LayerEnvelope& getEnvelope() const noexcept { return env; }
     bool isDragging() const noexcept { return dragPoint >= 0 || dragSegment >= 0; }
 
@@ -46,6 +52,8 @@ private:
 
     LayerEnvelope env;
     bool pitch = false;
+    bool stacker = false, synthEnvelope = false;
+    float dragLevelMax = 0.0f;        // range while a point is dragged (it must not change then)
     juce::Colour colour { juce::Colours::white };
     int dragPoint = -1, dragSegment = -1, hoverPoint = -1;
     float dragStartCurve = 0.5f;
