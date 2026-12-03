@@ -350,9 +350,17 @@ void ChannelFxPage::resized()
 
 //==============================================================================
 ChannelModPage::ChannelModPage (DrumStaplerProcessor& p, int ch)
-    : flanger (p, "FLANGER", channelColour (ch), 7, channelId (ch, ids::flOn)),
+    : digitize (p, "DIGITIZE", channelColour (ch), 2, channelId (ch, ids::dgOn)),
+      flanger (p, "FLANGER", channelColour (ch), 7, channelId (ch, ids::flOn)),
       modShift (p, "MOD SHIFT", channelColour (ch), 3, channelId (ch, ids::msOn))
 {
+    // In the order of the chain: Digitize (first of all inserts), Flanger, Mod Shift.
+    digitize.addKnob (channelId (ch, ids::dgBits), "Bits");
+    digitize.addKnob (channelId (ch, ids::dgRate), "Rate");
+    digitize.addKnob (channelId (ch, ids::dgNoise), "Noise");
+    digitize.addKnob (channelId (ch, ids::dgMix), "Mix");
+    addAndMakeVisible (digitize);
+
     flanger.addChoice (channelId (ch, ids::flMode), "Mode", flangerModeNames());
     flanger.addKnob (channelId (ch, ids::flDelay), "Delay");
     flanger.addKnob (channelId (ch, ids::flDepth), "Depth");
@@ -379,8 +387,11 @@ ChannelModPage::ChannelModPage (DrumStaplerProcessor& p, int ch)
 void ChannelModPage::resized()
 {
     auto area = getLocalBounds().reduced (10, 6);
-    // The flanger has 7 columns, Mod Shift 3: split the width in that ratio.
-    flanger.setBounds (area.removeFromLeft ((area.getWidth() - sectionGap) * 7 / 10));
+    // Digitize has 2 columns, the flanger 7, Mod Shift 3: split the width in that ratio.
+    const int columnWidth = (area.getWidth() - 2 * sectionGap) / 12;
+    digitize.setBounds (area.removeFromLeft (2 * columnWidth));
+    area.removeFromLeft (sectionGap);
+    flanger.setBounds (area.removeFromLeft (7 * columnWidth));
     area.removeFromLeft (sectionGap);
     modShift.setBounds (area);
 }
