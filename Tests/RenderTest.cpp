@@ -4927,7 +4927,7 @@ void testNoiseEnvelope (const juce::File& outDir)
         p->prepareToPlay (sr, blockSize);
         return renderNotes (*p, sr, blockSize, 3.5, { 0.0 }, 127);
     };
-    auto rms = [] (const juce::AudioBuffer<float>& b, double from, double to)
+    auto rms = [&] (const juce::AudioBuffer<float>& b, double from, double to)
     {
         double e = 0.0;
         const int a = (int) (from * sr), z = (int) (to * sr);
