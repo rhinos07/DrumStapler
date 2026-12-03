@@ -231,7 +231,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
             if (countMode)
             {
                 // VERIFIED: as in the fade mode, each pass reads the exact delay with a 4-point Catmull-Rom
-                // interpolation, so echo k is that kernel k times (taps from the delay k (whole - 1) to k (whole + 2)).
+                // interpolation, so echo k is that kernel k times (taps from the delay k (whole - 1) to k (whole + 2); taps
+                // below 1e-7 of the peak are left out).
                 const float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
                 const int whole = (int) delaySamples;
                 if (delaySamples != countKernelDelay)
@@ -251,6 +252,21 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
                             for (int m = 0; m < 4; ++m)
                                 next[j + m] += prev[j] * h[m];
                     }
+                    // The outer taps of the higher echoes are tiny; only those above 1e-7 of the peak are read.
+                    for (int k = 1; k <= maxDelayEchoes; ++k)
+                    {
+                        const float* kernel = countKernels.data() + countKernelStart (k);
+                        const int len = 3 * k + 1;
+                        float peak = 0.0f;
+                        for (int j = 0; j < len; ++j)
+                            peak = std::max (peak, std::abs (kernel[j]));
+                        int lo = 0, hi = len - 1;
+                        while (lo < hi && std::abs (kernel[lo]) < 1.0e-7f * peak)
+                            ++lo;
+                        while (hi > lo && std::abs (kernel[hi]) < 1.0e-7f * peak)
+                            --hi;
+                        countKernelRange[(size_t) k] = { lo, hi };
+                    }
                 }
                 if (history != nullptr)
                 {
@@ -266,7 +282,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
                         float eL = 0.0f, eR = 0.0f;
                         const float* kernel = countKernels.data() + countKernelStart (k);
                         const int first = k * (whole - 1);
-                        for (int j = 0; j <= 3 * k && first + j < limit; ++j)
+                        const auto [lo, hi] = countKernelRange[(size_t) k];
+                        for (int j = lo; j <= hi && first + j < limit; ++j)
                         {
                             int pos = historyWrite - (first + j);
                             if (pos < 0)

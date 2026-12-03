@@ -109,6 +109,7 @@ private:
     // k (whole - 1) on; kernel k starts at countKernelStart (k). Rebuilt when the delay changes.
     static constexpr int countKernelStart (int k) noexcept { return (k - 1) * (3 * k + 2) / 2; }
     std::array<float, (size_t) (maxDelayEchoes * (3 * maxDelayEchoes + 5) / 2)> countKernels {};   // countKernelStart (21)
+    std::array<std::pair<int, int>, (size_t) maxDelayEchoes + 1> countKernelRange {};   // taps above 1e-7 of the peak
     float countKernelDelay = -1.0f;
     int echoHistorySize() const noexcept { return (int) (sampleRate * maxDelaySeconds * maxDelayEchoes) + 2 * maxDelayEchoes + 8; }
 
