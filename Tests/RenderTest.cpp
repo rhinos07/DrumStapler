@@ -3790,6 +3790,28 @@ void testCalibrationImport (const juce::File& outDir)
                "calibration macro import: noise colour and width are targets, 9 and 16 are skipped without a note");
     }
 
+    // Targets 21 and 23 are the EQ frequencies (package 36); a macro moves the control position with s = 1.
+    {
+        std::vector<ds::ImportNote> notes;
+        auto slot = [] (int n, int target)
+        {
+            const auto m = "Mod" + juce::String (n);
+            return m + "Switch=\"1\" " + m + "Source=\"0.4\" " + m + "Layer=\"0\" " + m + "Target=\""
+                   + juce::String (target / 27.0, 6) + "\" " + m + "Depth=\"0.75\" " + m + "Polarity=\"0\" ";
+        };
+        auto p = import ("eq freq macros", slot (1, 21) + slot (2, 23), notes);
+        const auto slots = p != nullptr ? p->getModSlots() : ModSlots();
+        namespace sc = ds::stacker;
+        const float moved = sc::modulatedEqFrequencyHz (sc::eqFrequencyHz (0.25f), 0.5f);
+        const float limited = sc::modulatedEqFrequencyHz (sc::eqFrequencyHz (0.75f), 0.5f);
+        check (p != nullptr && slots.num == 2 && slots.slots[0].target == ModTarget::eq1Freq && slots.slots[1].target == ModTarget::eq2Freq
+                   && slots.slots[0].channel == 0 && std::abs (moved / sc::eqFrequencyHz (0.75f) - 1.0f) < 1.0e-4f
+                   && std::abs (limited - sc::eqFrequencyHz (1.0f)) < 0.5f
+                   && juce::exactlyEqual (sc::modulatedEqFrequencyHz (1234.5f, 0.0f), 1234.5f),
+               "calibration macro import: targets 21 and 23 move the EQ frequencies with s = 1 (0.25 + 0.5 = "
+                   + juce::String (moved, 1) + " Hz), limited at the top");
+    }
+
     // Noise filter: Off, LP, HP, BP
     {
         bool ok = true;
@@ -5831,7 +5853,9 @@ int main (int argc, char* argv[])
                "Stacker synth waveforms: triangle, sine, square");
         check (! stacker::isSynthWaveMorph (0.0f) && ! stacker::isSynthWaveMorph (0.48f) && ! stacker::isSynthWaveMorph (0.5f)
                    && ! stacker::isSynthWaveMorph (0.52f) && ! stacker::isSynthWaveMorph (1.0f)
-                   && stacker::isSynthWaveMorph (0.47f) && stacker::isSynthWaveMorph (0.525f) && stacker::isSynthWaveMorph (0.25f),
+                   && stacker::isSynthWaveMorph (0.47f) && stacker::isSynthWaveMorph (0.525f) && stacker::isSynthWaveMorph (0.25f)
+                   && ! stacker::isSynthWaveMorph (0.1875f) && ! stacker::isSynthWaveMorph (0.1f) && ! stacker::isSynthWaveMorph (0.8125f)
+                   && stacker::isSynthWaveMorph (0.8f),
                "Stacker synth waveform: only clear mixes count as a morph");
         check (waveNames() == juce::StringArray { "Sine", "Triangle", "Soft Square" },
                "synth waveform choices keep their order (stored in presets and projects)");

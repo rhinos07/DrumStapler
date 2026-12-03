@@ -425,9 +425,13 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         {
             return stacker::modulatedEqGainDb (param (channelId (ch, id)), mod.get (ch, t));
         };
-        f.bands[0] = { (EqMode) (int) param (channelId (ch, ids::eq1Mode)), param (channelId (ch, ids::eq1Freq)),
+        auto eqFreq = [&] (ModTarget t, const juce::String& id)
+        {
+            return stacker::modulatedEqFrequencyHz (param (channelId (ch, id)), mod.get (ch, t));
+        };
+        f.bands[0] = { (EqMode) (int) param (channelId (ch, ids::eq1Mode)), eqFreq (ModTarget::eq1Freq, ids::eq1Freq),
                        eqGain (ModTarget::eq1Gain, ids::eq1Gain), param (channelId (ch, ids::eq1Q)) };
-        f.bands[1] = { (EqMode) (int) param (channelId (ch, ids::eq2Mode)), param (channelId (ch, ids::eq2Freq)),
+        f.bands[1] = { (EqMode) (int) param (channelId (ch, ids::eq2Mode)), eqFreq (ModTarget::eq2Freq, ids::eq2Freq),
                        eqGain (ModTarget::eq2Gain, ids::eq2Gain), param (channelId (ch, ids::eq2Q)) };
         f.clipOn = param (channelId (ch, ids::clipOn)) > 0.5f;
         f.drive = mod.unit (ch, ModTarget::clipDrive, param (channelId (ch, ids::clipDrive)));

@@ -30,6 +30,8 @@ enum class ModTarget
     highCut,
     noiseColour,     // amount 1 = full range
     noiseWidth,      // amount 1 = full range; the processor applies the strength of Stacker (2)
+    eq1Freq,         // amount 1 = the full control range of Stacker (eqFrequencyHz)
+    eq2Freq,
     count
 };
 
@@ -37,7 +39,7 @@ inline const char* modTargetId (ModTarget t)
 {
     static const char* ids[] = { "none", "tune", "synthDrive", "synthClick", "noiseTone", "clipDrive", "clipCutoff",
                                  "clipResonance", "clipMix", "eq1Gain", "eq2Gain", "lowCut", "highCut",
-                                 "noiseColour", "noiseWidth" };
+                                 "noiseColour", "noiseWidth", "eq1Freq", "eq2Freq" };
     return ids[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
@@ -45,7 +47,7 @@ inline const char* modTargetName (ModTarget t)
 {
     static const char* names[] = { "-", "Tune", "Drive", "Click", "Noise Tone", "Clip Drive", "Clip Cutoff",
                                    "Clip Resonance", "Clip Mix", "EQ 1 Gain", "EQ 2 Gain", "Low Cut", "High Cut",
-                                   "Noise Colour", "Noise Width" };
+                                   "Noise Colour", "Noise Width", "EQ 1 Freq", "EQ 2 Freq" };
     return names[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
