@@ -158,6 +158,8 @@ private:
     // song position and the transport.
     std::array<double, ds::numChannels> flangerClock {};
     double modShiftCarrierHz (int channel) const;
+    // Takes the memory of the delay's echo count mode when a preset uses it (message thread).
+    void updateEchoHistory();
     // Free-running carrier of each channel's Mod Shift, in cycles. VERIFIED (ERGEBNIS-OFFEN-28 and -51, 16
     // recordings within 0.5 degrees): the sine carrier runs from the start of processing and does not restart
     // with a note. ESTIMATE as for the flanger: it runs only while Mod Shift is on.

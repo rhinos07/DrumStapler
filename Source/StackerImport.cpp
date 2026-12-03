@@ -209,10 +209,7 @@ namespace
         {
             juce::StringArray items;
             if (sk.on ("DelayMode"))
-            {
-                items.add ("model");
-                items.add ("shape");                    // only the second model uses it
-            }
+                items.add ("shape");                    // not measured in the echo count mode
             if (differs (sk.f ("DelayModDepth"), 0.0f))
                 items.add ("modulation");
             // Measured only with Triplet and Dotted on; with Sync off they do not matter.
@@ -598,12 +595,17 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     const float returnA = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader5", 0.76f)));
     const float returnB = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader6", 0.76f)));
     setParamValue (ids::pDuck, 0.0f);
-    // Delay: time, Sync, feedback (calibration, packages 25, 39, 40). Stacker scales every echo with the feedback,
-    // also the first; DrumStapler plays the first echo with the mix, so the mix gets the feedback factor too.
+    // Delay: time, Sync, feedback (calibration, packages 25, 39, 40, 65, 67, 68). In 'DelayMode' 0 Stacker scales
+    // every echo with the feedback, also the first; DrumStapler plays the first echo with the mix, so the mix gets
+    // the feedback factor too. In 'DelayMode' 1 'DelayLength' is the number of echoes, each at the full level.
     const float delayTime = sk.f ("DelayTime", 0.5f);
-    const float feedback = stacker::delayFeedback (sk.f ("DelayLength", 0.5f));
-    setParamValue (ids::pDelayMix, juce::jlimit (0.0f, 1.0f, sendA * returnA * feedback * stacker::delayEchoLevel));
+    const float delayLength = sk.f ("DelayLength", 0.5f);
+    const bool echoCount = sk.on ("DelayMode");
+    const float feedback = stacker::delayFeedback (delayLength);
+    setParamValue (ids::pDelayMix, juce::jlimit (0.0f, 1.0f, sendA * returnA * (echoCount ? 1.0f : feedback) * stacker::delayEchoLevel));
     setParamValue (ids::pDelayFb, feedback);
+    setParamValue (ids::pDelayMode, echoCount ? 1.0f : 0.0f);
+    setParamValue (ids::pDelayEchoes, (float) stacker::delayEchoCount (delayLength));
     setParamValue (ids::pDelayWidth, stacker::clamp01 (sk.f ("DelayWidth")));
     setParamValue (ids::pDelaySyncOn, sk.f ("DelaySync", 1.0f) > 0.5f ? 1.0f : 0.0f);
     setParamValue (ids::pDelaySync, (float) stacker::delaySyncStep (delayTime));
@@ -719,6 +721,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
 
     setEnvelopes (envs);
     presetName = file.getFileNameWithoutExtension();
+    updateEchoHistory();
     sendChangeMessage();
     return true;
 }

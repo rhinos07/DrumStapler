@@ -306,9 +306,9 @@ inline double delaySyncQuarters (int step)
 // values within 0.01 ms). It does not follow the tempo (package 40b).
 inline double delayFreeMs (float x) { return 1000.0 * std::expm1 (4.0 * (double) clamp01 (x)) / std::expm1 (4.0); }
 
-// Delay feedback from 'DelayLength': the factor from one echo to the next. Stacker also scales the first echo
-// with it (Length 0 gives no echo at all), so every echo n has the level c * f^n. VERIFIED at 0, 0.25, 0.5,
-// 0.75 and 1 (package 25, FB0 to FB4, mean of six echos); ESTIMATE between them (straight lines).
+// Delay feedback from 'DelayLength' in 'DelayMode' 0: the factor per pass, g = (0.999 x)^0.42. Stacker also
+// scales the first echo with it, so echo k has the level g^k. VERIFIED (ERGEBNIS-OFFEN-49: ten values from 0.02
+// to 1 within 1e-7; the same law as the flanger feedback).
 // Level of the first echo for feedback 1 (the mix of DrumStapler is send x return x feedback x this).
 // VERIFIED on average (DT1 to DT16: median within 0.1 dB). Stacker itself varies by about +/-1 dB with the
 // delay time (probably its fractional read position); DrumStapler reads whole samples.
@@ -316,18 +316,12 @@ constexpr float delayEchoLevel = 1.0f;
 
 inline float delayFeedback (float length)
 {
-    static constexpr std::array<std::pair<float, float>, 5> table {{ { 0.0f, 0.0f }, { 0.25f, 0.54f }, { 0.5f, 0.72f },
-                                                                     { 0.75f, 0.85f }, { 1.0f, 0.96f } }};
-    const float x = clamp01 (length);
-    for (size_t i = 1; i < table.size(); ++i)
-        if (x <= table[i].first)
-        {
-            const auto [x0, f0] = table[i - 1];
-            const auto [x1, f1] = table[i];
-            return f0 + (x - x0) / (x1 - x0) * (f1 - f0);
-        }
-    return table.back().second;
+    return (float) std::pow (0.999 * (double) clamp01 (length), 0.42);
 }
+
+// 'DelayMode' 1: 'DelayLength' is the number of echoes, 1 + floor (19 x), each at the full level (factor 1),
+// then silence. VERIFIED (ERGEBNIS-OFFEN-46, -48, -49: 19 values).
+inline int delayEchoCount (float length) { return std::clamp (1 + (int) std::floor (19.0 * (double) clamp01 (length)), 1, 20); }
 
 // Names of the steps as note values (T = triplet; 1/1 = one bar of 4 beats).
 inline const char* noiseDivisionName (int step)

@@ -139,6 +139,8 @@ namespace ids
     inline const juce::String pDelaySyncOn { "P_dsyncon" };
     inline const juce::String pDelayFree { "P_dfree" };
     inline const juce::String pDelayFb   { "P_dfb" };
+    inline const juce::String pDelayMode { "P_dmode" };     // Fade (echoes fade with the feedback) / Count (N echoes at full level)
+    inline const juce::String pDelayEchoes { "P_dechoes" }; // 1 to 20, for Count
     inline const juce::String pDelayWidth { "P_dwidth" };
     inline const juce::String pDelayTone { "P_dtone" };
     inline const juce::String pDelayMix  { "P_dmix" };
@@ -174,6 +176,7 @@ juce::StringArray noiseModeNames();
 juce::StringArray clipModelNames();
 juce::StringArray clipFilterModeNames();
 juce::StringArray delaySyncNames();
+juce::StringArray delayModeNames();
 juce::StringArray stereoModeNames();
 juce::StringArray flangerModeNames();
 juce::StringArray flangerShapeNames();

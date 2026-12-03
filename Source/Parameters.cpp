@@ -24,6 +24,8 @@ juce::StringArray modShiftModeNames()   { return { "Ring", "Shift Up" }; }
 juce::StringArray modShiftSourceNames() { return { "Freq", "Note" }; }
 juce::StringArray flangerNoteNames()  { return { "1/128", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "3 bars", "4 bars" }; }
 
+juce::StringArray delayModeNames() { return { "Fade", "Count" }; }
+
 juce::StringArray delaySyncNames()
 {
     return { "1/128T", "1/128", "1/128D", "1/64T", "1/64", "1/64D", "1/32T", "1/32", "1/32D", "1/16T", "1/16",
@@ -201,11 +203,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addBool   (layout, ids::pDelaySyncOn, "Delay Sync", true);
     addChoice (layout, ids::pDelaySync, "Delay Time", delaySyncNames(), 10);
     addFloat  (layout, ids::pDelayFree, "Delay Time Free", skewed (0.0f, 1000.0f, 120.0f, 0.01f), 119.2f, "ms");
-    addFloat  (layout, ids::pDelayFb,   "Delay Feedback", Range (0.0f, 0.99f, 0.01f), 0.3f);
+    addFloat  (layout, ids::pDelayFb,   "Delay Feedback", Range (0.0f, 1.0f, 0.0f), 0.3f);
+    addChoice (layout, ids::pDelayMode, "Delay Mode", delayModeNames(), 0);
+    addFloat  (layout, ids::pDelayEchoes, "Delay Echoes", Range (1.0f, 20.0f, 1.0f), 10.0f);
     // Width: the echos alternate between right and left (the first one is louder on the right), as in Stacker.
     addFloat  (layout, ids::pDelayWidth, "Delay Width", Range (0.0f, 1.0f, 0.0f), 0.0f);
     addFloat  (layout, ids::pDelayTone, "Delay Tone", skewed (500.0f, 20000.0f, 4000.0f), 6000.0f, "Hz");
-    addFloat  (layout, ids::pDelayMix,  "Delay Mix", Range (0.0f, 1.0f, 0.01f), 0.0f);
+    addFloat  (layout, ids::pDelayMix,  "Delay Mix", Range (0.0f, 1.0f, 0.0f), 0.0f);
     addFloat  (layout, ids::pDuck,      "Pump Duck", Range (0.0f, 1.0f, 0.01f), 0.5f);
     addFloat  (layout, ids::pDuckRel,   "Pump Release", skewed (10.0f, 1000.0f, 150.0f), 150.0f, "ms");
     addFloat  (layout, ids::pRoomSize,  "Room Size", Range (0.0f, 1.0f, 0.01f), 0.3f);
