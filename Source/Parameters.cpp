@@ -9,7 +9,7 @@ juce::String channelPrefix (int channel) { return channel == synthChannel ? juce
 juce::String channelId (int channel, const juce::String& id) { return channelPrefix (channel) + id; }
 juce::String macroId (int macro) { return "MAC_" + juce::String (macro + 1); }
 juce::StringArray waveNames()       { return { "Sine", "Triangle", "Soft Square" }; }
-juce::StringArray noiseModeNames()  { return { "Low Pass", "Band Pass", "High Pass" }; }
+juce::StringArray noiseModeNames()  { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
 juce::StringArray eqModeNames()     { return { "Low Shelf", "High Shelf", "Peak" }; }
 juce::StringArray clipModelNames()  { return { "Tube", "Soft Clip", "Fold" }; }
 juce::StringArray clipFilterModeNames() { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
@@ -121,7 +121,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat  (layout, ids::synNoise,      "Synth Noise", Range (0.0f, 1.0f, 0.01f), 0.0f);
     addFloat  (layout, ids::synNoiseDecay, "Synth Noise Decay", skewed (1.0f, 1000.0f, 100.0f), 120.0f, "ms");
     addFloat  (layout, ids::synNoiseTone,  "Synth Noise Tone", skewed (200.0f, 16000.0f, 3000.0f), 4000.0f, "Hz");
-    addChoice (layout, ids::synNoiseMode,  "Synth Noise Filter", noiseModeNames(), 1);
+    addChoice (layout, ids::synNoiseMode,  "Synth Noise Filter", noiseModeNames(), 2);
+    addFloat  (layout, ids::synNoiseRes,    "Synth Noise Resonance", Range (0.0f, 1.0f, 0.001f), 0.0f);
+    addFloat  (layout, ids::synNoiseColour, "Synth Noise Colour", Range (0.0f, 1.0f, 0.001f), 0.0f);
+    addFloat  (layout, ids::synNoiseWidth,  "Synth Noise Width", Range (0.0f, 1.0f, 0.001f), 0.0f);
     addFloat  (layout, ids::synOsc,        "Synth Osc Level", Range (0.0f, 1.0f, 0.01f), 1.0f);
     addFloat  (layout, ids::synClick,      "Synth Click", Range (0.0f, 1.0f, 0.01f), 0.2f);
     addFloat  (layout, ids::synDrive,      "Synth Drive", Range (0.0f, 1.0f, 0.01f), 0.1f);

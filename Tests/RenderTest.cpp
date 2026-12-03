@@ -379,20 +379,15 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
 
     // Noise
     const Attributes noise { { "SynthNoiseActive", "1" }, { "SynthNoiseAmp", "0.5" } };
+    // Colour, width and resonance are converted since stage B (B5b): no note.
     for (const auto& [attribute, item] : Attributes { { "SynthNoiseColour", "colour" }, { "SynthNoiseWidth", "width" },
                                                       { "SynthNoiseFilterQ", "filter resonance" } })
-    {
-        expect (with (noise, { { attribute, "0.2" } }), "Synth noise", item, true, "noise sounds");
-        expect (with (noise, { { attribute, "0.001" } }), "Synth noise", item, false, "value 0.001 is neutral");
-        expect ({ { "SynthNoiseActive", "0" }, { "SynthNoiseAmp", "0.5" }, { attribute, "0.2" } }, "Synth noise", item, false, "noise off");
-        expect ({ { "SynthNoiseActive", "1" }, { "SynthNoiseAmp", "0" }, { attribute, "0.2" } }, "Synth noise", item, false, "noise level 0");
-        expect (with (noise, { { attribute, "0.2" }, { "MixerMute4", "1" } }), "Synth noise", item, false, "synth muted");
-    }
+        expect (with (noise, { { attribute, "0.2" } }), "Synth noise", item, false, "converted");
     expect (with (noise, { { "FXBPMEnv1Switch", "1" } }), "Synth noise", "own envelope", true, "envelope 1 on");
     expect (with (noise, { { "FXBPMEnv1Switch", "0" }, { "FXBPMEnv2Switch", "1" }, { "FXBPMEnv3Switch", "1" } }),
             "Synth noise", "own envelope", false, "only the pump envelopes 2 and 3 on");
     expect ({ { "FXBPMEnv1Switch", "1" } }, "Synth noise", "own envelope", false, "noise off");
-    expect (with (noise, { { "SynthActive", "0" }, { "SynthNoiseColour", "0.2" } }), "Synth noise", "colour", true, "noise without oscillator");
+    expect (with (noise, { { "SynthActive", "0" }, { "FXBPMEnv1Switch", "1" } }), "Synth noise", "own envelope", true, "noise without oscillator");
 
     // Oscillator level: converted since calibration step 8, so no note; the import keeps the exact value.
     expect ({ { "SynthAmp", "0.919" } }, "Synth", "oscillator level", false, "0.919 is converted");
@@ -464,8 +459,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     const auto base = with (with (with (noise, delay), impulse),
                             { { "AmpEnv2Switch", "1" }, { "AmpEnv4Switch", "1" }, { "PitchEnv2Switch", "1" }, { "PitchEnv4Switch", "1" },
                               { "FilterBandSwitch2", "1" }, { "DistSwitch2", "1" } });
-    const Attributes unread { { "SynthNoiseColour", "0.2" }, { "SynthNoiseWidth", "0.2" }, { "SynthNoiseFilterQ", "0.2" },
-                              { "FXBPMEnv1Switch", "1" }, { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
+    const Attributes unread { { "FXBPMEnv1Switch", "1" }, { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
                               { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" }, { "FilterBandSlope2", "0.6667" },
                               { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
                               { "GlobalWidth", "0.4" }, { "DelayLength", "0.9" }, { "DelayMode", "1" }, { "DelayShape", "0.9" },
@@ -1461,7 +1455,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
     {
         if (ch == 3)
             return sorted ({ "S_on", "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone",
-                             "S_pan", "S_tune", "S_keytrack", "S_vel" });
+                             "S_nres", "S_ncolour", "S_nwidth", "S_pan", "S_tune", "S_keytrack", "S_vel" });
         juce::StringArray list;
         for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine" })
             list.add ("L" + juce::String (ch + 1) + "_" + name);
@@ -1772,7 +1766,7 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
         units.push_back ({ n + "eqon", "fx-" + name, ch, true, ids ({ "eq1mode", "eq1f", "eq1g", "eq1q", "eq2mode", "eq2f", "eq2g", "eq2q" }) });
         units.push_back ({ n + "clon", "fx-" + name, ch, true, ids ({ "cldrive", "clmodel", "clfmode", "clf", "clres", "clpost", "clmix" }) });
     }
-    units.push_back ({ "S_on", "edit-SY", 3, false, { "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone" } });
+    units.push_back ({ "S_on", "edit-SY", 3, false, { "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone", "S_nres", "S_ncolour", "S_nwidth" } });
 
     auto p = std::make_unique<DrumStaplerProcessor>();
     p->setPlayConfigDetails (0, 2, 44100.0, 512);
@@ -1953,7 +1947,7 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
             }
         }
     }
-    check (problems.isEmpty() && numControls == 4 * 19 + 8,
+    check (problems.isEmpty() && numControls == 4 * 19 + 11,     // 8 synth controls + resonance, colour, width of the noise
            "direct input: " + juce::String (numControls) + " controls switch on exactly their unit"
                + (problems.isEmpty() ? juce::String() : "; " + problems.joinIntoString (", ").substring (0, 400)));
     juce::StringArray kindText;
@@ -3751,21 +3745,21 @@ void testCalibrationImport (const juce::File& outDir)
     // Noise filter: Off, LP, HP, BP
     {
         bool ok = true;
-        const std::array<int, 4> mode { 0, 0, 2, 1 };       // index of noiseModeNames(): LP, BP, HP
+        const std::array<int, 4> mode { 0, 1, 3, 2 };       // index of noiseModeNames(): Off, LP, BP, HP
         for (int step = 0; step < 4; ++step)
         {
             std::vector<ds::ImportNote> notes;
             auto p = import ("noise " + juce::String (step), "SynthActive=\"0\" SynthNoiseActive=\"1\" SynthNoiseAmp=\"0.8\" MixerFader4=\"0.76\" "
                                                              "SynthNoiseFilterFreq=\"0.5\" SynthNoiseFilterMode=\"" + juce::String (step / 3.0, 6) + "\"", notes);
             ok = ok && p != nullptr && (int) value (*p, ids::synNoiseMode) == mode[(size_t) step]
-                 && hasNote (notes, "Synth: noise filter off is approximated") == (step == 0)
-                 && std::abs (value (*p, ids::synNoiseTone) - (step == 0 ? 16000.0f : sc::noiseFilterHz (0.5f))) < 1.0f;
+                 && ! hasNote (notes, "Synth: noise filter off is approximated")
+                 && std::abs (value (*p, ids::synNoiseTone) - sc::noiseFilterHz (0.5f)) < 1.0f;
         }
         // Off on a muted synth: the same setting, but no note.
         std::vector<ds::ImportNote> muted;
         auto m = import ("noise off muted", "SynthActive=\"0\" SynthNoiseActive=\"1\" SynthNoiseAmp=\"0.8\" MixerMute4=\"1\" SynthNoiseFilterMode=\"0\"", muted);
         ok = ok && m != nullptr && (int) value (*m, ids::synNoiseMode) == 0 && ! hasNote (muted, "Synth: noise filter off is approximated");
-        check (ok, "calibration: noise filter Off (low pass at 16 kHz, with a note when the synth sounds), LP, HP and BP");
+        check (ok, "calibration: noise filter Off, LP, HP and BP are imported as they are, without a note");
     }
 
     // Limits of the controls, with notes only when the setting is audible
@@ -4148,8 +4142,8 @@ int makeComparisonPresets (const juce::File& folder)
     save ("08 synth sweep", none, synth, nullptr);
     save ("09 synth triangle and shape", none, plus (synth, { { ids::synWave, 1.0f }, { ids::synTune, 5.0f } }), useShapes);
     save ("10 synth noise", none, plus (synth, { { ids::synOsc, 0.3f }, { ids::synNoise, 0.8f }, { ids::synNoiseDecay, 250.0f },
-                                                  { ids::synNoiseMode, 2.0f }, { ids::synNoiseTone, 3000.0f } }), nullptr);
-    save ("11 synth noise and shape", none, plus (synth, { { ids::synNoise, 0.8f }, { ids::synNoiseMode, 0.0f } }), useShapes);
+                                                  { ids::synNoiseMode, 3.0f }, { ids::synNoiseTone, 3000.0f } }), nullptr);
+    save ("11 synth noise and shape", none, plus (synth, { { ids::synNoise, 0.8f }, { ids::synNoiseMode, 1.0f } }), useShapes);
     save ("12 sample controls", three,
           { { c (0, ids::start), 30.0f }, { c (1, ids::reverse), 1.0f }, { c (2, ids::offset), 40.0f }, { c (0, ids::pan), -0.6f },
             { c (1, ids::pan), 0.6f }, { c (0, ids::tune), 5.0f }, { c (1, ids::fine), 37.0f }, { c (2, ids::velSens), 0.0f },
@@ -4599,8 +4593,7 @@ void testCalibrationSynthLevels()
         setParam (*p, ids::synOn, 1.0f);
         setParam (*p, ids::synOsc, noise ? 0.0f : 1.0f);
         setParam (*p, ids::synNoise, noise ? noiseAmp : 0.0f);
-        setParam (*p, ids::synNoiseMode, 0.0f);         // as NE1: filter off, played as a low pass at 16 kHz
-        setParam (*p, ids::synNoiseTone, 16000.0f);
+        setParam (*p, ids::synNoiseMode, 0.0f);         // filter off, as in NE1
         setParam (*p, ids::synDrive, drive);
         setParam (*p, ids::synClick, 0.0f);
         setParam (*p, ids::synGain, -12.0f);
@@ -4641,9 +4634,9 @@ void testCalibrationSynthLevels()
     check (std::abs (n05 + 18.47) < 0.05 && std::abs (n025 + 29.88) < 0.05 && std::abs (nAmp) < 1.0e-6,
            "calibration synth levels: noise 0.5 / 0.25 = " + juce::String (n05, 2) + " / " + juce::String (n025, 2)
                + " dB, SynthAmp 0 changes it by " + juce::String (nAmp, 3) + " dB");
-    // NE1: Stacker plays the noise 7.25 dB below the old level of DrumStapler (-12.63 dB here), so -19.89 dB.
-    check (std::abs (n1 + 19.889) < 0.05,
-           "calibration synth levels: noise 1 is " + juce::String (n1, 3) + " dB (NE1: 7.25 dB below the old level)");
+    // NE1 (filter off): the level of Stacker, 1.83 dB below the level that was set with a low pass at 16 kHz.
+    check (std::abs (n1 + 19.863) < 0.05,
+           "calibration synth levels: noise 1 is " + juce::String (n1, 3) + " dB (NE1, filter off)");
 
     // State: kept below 1, not written at 1.
     DrumStaplerProcessor p;
@@ -4719,7 +4712,7 @@ void testCalibrationNoiseFilter (const juce::File& outDir)
             e += (double) out.getSample (0, i) * out.getSample (0, i);
         return 10.0 * std::log10 (e / (b - a) + 1.0e-30);
     };
-    const double on = level (1, 2000.0f) - level (0, 16000.0f);
+    const double on = level (2, 2000.0f) - level (1, 16000.0f);
     check (std::abs (on + 9.287) < 0.05,
            "calibration noise filter: the band pass is " + juce::String (on, 3)
                + " dB against the low pass at 16 kHz (Q 0.7071; 1.05 dB below the old Q 0.9)");
@@ -4755,9 +4748,9 @@ void testCalibrationNoiseFilter (const juce::File& outDir)
     check (p1 != nullptr && p2 != nullptr && p3 != nullptr
                && std::abs (value (*p1, ids::synNoiseTone) - 2000.62f) < 1.0f && ! limitNote (n1)
                && std::abs (value (*p2, ids::synNoiseTone) - 200.0f) < 0.5f && limitNote (n2) && ! limitNote (n3)
-               && std::abs (value (*p3, ids::synNoiseTone) - 16000.0f) < 0.5f,
+               && value (*p3, ids::synNoiseMode) == 0.0f,
            "calibration noise filter: import 0.603 = " + juce::String (p1 != nullptr ? value (*p1, ids::synNoiseTone) : 0.0f, 1)
-               + " Hz; 0.1 is limited to 200 Hz with a note; filter off stays at 16 kHz without it");
+               + " Hz; 0.1 is limited to 200 Hz with a note; filter off is Off, without it");
 
     const juce::String layer = "SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" MixerFader1=\"0.76\" FilterBandSwitch1=\"1\" "
                                "FilterBandLoQ1=\"0.5\" FilterBandHiQ1=\"0.75\" ";

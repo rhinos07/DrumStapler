@@ -454,6 +454,9 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.noise = param (ids::synNoise);
         S.noiseDecaySamples = (float) juce::jmax (1, msToSamples (param (ids::synNoiseDecay), sr));
         S.noiseMode = (int) param (ids::synNoiseMode);
+        S.noiseResonance = stacker::noiseFilterResonance (param (ids::synNoiseRes));
+        S.noiseHold = stacker::noiseColourHoldSamples (param (ids::synNoiseColour), sr);
+        S.noiseWidth = param (ids::synNoiseWidth);
         S.oscLevel = param (ids::synOsc);
         S.noiseTone = mod.frequency (synthChannel, ModTarget::noiseTone, param (ids::synNoiseTone));
         S.click = mod.unit (synthChannel, ModTarget::synthClick, param (ids::synClick));
