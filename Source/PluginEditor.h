@@ -353,7 +353,7 @@ private:
 
     // Middle area: EDIT and FX of the selected channel, or the master effects
     juce::Label heading;
-    juce::OwnedArray<juce::Component> editPages, fxPages;      // one for each sound channel
+    juce::OwnedArray<juce::Component> editPages, fxPages, modPages;    // one for each sound channel
     juce::Array<ds::ui::SampleEditPage*> sampleEditPages;
     ds::ui::SynthEditPage* synthEditPage = nullptr;
     std::unique_ptr<ds::ui::MasterPage> masterPage;

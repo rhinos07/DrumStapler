@@ -2,9 +2,11 @@
 
 #include <juce_dsp/juce_dsp.h>
 #include <array>
+#include "Flanger.h"
 
-// Insert effects of one layer: 2-band EQ and Clip Filter (multi-mode filter + distortion).
-// Signal order: Clip Filter, then EQ (calibration, packages 41 and 42: the EQ is behind the Clip Filter).
+// Insert effects of one layer: 2-band EQ, Clip Filter (multi-mode filter + distortion) and Flanger.
+// Signal order: Clip Filter, EQ, Flanger (calibration, packages 41 and 42: the EQ is behind the Clip Filter;
+// package 47: the Flanger follows the EQ).
 namespace ds
 {
 enum class EqMode { lowShelf = 0, highShelf, peak };
@@ -33,6 +35,8 @@ struct LayerFxSetup
     float resonance = 0.707f;
     bool filterPost = false;            // filter after the distortion
     float mix = 1.0f;                   // 0 = dry, 1 = wet
+
+    FlangerSetup flanger;
 };
 
 // Biquad for one EQ band (transposed direct form 2), stereo.
@@ -60,7 +64,9 @@ public:
     void prepare (const juce::dsp::ProcessSpec& spec);
     void start (const LayerFxSetup& setup, double sampleRate);
     void process (float& left, float& right) noexcept;
-    bool isActive() const noexcept { return eqActive || clipActive; }
+    bool isActive() const noexcept { return eqActive || clipActive || flanger.isActive(); }
+    // Samples the effects keep sounding after the input ends (the flanger echoes).
+    int tailSamples() const noexcept { return flanger.tailSamples(); }
 
     // Distortion curve of a model for the input x and the drive 0..1 (also used by the editor and tests).
     static float shape (ClipModel model, float x, float drive) noexcept;
@@ -72,5 +78,6 @@ private:
     LayerFxSetup setup;
     std::array<EqBand, 2> bands;
     juce::dsp::StateVariableTPTFilter<float> filter;
+    Flanger flanger;
 };
 } // namespace ds

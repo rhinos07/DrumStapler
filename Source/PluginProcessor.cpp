@@ -440,6 +440,27 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         f.resonance = mod.resonance (ch, ModTarget::clipResonance, param (channelId (ch, ids::clipRes)));
         f.filterPost = param (channelId (ch, ids::clipPost)) > 0.5f;
         f.mix = mod.unit (ch, ModTarget::clipMix, param (channelId (ch, ids::clipMix)));
+
+        auto& fl = f.flanger;
+        fl.on = param (channelId (ch, ids::flOn)) > 0.5f;
+        fl.throughZero = (int) param (channelId (ch, ids::flMode)) == 1;
+        fl.delayMs = param (channelId (ch, ids::flDelay));
+        fl.depth = param (channelId (ch, ids::flDepth));
+        fl.shape = (FlangerShape) (int) param (channelId (ch, ids::flShape));
+        fl.periodSeconds = flangerPeriodSeconds (ch);
+        // With Retrigger the movement starts with the note (plus the phase); the random
+        // steps go on with the fixed sequence. Without it the note joins the free-running movement.
+        const double clock = flangerClock[(size_t) ch];
+        fl.randomIndex = (std::uint32_t) (std::int64_t) std::floor (clock);
+        if (param (channelId (ch, ids::flRetrig)) > 0.5f)
+        {
+            fl.startPhase = (double) param (channelId (ch, ids::flPhase));
+            fl.startDelaySeconds = 0.001;     // VERIFIED (SP, TS): the movement starts 1 ms after the note
+        }
+        else
+            fl.startPhase = clock - std::floor (clock);
+        fl.feedback = stacker::flangerFeedbackGain (param (channelId (ch, ids::flFeedback)), param (channelId (ch, ids::flNegative)) > 0.5f);
+        fl.mix = param (channelId (ch, ids::flMix));
         return f;
     };
 
@@ -562,8 +583,20 @@ void DrumStaplerProcessor::handleNoteOn (int note, int velocity)
     scopeRestart = true;
 }
 
+double DrumStaplerProcessor::flangerPeriodSeconds (int ch) const
+{
+    if (param (channelId (ch, ids::flSync)) > 0.5f)
+        return stacker::flangerSyncQuarters ((int) param (channelId (ch, ids::flNote))) * 60.0 / getTempo()
+               * (param (channelId (ch, ids::flTriplet)) > 0.5f ? 2.0 / 3.0 : 1.0);
+    return juce::jmax (0.001, (double) param (channelId (ch, ids::flPeriod)));
+}
+
 void DrumStaplerProcessor::renderVoices (juce::AudioBuffer<float>& buffer, int start, int num)
 {
+    for (int ch = 0; ch < numChannels; ++ch)
+        if (param (channelId (ch, ids::flOn)) > 0.5f)
+            flangerClock[(size_t) ch] = std::fmod (flangerClock[(size_t) ch] + num / (flangerPeriodSeconds (ch) * currentSampleRate), 1.0e9);
+
     // Voices have a scratch buffer of the prepared block size; render in chunks.
     while (num > 0)
     {

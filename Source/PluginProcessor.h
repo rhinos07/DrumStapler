@@ -152,6 +152,11 @@ private:
     void handleNoteOn (int note, int velocity);
     void buildVoiceSetup (int note, int velocity, ds::VoiceSetup& setup);
     void renderVoices (juce::AudioBuffer<float>& buffer, int start, int num);
+    double flangerPeriodSeconds (int channel) const;
+    // Free-running movement of each channel's flanger, in periods. VERIFIED (packages 58 to 60): without
+    // Retrigger the movement runs from the start of processing, only while the flanger is on, and ignores the
+    // song position and the transport.
+    std::array<double, ds::numChannels> flangerClock {};
     void updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples);
     void storeSample (int layer, ds::SampleDataPtr data);
     juce::File resolveFile (const juce::String& path) const;

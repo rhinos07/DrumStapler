@@ -46,6 +46,7 @@ void EqBand::set (const EqBandSetup& setup, double sampleRate) noexcept
 void LayerFx::prepare (const juce::dsp::ProcessSpec& spec)
 {
     filter.prepare (spec);
+    flanger.prepare (spec.sampleRate);
 }
 
 void LayerFx::start (const LayerFxSetup& newSetup, double sampleRate)
@@ -73,6 +74,7 @@ void LayerFx::start (const LayerFxSetup& newSetup, double sampleRate)
         filter.setResonance (juce::jlimit (0.3f, 10.0f, setup.resonance));
     }
     clipActive = setup.clipOn && (filterActive || setup.drive > 0.001f) && setup.mix > 0.001f;
+    flanger.start (setup.flanger, sampleRate);
 }
 
 // Drive 0..1 = 0..30 dB gain into the curve. The output is turned down by half of that gain (in dB),
@@ -114,6 +116,8 @@ void LayerFx::process (float& left, float& right) noexcept
                 left = band.process (left, 0);
                 right = band.process (right, 1);
             }
+
+    flanger.process (left, right);
 }
 
 void LayerFx::processClip (float& left, float& right) noexcept

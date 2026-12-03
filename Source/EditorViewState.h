@@ -13,7 +13,7 @@ struct EditorViewState
     static constexpr int numSoundChannels = 4;
     static constexpr int master = 4;
 
-    enum class Page { edit = 0, fx };
+    enum class Page { edit = 0, fx, mod };
     enum class Tab { scatter = 0, global, amp, pitch, noise };   // NOISE: only for SY
     enum class RightPanel { assignments = 0, presets };
 
@@ -55,7 +55,7 @@ struct EditorViewState
 
         if (isSelected (channel))
         {
-            page = page == Page::edit ? Page::fx : Page::edit;
+            page = page == Page::edit ? Page::fx : Page::edit;    // from FX or MOD back to EDIT
             return;
         }
         if (isGlobal() || (tab == Tab::noise && channel != numSoundChannels - 1))

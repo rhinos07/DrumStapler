@@ -407,6 +407,28 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         setParamValue (channelId (ch, ids::clipPost), sk.on ("DistFilterPos" + n) ? 1.0f : 0.0f);
         setParamValue (channelId (ch, ids::clipMix), sk.f ("DistMix" + n, 1.0f));
 
+        // Flanger (calibration, packages 50 to 60): delay and depth through the curves of the display, the speed
+        // as a period or, with Sync, a note value. 'FlangerDotted' has no effect in the original. Values are
+        // rounded to six places, so that the defaults of Stacker give exactly the defaults of DrumStapler.
+        auto round6 = [] (double v) { return (float) (std::round (v * 1.0e6) / 1.0e6); };
+        setParamValue (channelId (ch, ids::flOn), sk.on ("FlangerSwitch" + n) ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::flMode), sk.f ("FlangerMode" + n) > 0.5f ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::flDelay), round6 (25.0 * std::expm1 (4.0 * (double) sk.f ("FlangerDelay" + n, 0.28636807f)) / std::expm1 (4.0)));
+        setParamValue (channelId (ch, ids::flDepth), round6 (std::expm1 (2.0 * (double) sk.f ("FlangerModRate" + n, 0.24701436f)) / std::expm1 (2.0)));
+        setParamValue (channelId (ch, ids::flShape), (float) stacker::flangerShapeIndex (sk.f ("FlangerModSource" + n)));
+        const float flSpeed = sk.f ("FlangerModSpeed" + n, 0.5f);
+        setParamValue (channelId (ch, ids::flPeriod), round6 (stacker::flangerPeriodSeconds (flSpeed)));
+        setParamValue (channelId (ch, ids::flSync), sk.on ("FlangerSync" + n) ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::flNote), (float) stacker::flangerSyncStep (flSpeed));
+        setParamValue (channelId (ch, ids::flTriplet), sk.on ("FlangerTriplet" + n) ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::flRetrig), sk.on ("FlangerOscRetrigger" + n) ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::flPhase), sk.f ("FlangerModPhase" + n));
+        setParamValue (channelId (ch, ids::flFeedback), round6 (0.999 * (double) sk.f ("FlangerFeedback" + n, 0.5005005f)));
+        setParamValue (channelId (ch, ids::flNegative), sk.on ("FlangerFeedbackMode" + n) ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::flMix), sk.f ("FlangerMix" + n, 0.5f));
+        if (sounds[(size_t) ch] && sk.on ("FlangerSwitch" + n) && sk.f ("FlangerLowPass" + n, 1.0f) < 0.999f)
+            notes.add (ch, Kind::notConverted, channelName (ch) + ": flanger low pass is not converted");
+
         envs.amp[(size_t) ch] = readEnvelope (sk, false, ch);
         envs.pitch[(size_t) ch] = readEnvelope (sk, true, ch);
         if (ch == synthChannel)
@@ -471,8 +493,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
 
         applySimpleAmp (i, layerId (i, ids::attack), layerId (i, ids::hold), layerId (i, ids::decay));
 
-        if (path.isNotEmpty() && (sk.on ("LoFiSwitch" + n) || sk.on ("FlangerSwitch" + n) || sk.on ("RingModSwitch" + n)))
-            notes.add (i, Kind::notConverted, "Layer " + n + ": Digitize, Zero Flanger and Mod Shift are not converted");
+        if (path.isNotEmpty() && (sk.on ("LoFiSwitch" + n) || sk.on ("RingModSwitch" + n)))
+            notes.add (i, Kind::notConverted, "Layer " + n + ": Digitize and Mod Shift are not converted");
 
         // Stereo tools (calibration, packages 47a to 49c). Global Width shifts the width of each layer whose
         // width switch and 'GlobalWidthN' are on; 'GlobalWidthAmountN' has no effect in the original.
@@ -510,8 +532,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         setParamValue (ids::synVelSens, sk.f ("Velocity4", 1.0f));
 
         setParamValue (ids::synDrive, sk.f ("SynthDrive"));
-        if (sk.on ("LoFiSwitch4") || sk.on ("FlangerSwitch4") || sk.on ("RingModSwitch4"))
-            notes.add (synthChannel, Kind::notConverted, "Synth: Digitize, Zero Flanger and Mod Shift are not converted");
+        if (sk.on ("LoFiSwitch4") || sk.on ("RingModSwitch4"))
+            notes.add (synthChannel, Kind::notConverted, "Synth: Digitize and Mod Shift are not converted");
 
         if (noiseOn)
         {
