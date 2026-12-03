@@ -4260,8 +4260,9 @@ void testStereoTools (const juce::File& outDir)
         widthOk = widthOk && std::abs (g.first - em) < 2e-3 && std::abs (g.second - es) < 2e-3;
         widthText << " " << juce::String (w, 2) << ": M " << juce::String (g.first, 3) << " S " << juce::String (g.second, 3);
     }
-    check (widthOk && std::abs (ds::stacker::stereoWidthSide (1.0f) - 2.9953f) < 1e-3f && std::abs (ds::stacker::stereoWidthSide (0.75f) - 1.9976f) < 1e-3f,
-           "stereo tools: width M x 1 / 2 (1 - w), S x 2w / 1 + 3.99 (w - 0.5)" + widthText);
+    check (widthOk && std::abs (ds::stacker::stereoWidthSide (1.0f) - 2.99526f) < 2e-5f && std::abs (ds::stacker::stereoWidthSide (0.75f) - 1.99763f) < 2e-5f
+               && std::abs (ds::stacker::stereoWidthSide (0.51f) - 1.03991f) < 2e-5f,
+           "stereo tools: width M x 1 / 2 (1 - w), S x 2w / 1 + (2w - 1) 10^(6/20)" + widthText);
 
     // Mono limit at 20 kHz, width 0.5: a 101 Hz tone on the left is mono with M x 1.5, each side 0.75 x.
     {

@@ -497,9 +497,9 @@ constexpr float synthNoiseLevel = 0.7020f;
 inline int stereoModeIndex (float x) { return std::clamp ((int) std::lround (3.0f * x), 0, 3); }
 
 // VERIFIED: Width over mid M = (L + R) / 2 and side S = (L - R) / 2. Up to 0.5: M x 1, S x 2w. Above: M x 2 (1 - w),
-// S x (1 + 3.9905 (w - 0.5)) (measured 1.9976 at 0.75 and 2.9953 at 1, on four digits).
+// S x (1 + (2w - 1) 10^(6/20)), both exactly linear (16 points, on 1e-5).
 inline float stereoWidthMid (float w)  { w = clamp01 (w); return w <= 0.5f ? 1.0f : 2.0f * (1.0f - w); }
-inline float stereoWidthSide (float w) { w = clamp01 (w); return w <= 0.5f ? 2.0f * w : 1.0f + 3.9905f * (w - 0.5f); }
+inline float stereoWidthSide (float w) { w = clamp01 (w); return w <= 0.5f ? 2.0f * w : 1.0f + (2.0f * w - 1.0f) * 1.9952623f; }
 
 // VERIFIED: mono limit of the width, f = 20 + 19980 (e^(7x) - 1) / (e^7 - 1) Hz (as displayed). Below it the
 // side is removed (2nd order Butterworth high pass on S) and the mid gets s / 2 more (low pass on M).
