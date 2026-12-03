@@ -105,7 +105,12 @@ private:
     juce::int64 historyValid = 0;                            // samples written since the mode started
     bool countWasRunning = false;
     std::array<float, 2 * maxDelayEchoes * (maxDelayEchoes + 1) / 2> countTone {};
-    int echoHistorySize() const noexcept { return (int) (sampleRate * maxDelaySeconds * maxDelayEchoes) + 8; }
+    // Echo k reads the history with the Catmull-Rom kernel of one pass k times (3 k + 1 taps), from the delay
+    // k (whole - 1) on; kernel k starts at countKernelStart (k). Rebuilt when the delay changes.
+    static constexpr int countKernelStart (int k) noexcept { return (k - 1) * (3 * k + 2) / 2; }
+    std::array<float, (size_t) (maxDelayEchoes * (3 * maxDelayEchoes + 5) / 2)> countKernels {};   // countKernelStart (21)
+    float countKernelDelay = -1.0f;
+    int echoHistorySize() const noexcept { return (int) (sampleRate * maxDelaySeconds * maxDelayEchoes) + 2 * maxDelayEchoes + 8; }
 
     juce::Reverb reverb;
     juce::dsp::Convolution convolution;

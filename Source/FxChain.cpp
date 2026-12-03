@@ -230,32 +230,49 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
 
             if (countMode)
             {
-                const bool gliding = delayTimeSmoothed.isSmoothing();
-                float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
-                if (! gliding)
-                    delaySamples = std::round (delaySamples);
+                // VERIFIED: as in the fade mode, each pass reads the exact delay with a 4-point Catmull-Rom
+                // interpolation, so echo k is that kernel k times (taps from the delay k (whole - 1) to k (whole + 2)).
+                const float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
+                const int whole = (int) delaySamples;
+                if (delaySamples != countKernelDelay)
+                {
+                    countKernelDelay = delaySamples;
+                    const float f = 1.0f - (delaySamples - (float) whole), f2 = f * f, f3 = f2 * f;
+                    const float h[4] = { 0.5f * (f3 - f2), 0.5f * (-3.0f * f3 + 4.0f * f2 + f),        // delay whole - 1, whole
+                                         0.5f * (3.0f * f3 - 5.0f * f2 + 2.0f), 0.5f * (-f3 + 2.0f * f2 - f) };   // whole + 1, + 2
+                    std::copy (h, h + 4, countKernels.begin());
+                    for (int k = 2; k <= maxDelayEchoes; ++k)
+                    {
+                        const float* prev = countKernels.data() + countKernelStart (k - 1);
+                        float* next = countKernels.data() + countKernelStart (k);
+                        const int prevLen = 3 * (k - 1) + 1;
+                        std::fill (next, next + 3 * k + 1, 0.0f);
+                        for (int j = 0; j < prevLen; ++j)
+                            for (int m = 0; m < 4; ++m)
+                                next[j + m] += prev[j] * h[m];
+                    }
+                }
                 if (history != nullptr)
                 {
                     const int size = history->size;
                     history->left[(size_t) historyWrite] = inL;
                     history->right[(size_t) historyWrite] = inR;
                     ++historyValid;
+                    const juce::int64 limit = juce::jmin (historyValid, (juce::int64) size);
                     float sumL = 0.0f, sumR = 0.0f;
                     int stage = 0;
                     for (int k = 1; k <= echoes; ++k)
                     {
-                        const float back = (float) k * delaySamples;
                         float eL = 0.0f, eR = 0.0f;
-                        if (back < (float) historyValid && back < (float) (size - 2))
+                        const float* kernel = countKernels.data() + countKernelStart (k);
+                        const int first = k * (whole - 1);
+                        for (int j = 0; j <= 3 * k && first + j < limit; ++j)
                         {
-                            float pos = (float) historyWrite - back;
-                            if (pos < 0.0f)
-                                pos += (float) size;
-                            const int i0 = (int) pos;
-                            const int i1 = (i0 + 1) % size;
-                            const float frac = pos - (float) i0;
-                            eL = history->left[(size_t) i0] + frac * (history->left[(size_t) i1] - history->left[(size_t) i0]);
-                            eR = history->right[(size_t) i0] + frac * (history->right[(size_t) i1] - history->right[(size_t) i0]);
+                            int pos = historyWrite - (first + j);
+                            if (pos < 0)
+                                pos += size;
+                            eL += kernel[j] * history->left[(size_t) pos];
+                            eR += kernel[j] * history->right[(size_t) pos];
                         }
                         // The tone filter k times, as in k passes through the feedback.
                         for (int j = 0; j < k; ++j, ++stage)
