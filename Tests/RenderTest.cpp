@@ -4658,7 +4658,7 @@ void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stack
         off.mode = Mode::off;
 
         const auto a = play (data, amp, off, true);
-        auto db = [&a] (double t) { return 20.0 * std::log10 (a.getSample (0, (int) (t * sr))); };
+        auto db = [&] (double t) { return 20.0 * std::log10 (a.getSample (0, (int) (t * sr))); };
         check (std::abs (db (0.2) + 12.03) < 0.05 && std::abs (db (0.5) + 30.27) < 0.05 && std::abs (db (0.8) + 50.50) < 0.05,
                "calibration envelopes: the sample layer plays the amp curve (" + juce::String (db (0.2), 2) + ", " + juce::String (db (0.5), 2)
                    + ", " + juce::String (db (0.8), 2) + " dB)");
