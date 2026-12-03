@@ -65,6 +65,8 @@ public:
 
     // Multi-point amp and pitch envelopes. They are part of the state, not host parameters.
     ds::EnvelopeSet getEnvelopes() const;
+    // Tempo of the host as last seen by the audio thread (120 BPM without one), limited to 20..400.
+    double getTempo() const noexcept { return juce::jlimit (20.0, 400.0, currentBpm.load()); }
     void setEnvelopes (const ds::EnvelopeSet& set);
 
     // Macro assignments and macro names. They are part of the state, not host parameters.
@@ -138,6 +140,8 @@ public:
         testVoiceSeed = (juce::uint32) seed;
         useTestSeed = true;
     }
+    // Only in the test program: the tempo that a host would give (without a host: 120 BPM).
+    void setTestBpm (double bpm) { currentBpm = bpm; }
 #endif
 
     // Settings of the master effects from the current parameters
@@ -191,7 +195,7 @@ private:
     ds::FxChain fx;
     double currentSampleRate = 44100.0;
     int preparedBlockSize = 512;
-    double currentBpm = 120.0;
+    std::atomic<double> currentBpm { 120.0 };   // tempo of the host; 120 without one
     std::atomic<int> pendingAudition { 0 };
 
     std::array<float, ds::numChannels> blockPeaks {};

@@ -947,6 +947,7 @@ juce::String HelpPage::helpText()
         + "SPACE\nDelay, ducking, room and the impulse response are on the MASTER page for now. In Stacker they are the return channels DL and RV with their own sends.\n\n"
         + "SCATTER AND HUMANIZE\nSCATTER has the fixed start offset of each channel, as in Stacker. HUMANIZE is new: variation per hit, added to the fixed offsets. After a Stacker import it is off.\n\n"
         + "AMP AND PITCH: SIMPLE " + dot + " SHAPE " + dot + " OFF\nSIMPLE has a few knobs (attack, hold, decay or the pitch sweep of the synth). SHAPE is the multi-point envelope of Stacker. OFF: a sample plays to its end, or there is no pitch envelope. The synth has no OFF.\n\n"
+        + "NOISE " + dot + " SY\nThe own envelope of the synth noise, as in Stacker. Its length is a note value of the host tempo (T = triplet). OFF: the noise uses DECAY, or follows the AMP shape of the synth.\n\n"
         + "MOVING A CONTROL SWITCHES ITS UNIT ON\nAs in Stacker, the filter, EQ, Clip Filter and the synth switch on when you move one of their controls. Automation and loading do not switch anything on.\n\n"
         + "STACKER IMPORT\nThe line below the preset name shows the import status. Click it to see the notes by channel: not converted, approximated or missing file. Click a note to open its channel. Every import is an approximation, also without notes. The notes are not saved with a project.\n\n"
         + "NOT THERE YET\nDigitize, Zero Flanger, Mod Shift, stereo tools, gate, loop and normalise, the waveform editor, the return channels DL and RV with sends and pump, MOD 1-4 and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
@@ -1305,8 +1306,9 @@ void DrumStaplerEditor::layoutContent()
 
     // Lower area
     auto bar = juce::Rectangle<int> (0, lowerY, leftWidth, tabBarHeight).reduced (0, 2);
+    const int tabWidth = juce::jmin (140, (bar.getWidth() - 2 * 120 - 8) / juce::jmax (1, tabButtons.size()));
     for (auto* b : tabButtons)
-        b->setBounds (bar.removeFromLeft (140).reduced (1, 0));
+        b->setBounds (bar.removeFromLeft (tabWidth).reduced (1, 0));
     bar.removeFromLeft (bar.getWidth() - 2 * 120);
     for (auto* b : pageButtons)
         b->setBounds (bar.removeFromLeft (120).reduced (1, 0));
@@ -1362,6 +1364,7 @@ void DrumStaplerEditor::createNavigation()
     addButton (tabButtons, "tab-global",  "GLOBAL",  [] (View& v) { v.clickTab (View::Tab::global); });
     addButton (tabButtons, "tab-amp",     "AMP",     [] (View& v) { v.clickTab (View::Tab::amp); });
     addButton (tabButtons, "tab-pitch",   "PITCH",   [] (View& v) { v.clickTab (View::Tab::pitch); });
+    addButton (tabButtons, "tab-noise",   "NOISE",   [] (View& v) { v.clickTab (View::Tab::noise); });
     addButton (pageButtons, "page-edit",  "EDIT",    [] (View& v) { v.clickPage (View::Page::edit); });
     addButton (pageButtons, "page-fx",    "FX",      [] (View& v) { v.clickPage (View::Page::fx); });
     addButton (rightButtons, "right-assignments", "ASSIGNMENTS", [] (View& v) { v.right = View::RightPanel::assignments; });
@@ -1405,16 +1408,16 @@ void DrumStaplerEditor::applyView()
     const juce::String soundOnly ("Only for S1-S3 and SY. Click a channel name to go back.");
     const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
     const juce::StringArray tabNames { "SCATTER", "GLOBAL", "AMP" + dot + channelShortName (view.lastSound),
-                                       "PITCH" + dot + channelShortName (view.lastSound) };
+                                       "PITCH" + dot + channelShortName (view.lastSound), "NOISE" + dot + "SY" };
     for (int i = 0; i < tabButtons.size(); ++i)
     {
         auto* b = tabButtons[i];
-        const bool envelope = i == (int) View::Tab::amp || i == (int) View::Tab::pitch;
+        const bool envelope = i == (int) View::Tab::amp || i == (int) View::Tab::pitch || i == (int) View::Tab::noise;
         b->setButtonText (tabNames[i]);
         b->setColour (juce::TextButton::buttonOnColourId, envelope ? channelColour (view.lastSound) : textColour);
         b->setToggleState (i == (int) view.tab, juce::dontSendNotification);
         b->setEnabled (view.isTabEnabled ((View::Tab) i));
-        b->setTooltip (b->isEnabled() ? juce::String() : soundOnly);
+        b->setTooltip (b->isEnabled() ? juce::String() : i == (int) View::Tab::noise ? juce::String ("Only for SY: the own envelope of the noise.") : soundOnly);
     }
     for (int i = 0; i < pageButtons.size(); ++i)
     {
@@ -1431,9 +1434,9 @@ void DrumStaplerEditor::applyView()
     // Content of the lower area and the right panel
     scatterPage->setVisible (view.tab == View::Tab::scatter);
     globalPage->setVisible (view.isGlobal());
-    envelopePage->setVisible (view.tab == View::Tab::amp || isPitch);
+    envelopePage->setVisible (view.isEnvelopeTab());
     if (envelopePage->isVisible())
-        envelopePage->select (view.lastSound, isPitch);
+        envelopePage->select (view.lastSound, isPitch, view.tab == View::Tab::noise);
     assignmentList->setVisible (view.right == View::RightPanel::assignments);
     updatePresetPanel();
 

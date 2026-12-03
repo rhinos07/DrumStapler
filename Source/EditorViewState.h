@@ -14,11 +14,11 @@ struct EditorViewState
     static constexpr int master = 4;
 
     enum class Page { edit = 0, fx };
-    enum class Tab { scatter = 0, global, amp, pitch };
+    enum class Tab { scatter = 0, global, amp, pitch, noise };   // NOISE: only for SY
     enum class RightPanel { assignments = 0, presets };
 
     int selected = 0;                       // sound channel or master
-    int lastSound = 0;                      // AMP and PITCH belong to this channel
+    int lastSound = 0;                      // AMP, PITCH and NOISE belong to this channel
     Page page = Page::edit;                 // page of the last sound channel; it stays the same for MASTER
     Tab tab = Tab::amp;
     RightPanel right = RightPanel::presets;
@@ -33,14 +33,20 @@ struct EditorViewState
     // MASTER has only one page. It counts as EDIT. GLOBAL has no page.
     bool isPageActive (Page p) const noexcept { return ! isGlobal() && p == (isMaster() ? Page::edit : page); }
     bool isPageEnabled (Page p) const noexcept { return ! isGlobal() && (! isMaster() || p == Page::edit); }
-    bool isTabEnabled (Tab t) const noexcept { return ! isMaster() || (t != Tab::amp && t != Tab::pitch); }
+    bool isTabEnabled (Tab t) const noexcept
+    {
+        if (t == Tab::noise)
+            return ! isMaster() && lastSound == numSoundChannels - 1;
+        return ! isMaster() || (t != Tab::amp && t != Tab::pitch);
+    }
+    bool isEnvelopeTab() const noexcept { return tab == Tab::amp || tab == Tab::pitch || tab == Tab::noise; }
 
     void clickChannel (int channel) noexcept
     {
         if (channel == master)
         {
             if (tab != Tab::scatter)
-                tab = Tab::scatter;         // AMP, PITCH and GLOBAL do not belong to MASTER
+                tab = Tab::scatter;         // AMP, PITCH, NOISE and GLOBAL do not belong to MASTER
             selected = master;
             return;
         }
@@ -52,8 +58,8 @@ struct EditorViewState
             page = page == Page::edit ? Page::fx : Page::edit;
             return;
         }
-        if (isGlobal())
-            tab = Tab::amp;
+        if (isGlobal() || (tab == Tab::noise && channel != numSoundChannels - 1))
+            tab = Tab::amp;                 // NOISE belongs to SY only
         selected = lastSound = channel;
         page = Page::edit;
     }

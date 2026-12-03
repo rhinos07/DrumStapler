@@ -72,6 +72,8 @@ struct SynthLayerSetup
     ChannelFilterSetup filter;
     LayerEnvelope ampEnv;               // shape: replaces attack / decay of the body
     LayerEnvelope pitchEnv;             // shape: semitones relative to endFreq; replaces the sweep
+    NoiseEnvelope noiseEnvelope;        // shape: the noise follows it instead of its decay or the amp envelope
+    int noiseEnvSamples = 1;            // length of the noise envelope (from the host tempo)
     LayerFxSetup fx;                    // insert effects: after the filter, before the fader
 };
 

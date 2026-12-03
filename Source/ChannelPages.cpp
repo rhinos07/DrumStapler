@@ -265,9 +265,12 @@ SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
 
 void SynthEditPage::refresh()
 {
-    // With a multi-point amp envelope, the noise follows this envelope (see DrumVoice.cpp).
-    const bool followsEnvelope = processor.getEnvelopes().amp[(size_t) synthChannel].usesShape();
-    noiseDecay->setAvailable (! followsEnvelope, "Noise follows the AMP envelope in SHAPE mode");
+    // The noise follows its own envelope, or the amp envelope in SHAPE mode (see DrumVoice.cpp).
+    const auto envs = processor.getEnvelopes();
+    if (envs.noise.usesShape())
+        noiseDecay->setAvailable (false, "Noise follows its own envelope (NOISE tab)");
+    else
+        noiseDecay->setAvailable (! envs.amp[(size_t) synthChannel].usesShape(), "Noise follows the AMP envelope in SHAPE mode");
 }
 
 void SynthEditPage::paint (juce::Graphics& g)

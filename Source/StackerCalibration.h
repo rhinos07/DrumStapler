@@ -238,6 +238,29 @@ inline bool isSynthWaveMorph (float x)
 // with Q 0, at every sample rate.
 inline float noiseFilterHz (float x) { return 20.0f + 21980.0f * expShape (clamp01 (x), 6.0f); }
 
+// Noise envelope ('FXBPMEnv1'). VERIFIED (NV1 to NV6, ND1 to ND20, NT1 to NT6, NS1, NR9): 'Division' has 11
+// steps, k = floor (10 x). The length in beats of the host tempo is 2/3 x 2^(k - 5) for k = 0..8, 8 for k = 9 and
+// 32/3 for k = 10, at every sample rate. 'Triplet', 'Dot', 'Loop', 'AmpDepth', 'LowDepth' and 'HighDepth' have no
+// effect (ND21, ND22, NV11, NV12, NL1 to NL5).
+inline int noiseDivisionStep (float x) { return std::clamp ((int) std::floor (clamp01 (x) * 10.0f + 1.0e-4f), 0, 10); }
+
+inline double noiseEnvelopeBeats (int step)
+{
+    const int k = std::clamp (step, 0, 10);
+    if (k == 9)
+        return 8.0;
+    if (k == 10)
+        return 32.0 / 3.0;
+    return 2.0 / 3.0 * std::exp2 ((double) (k - 5));
+}
+
+// Names of the steps as note values (T = triplet; 1/1 = one bar of 4 beats).
+inline const char* noiseDivisionName (int step)
+{
+    static const char* names[] = { "1/128T", "1/64T", "1/32T", "1/16T", "1/8T", "1/4T", "1/2T", "1/1T", "2/1T", "2/1", "4/1T" };
+    return names[std::clamp (step, 0, 10)];
+}
+
 // Control position of a noise filter frequency (the inverse of noiseFilterHz).
 inline double noiseFilterPosition (double hz)
 {

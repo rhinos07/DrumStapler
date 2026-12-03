@@ -99,6 +99,10 @@ struct EnvelopeShape
         return a + (b - a) * stackerSegment (u, curve[(size_t) i]);
     }
 
+    // Noise envelope of Stacker (VERIFIED, NV1 to NV12, NK1 to NK6, NU1 to NU6): the levels are gains (0..1),
+    // the line runs straight in the gain along the segment line. After the last point its level holds.
+    float stackerLinearAt (float phase) const noexcept { return stackerSemitonesAt (phase); }
+
     // Pitch envelope of the synth in Stacker (VERIFIED): the line is straight in semitones.
     float stackerSemitonesAt (float phase) const noexcept
     {
@@ -153,6 +157,36 @@ struct LayerEnvelope
     bool usesShape() const noexcept { return mode == EnvelopeMode::shape; }
 };
 
+// Number of steps of the noise envelope length ('Division' of Stacker): see stacker::noiseEnvelopeBeats.
+constexpr int numNoiseDivisions = 11;
+
+// Own envelope of the synth noise. SHAPE: the noise follows it (length in beats of the host tempo).
+// OFF: the noise has its simple decay, or follows the amp envelope of the synth in SHAPE mode.
+struct NoiseEnvelope
+{
+    EnvelopeMode mode = EnvelopeMode::off;
+    int division = 4;          // 0..numNoiseDivisions - 1; 4 = 1/8T, the default of Stacker
+    EnvelopeShape shape;
+
+    NoiseEnvelope() noexcept
+    {
+        shape.numPoints = 3;
+        shape.level = { 1.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        shape.pos   = { 0.0f, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+    }
+
+    bool usesShape() const noexcept { return mode == EnvelopeMode::shape; }
+    void sanitise() noexcept
+    {
+        if (mode != EnvelopeMode::shape)
+            mode = EnvelopeMode::off;
+        division = std::clamp (division, 0, numNoiseDivisions - 1);
+        shape.sanitise();
+        for (auto& l : shape.level)
+            l = std::clamp (l, 0.0f, 1.0f);
+    }
+};
+
 // All envelopes of a sound. Index: 0..2 = sample layers, 3 = synth.
 // Amp levels are gains (0..1). Pitch levels are semitones relative to the layer pitch.
 struct EnvelopeSet
@@ -160,6 +194,7 @@ struct EnvelopeSet
     static constexpr int numEnvChannels = 4;
     std::array<LayerEnvelope, numEnvChannels> amp;
     std::array<LayerEnvelope, numEnvChannels> pitch;
+    NoiseEnvelope noise;   // of the synth
 
     // The envelopes always use the curves of Stacker (stackerGainAt, stackerSpeedAt, stackerSemitonesAt).
 
@@ -180,6 +215,7 @@ struct EnvelopeSet
             if (! isEnvelopeModeAllowed (true, ch, p.mode))
                 p.mode = defaultEnvelopeMode (true, ch);
         }
+        noise.sanitise();
     }
 };
 } // namespace ds

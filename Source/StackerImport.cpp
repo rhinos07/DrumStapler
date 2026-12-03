@@ -85,6 +85,30 @@ namespace
         return e;
     }
 
+    // Reads the noise envelope 'FXBPMEnv1' (2 = pump of the delay, 3 = pump of the impulse; 73 different .sksyn
+    // presets have the same shape as index 1 of the .sk presets that use them). Point 1 is at the start, point
+    // N + 1 at 'TimeN' of the length (no warp), 'CurveN' is the curve after point N, the levels are gains.
+    // Missing attributes: the default of Stacker (1 -> 0.5 at the middle -> 0).
+    NoiseEnvelope readNoiseEnvelope (const Sk& sk)
+    {
+        NoiseEnvelope e;
+        const juce::String name ("FXBPMEnv1");
+        e.mode = sk.on (name + "Switch") ? EnvelopeMode::shape : EnvelopeMode::off;
+        e.division = stacker::noiseDivisionStep (sk.f (name + "Division", 0.428f));
+        const NoiseEnvelope defaults;
+        e.shape.numPoints = stacker::envelopePoints (sk.f (name + "EndPoint", 2.0f / 7.0f));
+        for (int i = 0; i < e.shape.numPoints; ++i)
+        {
+            const auto n = juce::String (i + 1);
+            e.shape.level[(size_t) i] = stacker::clamp01 (sk.f (name + "Level" + n, defaults.shape.level[(size_t) i]));
+            e.shape.curve[(size_t) i] = sk.f (name + "Curve" + n, 0.5f);
+            if (i > 0)
+                e.shape.pos[(size_t) i] = stacker::clamp01 (sk.f (name + "Time" + juce::String (i), defaults.shape.pos[(size_t) i]));
+        }
+        e.sanitise();
+        return e;
+    }
+
     // Differences up to this value count as neutral (many presets store 0.001 instead of 0).
     bool differs (float value, float neutral) { return std::abs (value - neutral) > 0.002f; }
 
@@ -117,7 +141,6 @@ namespace
                 notes.add (channel, Kind::notConverted, where + ": not converted: " + items.joinIntoString (", "));
         };
 
-        const bool noiseOn = sk.on ("SynthNoiseActive") && sk.f ("SynthNoiseAmp") > 0.0f;
         const auto sounds = channelSounds (sk);
 
         //--- Channels: filter slope, normalise, Clip Filter option
@@ -145,17 +168,6 @@ namespace
                 && stacker::envelopePoints (sk.f ("AmpEnv" + n + "EndPoint", 2.0f / 7.0f)) == 1)
                 notes.add (ch, Kind::approximated, (ch == synthChannel ? juce::String ("Synth") : "Layer " + n)
                                                        + ": amp envelope with one point is approximated");
-        }
-
-        //--- Noise
-        if (sounds[(size_t) synthChannel] && noiseOn)
-        {
-            juce::StringArray items;
-            // 'FXBPMEnv1' is the noise envelope (2 = pump of the delay, 3 = pump of the impulse):
-            // 73 different .sksyn presets have the same shape as index 1 of the .sk presets that use them.
-            if (sk.on ("FXBPMEnv1Switch"))
-                items.add ("own envelope");
-            addNote (synthChannel, "Synth noise", items);
         }
 
         //--- Global controls: they act on the channels whose switch is on and whose amount is above 0
@@ -400,6 +412,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
 
         envs.amp[(size_t) ch] = readEnvelope (sk, false, ch);
         envs.pitch[(size_t) ch] = readEnvelope (sk, true, ch);
+        if (ch == synthChannel)
+            envs.noise = readNoiseEnvelope (sk);
         if (envs.pitch[(size_t) ch].usesShape() && sk.on ("PitchEnv" + n + "HzMode"))
             notes.add (ch, Kind::approximated, "Channel " + n + ": pitch envelope in Hz mode is read as semitones");
     }

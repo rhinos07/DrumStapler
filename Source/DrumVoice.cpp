@@ -147,6 +147,8 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
         y.clickPhase = 0.0;
         y.setup.ampEnv.shape.sanitise();
         y.setup.pitchEnv.shape.sanitise();
+        y.setup.noiseEnvelope.sanitise();
+        y.setup.noiseEnvSamples = juce::jmax (1, y.setup.noiseEnvSamples);
         y.ampEnvSamples = envSamples (y.setup.ampEnv, sampleRate);
         y.pitchEnvStep = 1.0f / (float) envSamples (y.setup.pitchEnv, sampleRate);
         y.random.setSeed ((juce::int64) seed);
@@ -328,8 +330,17 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
     const bool customPitch = p.pitchEnv.usesShape();
     const int bodyEnd = customAmp ? y.ampEnvSamples : p.attackSamples + p.decaySamples;
     const float ampStep = 1.0f / (float) y.ampEnvSamples;
+    // Noise envelope: after its last point the level of that point holds until the amp envelope of the synth ends;
+    // a longer noise envelope plays to its own end (VERIFIED: NU1 to NU4 end with the amp envelope, NV6 to NV9
+    // after it at their own length; up to 12 ms apart).
+    const bool noiseEnvOn = p.noiseEnvelope.usesShape();
+    const auto& noiseShape = p.noiseEnvelope.shape;
+    const bool noiseHolds = noiseEnvOn && noiseShape.level[(size_t) noiseShape.numPoints - 1] > 0.0f;
+    const int noiseEnd = ! noiseEnvOn ? (int) p.noiseDecaySamples
+                         : noiseHolds ? juce::jmax (p.noiseEnvSamples, bodyEnd) : p.noiseEnvSamples;
+    const float noiseEnvStep = 1.0f / (float) p.noiseEnvSamples;
     const int end = juce::jmax (bodyEnd,
-                                p.noise > 0.0f ? (int) p.noiseDecaySamples : 0,
+                                p.noise > 0.0f ? noiseEnd : 0,
                                 p.click > 0.0f ? (int) (0.01 * sampleRate) : 0);
     const double invSr = 1.0 / sampleRate;
     const float stackerDriveK = stacker::synthDrivePreGain (p.drive);
@@ -418,9 +429,16 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
                 if (side)
                     sideNoise = y.noiseFilter.processSample (1, sideNoise);
             }
-            // With a multi-point amp envelope the noise follows it; else it has its own decay.
+            // With its own envelope the noise follows only that one, not the amp envelope (VERIFIED, NV6 to NV9: the noise
+            // keeps its level while the amp envelope fades). Else: the multi-point amp envelope, or the simple decay.
             const float noiseGain = stacker::synthAmpGain (p.noise) * stacker::synthNoiseLevel;
-            const float envGain = customAmp ? noiseAmp : y.noiseEnv;
+            float envGain = customAmp ? noiseAmp : y.noiseEnv;
+            if (noiseEnvOn)
+            {
+                envGain = noiseShape.stackerLinearAt ((float) y.t * noiseEnvStep);
+                if (noiseHolds && y.t >= p.noiseEnvSamples)
+                    envGain *= envEndFade (y.t, noiseEnd);
+            }
             noiseL = noiseR = mid * envGain * noiseGain;
             if (side)
             {
