@@ -310,8 +310,8 @@ inline double delayFreeMs (float x) { return 1000.0 * std::expm1 (4.0 * (double)
 // scales the first echo with it, so echo k has the level g^k. VERIFIED (ERGEBNIS-OFFEN-49: ten values from 0.02
 // to 1 within 1e-7; the same law as the flanger feedback).
 // Level of the first echo for feedback 1 (the mix of DrumStapler is send x return x feedback x this).
-// VERIFIED on average (DT1 to DT16: median within 0.1 dB). Stacker itself varies by about +/-1 dB with the
-// delay time (probably its fractional read position); DrumStapler reads whole samples.
+// VERIFIED on average (DT1 to DT16: median within 0.1 dB). The peak varies by about +/-1 dB with the delay time:
+// both read the exact delay with a 4-point Catmull-Rom interpolation (FxChain, fade mode).
 constexpr float delayEchoLevel = 1.0f;
 
 inline float delayFeedback (float length)

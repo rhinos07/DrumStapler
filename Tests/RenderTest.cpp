@@ -4286,7 +4286,8 @@ void testDelay (const juce::File& outDir)
                         + ", mix " + juce::String (value (*synced, ids::pDelayMix), 7) + ", step " + juce::String (value (*synced, ids::pDelaySync))
                         + ", free " + juce::String (value (*free, ids::pDelayFree), 3) + ")"));
 
-    // Echo spacing of the master delay: an impulse, the first echo after the set time; time 0 gives no echo.
+    // Echo spacing of the master delay: an impulse, the first echo after the set time (read with a 4-point
+    // Catmull-Rom interpolation, so it is spread over 4 samples around 5721.6); time 0 gives no echo.
     auto firstEcho = [] (double seconds)
     {
         const double sr = 48000.0;
@@ -4299,25 +4300,23 @@ void testDelay (const juce::File& outDir)
         settings.delayMix = 0.5f;
         settings.duck = 0.0f;
         juce::AudioBuffer<float> buffer (2, 512);
-        int found = -1;
-        float echo = 0.0f;
-        for (int block = 0; block < 60 && found < 0; ++block)
+        double sum = 0.0, moment = 0.0;
+        for (int block = 0; block < 16; ++block)    // 8192 samples: only the first echo
         {
             buffer.clear();
             if (block == 0)
                 buffer.setSample (0, 0, 1.0f), buffer.setSample (1, 0, 1.0f);
             chain.process (buffer, 512, settings);
-            for (int i = 0; i < 512 && found < 0; ++i)
-                if (block * 512 + i > 0 && std::abs (buffer.getSample (0, i)) > 0.1f)
-                    found = block * 512 + i, echo = buffer.getSample (0, i);
+            for (int i = 0; i < 512; ++i)
+                if (block * 512 + i > 0)
+                    sum += buffer.getSample (0, i), moment += (double) (block * 512 + i) * buffer.getSample (0, i);
         }
-        return std::pair (found, echo);
+        return std::pair (std::abs (sum) > 1.0e-6 ? moment / sum : -1.0, sum);
     };
     const auto [at, level] = firstEcho (0.11920);
-    const auto [none, unused] = firstEcho (0.0);
-    juce::ignoreUnused (unused);
-    check (at == 5722 && std::abs (level - 0.5f) < 1.0e-4f && none < 0,
-           "delay: the first echo comes after " + juce::String (at) + " samples (119.2 ms) with the mix level, without loss; time 0 gives no echo");
+    const auto [none, noneLevel] = firstEcho (0.0);
+    check (std::abs (at - 0.11920 * 48000.0) < 0.01 && std::abs (level - 0.5) < 1.0e-4 && none < 0.0 && noneLevel == 0.0,
+           "delay: the first echo comes after " + juce::String (at, 3) + " samples (119.2 ms) with the mix level, without loss; time 0 gives no echo");
 
     // Width (FB0, VW1 to VW3): echo k is L = M (1 - w c), R = M (1 + w c), c = +1, -1, +1 ...; the first echo is
     // louder on the right. Width 0 leaves both sides equal.

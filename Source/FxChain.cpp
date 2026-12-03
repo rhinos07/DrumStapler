@@ -285,21 +285,25 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
             }
             else if (useDelay)
             {
-                // While the time glides the read position is interpolated; at a fixed time it is a whole sample, so
-                // the echos keep their high frequencies (linear interpolation would act as a low pass).
-                const bool gliding = delayTimeSmoothed.isSmoothing();
-                float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
-                if (! gliding)
-                    delaySamples = std::round (delaySamples);
-                float readPos = (float) delayWrite - delaySamples;
-                while (readPos < 0.0f)
-                    readPos += (float) delayLen;
-                const int i0 = (int) readPos;
+                // VERIFIED: Stacker reads the exact delay, not a whole sample, with a 4-point Catmull-Rom
+                // interpolation in each pass, so echo k is the kernel k times. The echoes match within -35 dB, mostly
+                // below -50 dB; the rest is the float precision of the delay time, which grows over many passes.
+                const float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
+                const int whole = (int) delaySamples;
+                const float frac = 1.0f - (delaySamples - (float) whole);     // read position (write - whole - 1) + frac
+                const int i0 = (delayWrite - whole - 1 + 2 * delayLen) % delayLen;
+                const int im = (i0 + delayLen - 1) % delayLen;
                 const int i1 = (i0 + 1) % delayLen;
-                const float frac = readPos - (float) i0;
-                const float dL = dlL[i0] + frac * (dlL[i1] - dlL[i0]);
-                const float dR = dlR[i0] + frac * (dlR[i1] - dlR[i0]);
-                const float dW = dlW[i0] + frac * (dlW[i1] - dlW[i0]);
+                const int i2 = (i0 + 2) % delayLen;
+                const float f2 = frac * frac, f3 = f2 * frac;
+                const float wm = 0.5f * (-f3 + 2.0f * f2 - frac);
+                const float w0 = 0.5f * (3.0f * f3 - 5.0f * f2 + 2.0f);
+                const float w1 = 0.5f * (-3.0f * f3 + 4.0f * f2 + frac);
+                const float w2 = 0.5f * (f3 - f2);
+                auto read = [&] (const float* d) { return wm * d[im] + w0 * d[i0] + w1 * d[i1] + w2 * d[i2]; };
+                const float dL = read (dlL);
+                const float dR = read (dlR);
+                const float dW = read (dlW);
 
                 // Tone filter in the feedback path (one-pole low pass)
                 toneState[0] = dL + toneCoef * (toneState[0] - dL);
