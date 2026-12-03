@@ -546,4 +546,15 @@ inline float flangerFeedbackGain (float f, bool negative)
 // VERIFIED: 'FlangerModSource' round (5 x): sine, triangle, saw up, saw down, square, random steps.
 inline int flangerShapeIndex (float x) { return std::clamp ((int) std::lround (5.0f * x), 0, 5); }
 
+// Mod Shift (ring modulator, ERGEBNIS-OFFEN-28, -31, -32).
+// VERIFIED (ERGEBNIS-OFFEN-51, 0.05 to 1 within 0.01 Hz): 'RingModFrequency' x -> 10 kHz (e^(4x) - 1) / (e^4 - 1).
+inline float modShiftCarrierHz (float x) { return 10000.0f * std::expm1 (4.0f * clamp01 (x)) / std::expm1 (4.0f); }
+// VERIFIED: 'RingModMode' displayed round (2x): 0 = ring, 1 = only the upper sideband, 2 = no effect
+// (0.3 acts as 0.5, 0.8 as 1).
+inline int modShiftModeIndex (float x) { return std::clamp ((int) std::lround (2.0f * clamp01 (x)), 0, 2); }
+// VERIFIED (ERGEBNIS-OFFEN-51): 'RingModMIDINote' x -> note floor (127 x) (default 0.4724 = 60), carrier
+// 440 Hz 2^((note - 69) / 12), the played note does not count. 'RingModMIDISwitch' stored 1 = the frequency
+// control, 0 = this note. The small offset keeps 60 for the stored default 0.47244096 (127 x = 60.0000016).
+inline int modShiftNote (float x) { return std::clamp ((int) std::floor (127.0 * (double) clamp01 (x) + 1.0e-6), 0, 127); }
+
 } // namespace ds::stacker

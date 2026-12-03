@@ -20,6 +20,8 @@ juce::StringArray stereoModeNames() { return { "Stereo", "Swap", "Mono L", "Mono
 juce::StringArray flangerModeNames()  { return { "Normal", "Through-Zero" }; }
 juce::StringArray flangerShapeNames() { return { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Random" }; }
 // The 11 note values of the flanger sync (calibration, package 57), short to long.
+juce::StringArray modShiftModeNames()   { return { "Ring", "Shift Up" }; }
+juce::StringArray modShiftSourceNames() { return { "Freq", "Note" }; }
 juce::StringArray flangerNoteNames()  { return { "1/128", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "3 bars", "4 bars" }; }
 
 juce::StringArray delaySyncNames()
@@ -118,6 +120,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat  (layout, channelId (ch, ids::flFeedback), n + "Flanger Feedback", Range (0.0f, 1.0f, 0.0f), 0.5f);
         addBool   (layout, channelId (ch, ids::flNegative), n + "Flanger Negative", false);
         addFloat  (layout, channelId (ch, ids::flMix),      n + "Flanger Mix", Range (0.0f, 1.0f, 0.0f), 0.5f);
+
+        // Mod Shift (calibration, packages 45 to 51). Defaults as in Stacker.
+        addBool   (layout, channelId (ch, ids::msOn),     n + "Mod Shift On", false);
+        addChoice (layout, channelId (ch, ids::msMode),   n + "Mod Shift Mode", modShiftModeNames(), 0);
+        addChoice (layout, channelId (ch, ids::msSource), n + "Mod Shift Source", modShiftSourceNames(), 0);
+        addFloat  (layout, channelId (ch, ids::msFreq),   n + "Mod Shift Freq", skewed (0.0f, 10000.0f, 500.0f), 500.0f, "Hz");
+        addFloat  (layout, channelId (ch, ids::msNote),   n + "Mod Shift Note", Range (0.0f, 127.0f, 1.0f), 60.0f);
+        addFloat  (layout, channelId (ch, ids::msMix),    n + "Mod Shift Mix", Range (0.0f, 1.0f, 0.0f), 0.5f);
     }
 
     for (int i = 0; i < numSampleLayers; ++i)

@@ -350,7 +350,8 @@ void ChannelFxPage::resized()
 
 //==============================================================================
 ChannelModPage::ChannelModPage (DrumStaplerProcessor& p, int ch)
-    : flanger (p, "FLANGER", channelColour (ch), 7, channelId (ch, ids::flOn))
+    : flanger (p, "FLANGER", channelColour (ch), 7, channelId (ch, ids::flOn)),
+      modShift (p, "MOD SHIFT", channelColour (ch), 3, channelId (ch, ids::msOn))
 {
     flanger.addChoice (channelId (ch, ids::flMode), "Mode", flangerModeNames());
     flanger.addKnob (channelId (ch, ids::flDelay), "Delay");
@@ -366,11 +367,22 @@ ChannelModPage::ChannelModPage (DrumStaplerProcessor& p, int ch)
     flanger.addToggle (channelId (ch, ids::flTriplet), "Triplet");
     flanger.addKnob (channelId (ch, ids::flPhase), "Phase");
     addAndMakeVisible (flanger);
+
+    modShift.addChoice (channelId (ch, ids::msMode), "Mode", modShiftModeNames());
+    modShift.addChoice (channelId (ch, ids::msSource), "Carrier", modShiftSourceNames());
+    modShift.addKnob (channelId (ch, ids::msMix), "Mix");
+    modShift.addKnob (channelId (ch, ids::msFreq), "Freq");
+    modShift.addKnob (channelId (ch, ids::msNote), "Note");
+    addAndMakeVisible (modShift);
 }
 
 void ChannelModPage::resized()
 {
-    flanger.setBounds (getLocalBounds().reduced (10, 6));
+    auto area = getLocalBounds().reduced (10, 6);
+    // The flanger has 7 columns, Mod Shift 3: split the width in that ratio.
+    flanger.setBounds (area.removeFromLeft ((area.getWidth() - sectionGap) * 7 / 10));
+    area.removeFromLeft (sectionGap);
+    modShift.setBounds (area);
 }
 
 //==============================================================================

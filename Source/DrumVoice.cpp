@@ -344,7 +344,7 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         float l = readHermite (srcL, frames, readPos);
         float r = readHermite (srcR, frames, readPos);
 
-        // As in Stacker (calibration, packages 41, 45, 47, 48): envelope -> Clip Filter -> EQ -> Flanger -> layer filter ->
+        // As in Stacker (calibration, packages 41, 45, 47, 48): envelope -> Clip Filter -> EQ -> Flanger -> Mod Shift -> layer filter ->
         // stereo tools -> pan and fader. The envelope acts before the insert effects (the distortion follows it).
         l *= s.env;
         r *= s.env;

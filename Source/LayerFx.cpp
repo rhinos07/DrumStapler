@@ -75,6 +75,7 @@ void LayerFx::start (const LayerFxSetup& newSetup, double sampleRate)
     }
     clipActive = setup.clipOn && (filterActive || setup.drive > 0.001f) && setup.mix > 0.001f;
     flanger.start (setup.flanger, sampleRate);
+    modShift.start (setup.modShift, sampleRate);
 }
 
 // Drive 0..1 = 0..30 dB gain into the curve. The output is turned down by half of that gain (in dB),
@@ -118,6 +119,7 @@ void LayerFx::process (float& left, float& right) noexcept
             }
 
     flanger.process (left, right);
+    modShift.process (left, right);
 }
 
 void LayerFx::processClip (float& left, float& right) noexcept

@@ -157,6 +157,11 @@ private:
     // Retrigger the movement runs from the start of processing, only while the flanger is on, and ignores the
     // song position and the transport.
     std::array<double, ds::numChannels> flangerClock {};
+    double modShiftCarrierHz (int channel) const;
+    // Free-running carrier of each channel's Mod Shift, in cycles. VERIFIED (ERGEBNIS-OFFEN-28 and -51, 16
+    // recordings within 0.5 degrees): the sine carrier runs from the start of processing and does not restart
+    // with a note. ESTIMATE as for the flanger: it runs only while Mod Shift is on.
+    std::array<double, ds::numChannels> modShiftClock {};
     void updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples);
     void storeSample (int layer, ds::SampleDataPtr data);
     juce::File resolveFile (const juce::String& path) const;

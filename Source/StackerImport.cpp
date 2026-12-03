@@ -429,6 +429,17 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         if (sounds[(size_t) ch] && sk.on ("FlangerSwitch" + n) && sk.f ("FlangerLowPass" + n, 1.0f) < 0.999f)
             notes.add (ch, Kind::notConverted, channelName (ch) + ": flanger low pass is not converted");
 
+        // Mod Shift (ring modulator, calibration, packages 45, 46, 51): mode 2 has no effect and imports as off.
+        // 'RingModMIDISwitch' stored 1 means the frequency control. 'RingModWidth' has no effect in the original.
+        const int msMode = stacker::modShiftModeIndex (sk.f ("RingModMode" + n));
+        setParamValue (channelId (ch, ids::msOn), sk.on ("RingModSwitch" + n) && msMode < 2 ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::msMode), msMode == 1 ? 1.0f : 0.0f);
+        setParamValue (channelId (ch, ids::msSource), sk.f ("RingModMIDISwitch" + n, 1.0f) > 0.5f ? 0.0f : 1.0f);
+        setParamValue (channelId (ch, ids::msFreq),
+                       (float) (std::round (stacker::modShiftCarrierHz (sk.f ("RingModFrequency" + n, 0.32572189f)) * 1000.0) / 1000.0));
+        setParamValue (channelId (ch, ids::msNote), (float) stacker::modShiftNote (sk.f ("RingModMIDINote" + n, 0.47244096f)));
+        setParamValue (channelId (ch, ids::msMix), sk.f ("RingModMix" + n, 0.5f));
+
         envs.amp[(size_t) ch] = readEnvelope (sk, false, ch);
         envs.pitch[(size_t) ch] = readEnvelope (sk, true, ch);
         if (ch == synthChannel)
@@ -493,8 +504,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
 
         applySimpleAmp (i, layerId (i, ids::attack), layerId (i, ids::hold), layerId (i, ids::decay));
 
-        if (path.isNotEmpty() && (sk.on ("LoFiSwitch" + n) || sk.on ("RingModSwitch" + n)))
-            notes.add (i, Kind::notConverted, "Layer " + n + ": Digitize and Mod Shift are not converted");
+        if (path.isNotEmpty() && sk.on ("LoFiSwitch" + n))
+            notes.add (i, Kind::notConverted, "Layer " + n + ": Digitize is not converted");
 
         // Stereo tools (calibration, packages 47a to 49c). Global Width shifts the width of each layer whose
         // width switch and 'GlobalWidthN' are on; 'GlobalWidthAmountN' has no effect in the original.
@@ -532,8 +543,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         setParamValue (ids::synVelSens, sk.f ("Velocity4", 1.0f));
 
         setParamValue (ids::synDrive, sk.f ("SynthDrive"));
-        if (sk.on ("LoFiSwitch4") || sk.on ("RingModSwitch4"))
-            notes.add (synthChannel, Kind::notConverted, "Synth: Digitize and Mod Shift are not converted");
+        if (sk.on ("LoFiSwitch4"))
+            notes.add (synthChannel, Kind::notConverted, "Synth: Digitize is not converted");
 
         if (noiseOn)
         {
