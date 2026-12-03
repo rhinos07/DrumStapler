@@ -438,7 +438,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     expect (with (delay, { { "DelayLength", "0.9" } }), "Delay", "length", false, "Length is converted");
     expect (with (delay, { { "DelaySync", "0" }, { "DelayTriplet", "0" } }), "Delay", "triplet", false, "Triplet without Sync");
     for (const auto& [attribute, value, item] : std::vector<std::array<juce::String, 3>> {
-             { "DelayMode", "1", "model" }, { "DelayMode", "1", "shape" },
+             { "DelayMode", "1", "shape" },
              { "DelayModDepth", "0.1", "modulation" },
              { "DelayTriplet", "0", "triplet and dotted switches" }, { "DelayDotted", "0", "triplet and dotted switches" } })
     {
@@ -467,7 +467,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     const Attributes unread { { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
                               { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" },
                               { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
-                              { "DelayMode", "1" }, { "DelayShape", "0.9" },
+                              { "DelayShape", "0.9" },
                               { "DelayModDepth", "0.2" }, { "DelayTriplet", "0" },
                               { "DelayDotted", "0" }, { "ReverbTune", "1" }, { "ReverbHiPass", "1" }, { "ReverbStartPhase", "0.1" },
                               { "ReverbEndPhase", "0.8" }, { "ReverbReverse", "1" }, { "ReverbWidth", "0.2" } };
@@ -4052,8 +4052,16 @@ void testDelay (const juce::File& outDir)
                                                                         { 0.9375f, 774.67 }, { 1.0f, 1000.0 } })
         if (std::abs (sc::delayFreeMs (x) - ms) > 0.01)
             wrong.add ("free (" + juce::String (x) + ") = " + juce::String (sc::delayFreeMs (x), 2));
-    if (sc::delayFeedback (0.0f) != 0.0f || std::abs (sc::delayFeedback (0.5f) - 0.72f) > 1.0e-6f || std::abs (sc::delayFeedback (1.0f) - 0.96f) > 1.0e-6f)
+    // ERGEBNIS-OFFEN-49: (0.999 x)^0.42 at 0.02, 0.5 and 1.
+    if (sc::delayFeedback (0.0f) != 0.0f || std::abs (sc::delayFeedback (0.02f) - 0.1933081f) > 2.0e-7f
+        || std::abs (sc::delayFeedback (0.5f) - 0.7471106f) > 2.0e-7f || std::abs (sc::delayFeedback (1.0f) - 0.9995799f) > 2.0e-7f)
         wrong.add ("feedback");
+    // ERGEBNIS-OFFEN-48: echoes in DelayMode 1.
+    for (const auto& [x, n] : std::vector<std::pair<float, int>> { { 0.0f, 1 }, { 0.03f, 1 }, { 0.07f, 2 }, { 0.1f, 2 }, { 0.11f, 3 },
+                                                                    { 0.15f, 3 }, { 0.26f, 5 }, { 0.3f, 6 }, { 0.35f, 7 }, { 0.375f, 8 },
+                                                                    { 0.545f, 11 }, { 0.663f, 13 }, { 1.0f, 20 } })
+        if (sc::delayEchoCount (x) != n)
+            wrong.add ("echoes (" + juce::String (x) + ") = " + juce::String (sc::delayEchoCount (x)));
     check (wrong.isEmpty() && delaySyncNames().size() == 22 && delaySyncNames()[10] == "1/16",
            "delay: 22 note values, free time and feedback as measured" + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
 
@@ -4073,11 +4081,16 @@ void testDelay (const juce::File& outDir)
     auto synced = import ("sync", send + "DelaySync=\"1\" DelayTime=\"0.75\" DelayLength=\"0.25\"");
     auto free = import ("free", send + "DelaySync=\"0\" DelayTime=\"0.625\" DelayLength=\"1\" DelayWidth=\"0.625\"");
     check (synced != nullptr && free != nullptr && value (*synced, ids::pDelaySyncOn) > 0.5f && (int) value (*synced, ids::pDelaySync) == 15
-               && std::abs (value (*synced, ids::pDelayFb) - 0.54f) < 0.001f && std::abs (value (*synced, ids::pDelayMix) - 0.54f) < 0.001f
+               && std::abs (value (*synced, ids::pDelayFb) - 0.5584089f) < 1.0e-6f && std::abs (value (*synced, ids::pDelayMix) - 0.5584089f) < 1.0e-4f
                && value (*free, ids::pDelaySyncOn) < 0.5f && std::abs (value (*free, ids::pDelayFree) - 208.64f) < 0.01f
-               && std::abs (value (*free, ids::pDelayFb) - 0.96f) < 0.001f && value (*synced, ids::pDelayWidth) == 0.0f
+               && std::abs (value (*free, ids::pDelayFb) - 0.9995799f) < 1.0e-6f && value (*synced, ids::pDelayWidth) == 0.0f
+               && (int) value (*synced, ids::pDelayMode) == 0
                && std::abs (value (*free, ids::pDelayWidth) - 0.625f) < 1.0e-6f,
-           "delay import: Sync, note value, free time, feedback, width; the mix carries the feedback of the first echo");
+           "delay import: Sync, note value, free time, feedback, width; the mix carries the feedback of the first echo"
+               + (synced == nullptr || free == nullptr ? juce::String()
+                  : " (fb " + juce::String (value (*synced, ids::pDelayFb), 7) + " / " + juce::String (value (*free, ids::pDelayFb), 7)
+                        + ", mix " + juce::String (value (*synced, ids::pDelayMix), 7) + ", step " + juce::String (value (*synced, ids::pDelaySync))
+                        + ", free " + juce::String (value (*free, ids::pDelayFree), 3) + ")"));
 
     // Echo spacing of the master delay: an impulse, the first echo after the set time; time 0 gives no echo.
     auto firstEcho = [] (double seconds)
@@ -4455,6 +4468,76 @@ void testFlanger (const juce::File& outDir)
                     && value (*defaults, ids::flRetrig) < 0.5f && std::abs (value (*defaults, ids::flPeriod) - 1.128273f) < 1e-6f
                     && ! hasNote (notes, "Flanger") && ! hasNote (defaultNotes, "low pass") && hasNote (lowPassNotes, "flanger low pass");
     check (ok, "flanger: import of all controls; defaults of Stacker give the defaults of DrumStapler; low pass below 1 is a note");
+}
+
+// Echo count mode of the delay (ERGEBNIS-OFFEN-46, -48, -49): N echoes at full level, width, import.
+void testDelayEchoCount (const juce::File& outDir)
+{
+    auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
+    {
+        ds::FxChain chain;
+        chain.prepare (48000.0, 512);
+        if (withHistory)
+            chain.ensureEchoHistory();
+        // A lead-in, so that the delay time has finished its glide from 0 (50 ms).
+        juce::AudioBuffer<float> lead (2, 4800);
+        lead.clear();
+        chain.process (lead, lead.getNumSamples(), settings);
+        juce::AudioBuffer<float> b (2, length);
+        b.clear();
+        b.setSample (0, 0, 1.0f);
+        b.setSample (1, 0, 1.0f);
+        chain.process (b, b.getNumSamples(), settings);
+        return b;
+    };
+    ds::FxSettings s;
+    s.delaySeconds = 0.01;      // 480 samples
+    s.delayEchoes = 5;
+    s.delayMix = 1.0f;
+    s.delayTone = 20000.0f;
+    s.delayWidth = 0.25f;
+    s.duck = 0.0f;
+    const auto b = run (s, true, 4000);
+    bool ok = true;
+    juce::String got;
+    for (int k = 1; k <= 7; ++k)
+    {
+        const float l = b.getSample (0, 480 * k), r = b.getSample (1, 480 * k);
+        const float wantL = k > 5 ? 0.0f : (k % 2 == 1 ? 0.75f : 1.0f), wantR = k > 5 ? 0.0f : (k % 2 == 1 ? 1.0f : 0.75f);
+        ok = ok && std::abs (l - wantL) < 1.0e-6f && std::abs (r - wantR) < 1.0e-6f;
+        got << k << ": " << juce::String (l, 3) << "/" << juce::String (r, 3) << "  ";
+    }
+    float rest = 0.0f;
+    for (int i = 1; i < b.getNumSamples(); ++i)
+        if (i % 480 != 0)
+            rest = juce::jmax (rest, std::abs (b.getSample (0, i)), std::abs (b.getSample (1, i)));
+    check (ok && rest < 1.0e-7f, "delay count mode: 5 echoes at full level, the quiet side 1 - w (left first), then silence (" + got + ")");
+
+    const auto none = run (s, false, 2000);
+    float noEcho = 0.0f;
+    for (int i = 1; i < none.getNumSamples(); ++i)
+        noEcho = juce::jmax (noEcho, std::abs (none.getSample (0, i)));
+    check (noEcho == 0.0f, "delay count mode: silent until its memory is there");
+
+    // Import
+    const auto folder = outDir.getChildFile ("delaycount");
+    folder.createDirectory();
+    const auto file = folder.getChildFile ("count.sk");
+    file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" MixerFader1=\"0.76\" "
+                          "MixerSendA1=\"1\" MixerFader5=\"0.76\" DelayMode=\"1\" DelayLength=\"0.663\"/>\n");
+    DrumStaplerProcessor p;
+    std::vector<ds::ImportNote> notes;
+    const bool loaded = p.importStackerPreset (file, notes);
+    auto value = [&] (const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+    bool shapeNote = false, modelNote = false;
+    for (const auto& n : notes)
+    {
+        shapeNote = shapeNote || n.text.contains ("shape");
+        modelNote = modelNote || n.text.contains ("model");
+    }
+    check (loaded && (int) value (ids::pDelayMode) == 1 && (int) value (ids::pDelayEchoes) == 13 && std::abs (value (ids::pDelayMix) - 1.0f) < 1.0e-4f
+               && shapeNote && ! modelNote,
+           "delay count mode: import with 13 echoes at the full level; only the shape is a note");
 }
 
 // Mod Shift (ERGEBNIS-OFFEN-28, -31, -32): sidebands of the ring, single sideband shift, conversions, import.
@@ -6892,6 +6975,7 @@ int main (int argc, char* argv[])
     testStereoTools (outDir);
     testFlanger (outDir);
     testModShift (outDir);
+    testDelayEchoCount (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

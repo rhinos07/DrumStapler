@@ -17,6 +17,12 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
     wetBuffer.setSize (2, maxBlockSize);
 
     delayLine.setSize (3, (int) (sampleRate * maxDelaySeconds) + 4);
+    // A history of another sample rate does not fit; ensureEchoHistory makes a new one when needed.
+    if (echoHistoryStore != nullptr && echoHistoryStore->size != echoHistorySize())
+    {
+        echoHistory.store (nullptr);
+        echoHistoryStore.reset();
+    }
     delayTimeSmoothed.reset (sampleRate, 0.05);
     outputGain.reset (sampleRate, 0.02);
     outputGainStarted = false;
@@ -38,6 +44,10 @@ void FxChain::reset()
     delayLine.clear();
     delayWrite = 0;
     toneState[0] = toneState[1] = toneState[2] = 0.0f;
+    historyWrite = 0;
+    historyValid = 0;
+    countWasRunning = false;
+    countTone.fill (0.0f);
     duckEnv = 0.0f;
     reverb.reset();
     convolution.reset();
@@ -164,9 +174,21 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
         // lose only the feedback factor).
         const bool toneOn = s.delayTone < 19999.0f;
         const float toneCoef = toneOn ? std::exp (-juce::MathConstants<float>::twoPi * s.delayTone / (float) sampleRate) : 0.0f;
-        delayTimeSmoothed.setTargetValue ((float) juce::jlimit (0.001, maxDelaySeconds - 0.01, s.delaySeconds));
+        delayTimeSmoothed.setTargetValue ((float) juce::jlimit (0.001, maxDelaySeconds, s.delaySeconds));
 
-        if (useDelay)
+        // Echo count mode (VERIFIED, ERGEBNIS-OFFEN-46, -48, -49): N echoes, each at the full level, then silence.
+        // The history only counts from the start of the mode, so older input never comes back.
+        EchoHistory* history = echoHistory.load (std::memory_order_acquire);
+        const bool countMode = useDelay && s.delayEchoes > 0;
+        const int echoes = juce::jlimit (1, maxDelayEchoes, s.delayEchoes);
+        if (countMode && ! countWasRunning)
+        {
+            historyValid = 0;
+            countTone.fill (0.0f);
+        }
+        countWasRunning = countMode;
+
+        if (useDelay && ! countMode)
             delayLineSilent = false;
 
         float* dlL = delayLine.getWritePointer (0);
@@ -206,7 +228,62 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
             duckEnv = level + coef * (duckEnv - level);
             const float duckGain = 1.0f - s.duck * juce::jmin (1.0f, duckEnv * 2.0f);
 
-            if (useDelay)
+            if (countMode)
+            {
+                const bool gliding = delayTimeSmoothed.isSmoothing();
+                float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
+                if (! gliding)
+                    delaySamples = std::round (delaySamples);
+                if (history != nullptr)
+                {
+                    const int size = history->size;
+                    history->left[(size_t) historyWrite] = inL;
+                    history->right[(size_t) historyWrite] = inR;
+                    ++historyValid;
+                    float sumL = 0.0f, sumR = 0.0f;
+                    int stage = 0;
+                    for (int k = 1; k <= echoes; ++k)
+                    {
+                        const float back = (float) k * delaySamples;
+                        float eL = 0.0f, eR = 0.0f;
+                        if (back < (float) historyValid && back < (float) (size - 2))
+                        {
+                            float pos = (float) historyWrite - back;
+                            if (pos < 0.0f)
+                                pos += (float) size;
+                            const int i0 = (int) pos;
+                            const int i1 = (i0 + 1) % size;
+                            const float frac = pos - (float) i0;
+                            eL = history->left[(size_t) i0] + frac * (history->left[(size_t) i1] - history->left[(size_t) i0]);
+                            eR = history->right[(size_t) i0] + frac * (history->right[(size_t) i1] - history->right[(size_t) i0]);
+                        }
+                        // The tone filter k times, as in k passes through the feedback.
+                        for (int j = 0; j < k; ++j, ++stage)
+                        {
+                            if (! toneOn)
+                                continue;
+                            auto& sl = countTone[(size_t) (2 * stage)];
+                            auto& sr = countTone[(size_t) (2 * stage + 1)];
+                            sl = eL + toneCoef * (sl - eL);
+                            sr = eR + toneCoef * (sr - eR);
+                            eL = sl;
+                            eR = sr;
+                        }
+                        // VERIFIED (ERGEBNIS-OFFEN-49): only the quiet side gets quieter, 1 - w; the first echo is
+                        // quiet on the left, then the sides alternate.
+                        if ((k & 1) != 0)
+                            eL *= 1.0f - s.delayWidth;
+                        else
+                            eR *= 1.0f - s.delayWidth;
+                        sumL += eL;
+                        sumR += eR;
+                    }
+                    historyWrite = (historyWrite + 1) % size;
+                    wetL[i] += sumL * s.delayMix;
+                    wetR[i] += sumR * s.delayMix;
+                }
+            }
+            else if (useDelay)
             {
                 // While the time glides the read position is interpolated; at a fixed time it is a whole sample, so
                 // the echos keep their high frequencies (linear interpolation would act as a low pass).
@@ -262,6 +339,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
             delayLine.clear();
             delayLineSilent = true;
         }
+        countWasRunning = false;
         duckEnv = 0.0f;
     }
 
@@ -279,5 +357,17 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
         left[i] *= g;
         right[i] *= g;
     }
+}
+
+void FxChain::ensureEchoHistory()
+{
+    if (echoHistory.load (std::memory_order_acquire) != nullptr)
+        return;
+    auto h = std::make_unique<EchoHistory>();
+    h->size = echoHistorySize();
+    h->left.assign ((size_t) h->size, 0.0f);
+    h->right.assign ((size_t) h->size, 0.0f);
+    echoHistoryStore = std::move (h);
+    echoHistory.store (echoHistoryStore.get(), std::memory_order_release);
 }
 } // namespace ds

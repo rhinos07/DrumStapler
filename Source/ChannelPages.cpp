@@ -397,7 +397,7 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
       eq (p, "EQ", masterColour, 4),
       compressor (p, "COMPRESSOR", masterColour, 6),
       exportSection (p, "EXPORT", masterColour, 1),
-      space (p, "SPACE", masterColour, 12),
+      space (p, "SPACE", masterColour, 14),
       impulse (p, "IMPULSE RESPONSE", masterColour, 1)
 {
     drive.addKnob (ids::fxDrive, "Drive");
@@ -419,7 +419,9 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
     space.addToggle (ids::pDelaySyncOn, "Sync");
     space.addChoice (ids::pDelaySync, "Delay Time", delaySyncNames());
     delayFree = &space.addKnob (ids::pDelayFree, "Time Free");
-    space.addKnob (ids::pDelayFb, "Feedback");
+    space.addChoice (ids::pDelayMode, "Mode", delayModeNames());
+    delayFb = &space.addKnob (ids::pDelayFb, "Feedback");
+    delayEchoes = &space.addKnob (ids::pDelayEchoes, "Echoes");
     space.addKnob (ids::pDelayWidth, "Width");
     space.addKnob (ids::pDelayTone, "Tone");
     space.addKnob (ids::pDelayMix, "Delay Mix");
@@ -443,6 +445,17 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
             }
         });
         syncWatcher->sendInitialUpdate();
+    }
+
+    if (auto* modeParam = p.apvts.getParameter (ids::pDelayMode))
+    {
+        modeWatcher = std::make_unique<juce::ParameterAttachment> (*modeParam, [this] (float value)
+        {
+            const bool count = (int) std::lround (value) == 1;
+            delayFb->setAvailable (! count, "Count mode: every echo has the full level");
+            delayEchoes->setAvailable (count, "Fade mode: the feedback sets how the echos fade");
+        });
+        modeWatcher->sendInitialUpdate();
     }
 
     impulse.setHeaderHeight (64);

@@ -207,6 +207,13 @@ void DrumStaplerProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     for (auto& v : voices)
         v.prepare (sampleRate, samplesPerBlock);
     fx.prepare (sampleRate, samplesPerBlock);
+    updateEchoHistory();
+}
+
+void DrumStaplerProcessor::updateEchoHistory()
+{
+    if ((int) param (ids::pDelayMode) == 1)
+        fx.ensureEchoHistory();
 }
 
 void DrumStaplerProcessor::releaseResources()
@@ -343,6 +350,8 @@ void DrumStaplerProcessor::setStackerFolder (const juce::File& folder)
 
 void DrumStaplerProcessor::timerCallback()
 {
+    updateEchoHistory();
+
     // Release samples that no voice uses any more.
     const juce::ScopedLock gl (graveyardLock);
     graveyard.erase (std::remove_if (graveyard.begin(), graveyard.end(),
@@ -646,6 +655,8 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     s.compMix = param (ids::fxCompMix);
     s.delaySeconds = param (ids::pDelaySyncOn) > 0.5f ? delaySyncBeats ((int) param (ids::pDelaySync)) * 60.0 / getTempo()
                                                       : param (ids::pDelayFree) * 0.001;
+    s.delaySeconds = juce::jmin (s.delaySeconds, FxChain::maxDelaySeconds);    // VERIFIED: at most 4000 ms
+    s.delayEchoes = (int) param (ids::pDelayMode) == 1 ? juce::jlimit (1, FxChain::maxDelayEchoes, (int) param (ids::pDelayEchoes)) : 0;
     s.delayFeedback = param (ids::pDelayFb);
     s.delayWidth = param (ids::pDelayWidth);
     s.delayTone = param (ids::pDelayTone);
@@ -875,6 +886,7 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     }
 
     loadImpulse (resolveFile (files.getProperty (impulseProp).toString()));
+    updateEchoHistory();
 }
 
 bool DrumStaplerProcessor::savePresetFile (const juce::File& file)
