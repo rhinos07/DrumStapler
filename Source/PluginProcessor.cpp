@@ -412,6 +412,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         f.lowRes = param (channelId (ch, ids::lowRes));
         f.highCut = cutoff (ModTarget::highCut, ids::highCut);
         f.highRes = param (channelId (ch, ids::highRes));
+        f.stages = 1 << juce::jlimit (0, 2, (int) param (channelId (ch, ids::filterSlope)));
         return f;
     };
 

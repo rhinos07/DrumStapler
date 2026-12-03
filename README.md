@@ -16,7 +16,7 @@ presets at the right. The window can be scaled from 75 to 200 % (resize corner, 
 | **Channel strip** (S1, S2, S3, SY) | Fader with level meter, **M**ute and **S**olo, Pan, Tune. Sample layers have a bar with a menu (**Load Sample...**, **Remove Sample**), previous and next sample in the folder, and a dice for a random sample. Drop files from Explorer or Finder on a strip. |
 | **Channel name** | A click opens the channel in the middle, a second click changes between **EDIT** and **FX**. A right-click opens the channel menu. |
 | **EDIT** | Samples: sample bar, start, velocity, reverse, key track, pan, tune, fine. Synth: power, **OSC** (wave, level, drive, click) and **NOISE** (level, decay, filter, tone, resonance, colour, width), pan, tune, velocity, key track. |
-| **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel. |
+| **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel, with the slope 12, 24 or 48 dB (the resonance acts only with 12 dB). |
 | **AMP / PITCH** | The envelopes of the last opened channel: **SIMPLE** (a few knobs), **SHAPE** (up to 8 points with curves and length) or **OFF** (a sample plays to its end; no pitch envelope). The synth has no OFF. |
 | **NOISE** | Only for SY: the own envelope of the synth noise, as in Stacker. **SHAPE**: up to 8 points with curves; the length is a note value of the host tempo (1/128T to 4/1T). **OFF**: the noise uses its decay, or follows the AMP shape. |
 | **SCATTER** | The fixed start offset of each channel, and **HUMANIZE**: variation per hit (time, spread, level, pitch), added to the fixed offsets. |
@@ -66,7 +66,7 @@ original (Stacker 1.0.1), the rest are estimates:
 |---|---|
 | Samples and impulse response (also found by file name in the library and Stacker folders) | Digitize, Zero Flanger, Mod Shift and the Clip Filter option |
 | Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | Stereo tools |
-| Filter on/off, low cut, high cut, resonance | Filter slope |
+| Filter on/off, low cut, high cut, resonance, slope (12, 24, 48 dB; Rez is 12 dB with resonance) | |
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer | Sample end point, loop mode, normalise, gate mode |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
@@ -76,7 +76,8 @@ original (Stacker 1.0.1), the rest are estimates:
 | Delay and impulse: the highest send level (used for all layers), delay time and low pass, impulse size and damping (approximate) | Send levels per layer, other delay settings, impulse high pass, tune, start, end, reverse and width |
 
 Measured and converted: frequency and resonance of the low and high cut (the resonance acts only with the type
-Rez; the 24 and 48 dB types play as 12 dB), EQ frequency, gain and Q, channel and
+Rez), the filter slope (24 and 48 dB are two and four Butterworth stages), EQ frequency, gain and Q (also the
+form of the shelves), channel and
 master fader, scatter range, macro sources and the amount of tune macros, noise filter type, frequency and resonance (the tone control
 has the full range of Stacker, 20 Hz to 22 kHz), noise colour (sample and hold) and width, the noise envelope (length in beats of the host tempo; it replaces the amp
 envelope for the noise), envelope warp and

@@ -675,7 +675,8 @@ FilterStrip::FilterStrip (DrumStaplerProcessor& p, int ch)
       title (unit, channelShortName (ch) + " FILTERS", 15.0f, theme::text, theme::dimText),
       power (p.apvts, channelId (ch, ids::filterOn), channelColour (ch).darker (0.2f)),
       lowRes (p.apvts, channelId (ch, ids::lowRes), "Rez", channelColour (ch), false, theme::dimText),
-      highRes (p.apvts, channelId (ch, ids::highRes), "Rez", channelColour (ch), false, theme::dimText)
+      highRes (p.apvts, channelId (ch, ids::highRes), "Rez", channelColour (ch), false, theme::dimText),
+      slope (p.apvts, channelId (ch, ids::filterSlope), filterSlopeNames())
 {
     power.setColour (juce::ToggleButton::tickDisabledColourId, theme::dimText);
     power.setComponentID ("ctl-" + channelId (ch, ids::filterOn));
@@ -709,6 +710,21 @@ FilterStrip::FilterStrip (DrumStaplerProcessor& p, int ch)
 
     addAndMakeVisible (lowRes);
     addAndMakeVisible (highRes);
+
+    slope.setComponentID ("ctl-" + channelId (ch, ids::filterSlope));
+    slope.setTooltip ("Slope of the low cut and the high cut");
+    slope.setUnit (unit);
+    addAndMakeVisible (slope);
+    if (auto* slopeParam = p.apvts.getParameter (channelId (ch, ids::filterSlope)))
+    {
+        slopeWatcher = std::make_unique<juce::ParameterAttachment> (*slopeParam, [this] (float index)
+        {
+            const bool resonance = juce::roundToInt (index) == 0;
+            lowRes.setAvailable (resonance, "The resonance acts only with 12 dB");
+            highRes.setAvailable (resonance, "The resonance acts only with 12 dB");
+        });
+        slopeWatcher->sendInitialUpdate();
+    }
 }
 
 void FilterStrip::paint (juce::Graphics& g)
@@ -731,6 +747,7 @@ void FilterStrip::resized()
     const int h = getHeight();
     power.setBounds (13, 7, 24, 24);
     title.setBounds (power.getRight() + 4, 7, title.getIdealWidth(), 24);
+    slope.setBounds (w - 13 - 70, 7, 70, 24);
     const int resY = h - 62, sliderH = resY - 18 - 38;
     lowSlider.setBounds (w / 4 - 15, 38, 30, sliderH);
     highSlider.setBounds (3 * w / 4 - 15, 38, 30, sliderH);

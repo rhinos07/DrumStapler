@@ -15,17 +15,22 @@ struct ChannelFilterSetup
     bool on = false;
     float lowCut = 20.0f, lowRes = 0.707f;
     float highCut = 20000.0f, highRes = 0.707f;
+    int stages = 1;     // 1, 2 or 4 second-order stages per cut (12, 24 or 48 dB per octave)
 };
 
-// Two-stage filter (high pass, then low pass), stereo.
+// High pass (low cut), then low pass (high cut), stereo. Each cut is a cascade of 1, 2 or 4 second-order
+// stages on the same frequency. With 24 and 48 dB all stages are Butterworth and the resonance has no effect.
 struct ChannelFilter
 {
+    static constexpr int maxStages = 4;
+
     void prepare (const juce::dsp::ProcessSpec& spec);
     void start (const ChannelFilterSetup& setup, double sampleRate);
     void process (float& left, float& right) noexcept;
 
     bool active = false;
-    juce::dsp::StateVariableTPTFilter<float> highPass, lowPass;
+    int stages = 1;
+    std::array<juce::dsp::StateVariableTPTFilter<float>, maxStages> highPass, lowPass;
 };
 
 // Settings for one sample layer, latched at note-on (one-shot drum behaviour).

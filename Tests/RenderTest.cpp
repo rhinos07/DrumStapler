@@ -402,9 +402,8 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
         }
 
     // Filter slope, normalise, Clip Filter option
-    expect ({ { "FilterBandSwitch2", "1" }, { "FilterBandSlope2", "0.6667" } }, "Layer 2", "filter slope", true, "slope 0.6667");
-    expect ({ { "FilterBandSwitch2", "1" }, { "FilterBandSlope2", "1" } }, "Layer 2", "filter slope", false, "Rez");
-    expect ({ { "FilterBandSwitch2", "0" }, { "FilterBandSlope2", "0.6667" } }, "Layer 2", "filter slope", false, "filter off");
+    // The slope is converted since B7: no note any more.
+    expect ({ { "FilterBandSwitch2", "1" }, { "FilterBandSlope2", "0.6667" } }, "Layer 2", "filter slope", false, "slope 0.6667");
     expect ({ { "SampleNormalize2", "1" } }, "Layer 2", "normalise", true, "on");
     expect ({ { "SampleNormalize2", "0" } }, "Layer 2", "normalise", false, "off");
     expect ({ { "SampleNormalize2", "1" }, { "MixerMute2", "1" } }, "Layer 2", "normalise", false, "layer muted");
@@ -457,7 +456,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
                             { { "AmpEnv2Switch", "1" }, { "AmpEnv4Switch", "1" }, { "PitchEnv2Switch", "1" }, { "PitchEnv4Switch", "1" },
                               { "FilterBandSwitch2", "1" }, { "DistSwitch2", "1" } });
     const Attributes unread { { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
-                              { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" }, { "FilterBandSlope2", "0.6667" },
+                              { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" },
                               { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
                               { "GlobalWidth", "0.4" }, { "DelayLength", "0.9" }, { "DelayMode", "1" }, { "DelayShape", "0.9" },
                               { "DelayWidth", "0.5" }, { "DelayModDepth", "0.2" }, { "DelaySync", "0" }, { "DelayTriplet", "0" },
@@ -1553,7 +1552,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
     {
         auto* filter = findById (*editor, "filter-" + shortName (ch));
         juce::StringArray filterIds;
-        for (const auto* name : { "fon", "hp", "hpres", "lp", "lpres" })
+        for (const auto* name : { "fon", "hp", "hpres", "lp", "lpres", "fslope" })
             filterIds.add ((ch == 3 ? juce::String ("S") : "L" + juce::String (ch + 1)) + "_" + name);
         std::vector<juce::StringArray> shown;
         for (int where = 0; where < 3; ++where)
@@ -1569,7 +1568,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
             shown.push_back (values);
             filtersOk = filtersOk && filter->isVisible() && reacting (*filter) == sorted (filterIds) && cleanLayout (*filter);
         }
-        filtersOk = filtersOk && shown[0].size() == 5 && shown[0] == shown[1] && shown[1] == shown[2];
+        filtersOk = filtersOk && shown[0].size() == 6 && shown[0] == shown[1] && shown[1] == shown[2];
     }
     check (filtersOk, "filters: EDIT, FX and GLOBAL show the same values");
 
@@ -1785,7 +1784,7 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
                 result.add (n + id);
             return result;
         };
-        units.push_back ({ n + "fon", "filter-" + name, ch, false, ids ({ "hp", "hpres", "lp", "lpres" }) });
+        units.push_back ({ n + "fon", "filter-" + name, ch, false, ids ({ "hp", "hpres", "lp", "lpres", "fslope" }) });
         units.push_back ({ n + "eqon", "fx-" + name, ch, true, ids ({ "eq1mode", "eq1f", "eq1g", "eq1q", "eq2mode", "eq2f", "eq2g", "eq2q" }) });
         units.push_back ({ n + "clon", "fx-" + name, ch, true, ids ({ "cldrive", "clmodel", "clfmode", "clf", "clres", "clpost", "clmix" }) });
     }
@@ -1804,6 +1803,9 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
     {
         for (const auto& u : units)
             set (u.power, 0.0f);
+        // 12 dB again: with 24 and 48 dB the resonance knobs are greyed out and take no input.
+        for (int ch = 0; ch < numChannels; ++ch)
+            set (channelId (ch, ids::filterSlope), 0.0f);
     };
     auto onlyOn = [&] (const juce::String& power)         // "" = all units are off
     {
@@ -1970,7 +1972,7 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
             }
         }
     }
-    check (problems.isEmpty() && numControls == 4 * 19 + 11,     // 8 synth controls + resonance, colour, width of the noise
+    check (problems.isEmpty() && numControls == 4 * 20 + 11,     // 8 synth controls + resonance, colour, width of the noise
            "direct input: " + juce::String (numControls) + " controls switch on exactly their unit"
                + (problems.isEmpty() ? juce::String() : "; " + problems.joinIntoString (", ").substring (0, 400)));
     juce::StringArray kindText;
@@ -2264,7 +2266,9 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
             set (id, 0.5f);
             auto* c = inputOf (u.page, id);
             globalOk = globalOk && c != nullptr && view.isGlobal() && findById (*editor, u.page)->isVisible();
-            if (c != nullptr)
+            if (auto* box = dynamic_cast<ds::ui::UnitComboBox*> (c))
+                box->userSelect (box->getSelectedId() == 1 ? 2 : 1);
+            else if (c != nullptr)
                 drag (*c, { -20.0f });
             globalOk = globalOk && onlyOn (u.power);
         }
@@ -3951,6 +3955,105 @@ void testCalibrationEq()
                "calibration EQ: peak at Q 0.031 gives " + juce::String (wideCentre, 2) + " dB at the centre and " + juce::String (wideEdge, 2)
                    + " dB five octaves below");
     }
+
+    // Shelf form (B7): measured points of QS1, QS5, QS6 (low shelf at 2986 Hz) and QS7, QS11, QS12 (high shelf
+    // at 100 Hz), gain 1, Q 0.5 / 0 / 1. Steady state of a sine through the band, 48 kHz.
+    {
+        const double sr = 48000.0;
+        auto shelfAt = [&] (ds::EqMode mode, float freq, float gainX, float qx, double hz)
+        {
+            ds::EqBand band;
+            ds::EqBandSetup setup;
+            setup.mode = mode;
+            setup.freq = freq;
+            setup.gainDb = sc::eqGainDb (gainX);
+            setup.q = sc::eqQ (qx);
+            band.set (setup, sr);
+            double in = 0.0, out = 0.0;
+            for (int i = 0; i < (int) sr; ++i)
+            {
+                const float x = (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr);
+                const float y = band.process (x, 0);
+                if (i > (int) sr / 2) { in += x * x; out += (double) y * y; }
+            }
+            return 10.0 * std::log10 (out / in);
+        };
+        juce::StringArray off;
+        struct Point { const char* name; ds::EqMode mode; float freq, gainX, qx; double hz, db; };
+        const auto ls = ds::EqMode::lowShelf, hs = ds::EqMode::highShelf;
+        for (const auto& t : std::vector<Point> {
+                 { "QS1", ls, 2986.0f, 1.0f, 0.5f, 200.0, 15.12 }, { "QS1", ls, 2986.0f, 1.0f, 0.5f, 1000.0, 11.06 },
+                 { "QS1", ls, 2986.0f, 1.0f, 0.5f, 2986.0, 7.78 }, { "QS1", ls, 2986.0f, 1.0f, 0.5f, 10000.0, 3.61 },
+                 { "QS4", ls, 2986.0f, 0.0f, 0.5f, 1000.0, -11.06 }, { "QS3", ls, 2986.0f, 0.25f, 0.5f, 100.0, -4.66 },
+                 { "QS5", ls, 2986.0f, 1.0f, 0.0f, 200.0, 12.03 }, { "QS5", ls, 2986.0f, 1.0f, 0.0f, 2000.0, 7.87 },
+                 { "QS5", ls, 2986.0f, 1.0f, 0.0f, 14500.0, 6.09 }, { "QS6", ls, 2986.0f, 1.0f, 1.0f, 1000.0, 17.65 },
+                 { "QS6", ls, 2986.0f, 1.0f, 1.0f, 4561.0, -7.98 }, { "QS6", ls, 2986.0f, 1.0f, 1.0f, 10000.0, -1.22 },
+                 { "QS7", hs, 100.0f, 1.0f, 0.5f, 20.0, 2.64 }, { "QS7", hs, 100.0f, 1.0f, 0.5f, 500.0, 12.88 },
+                 { "QS11", hs, 100.0f, 1.0f, 0.0f, 200.0, 7.95 }, { "QS11", hs, 100.0f, 1.0f, 0.0f, 1000.0, 10.54 },
+                 { "QS12", hs, 100.0f, 1.0f, 1.0f, 50.0, -5.70 }, { "QS12", hs, 100.0f, 1.0f, 1.0f, 200.0, 21.32 } })
+        {
+            const double got = shelfAt (t.mode, t.freq, t.gainX, t.qx, t.hz);
+            if (std::abs (got - t.db) > 0.1)
+                off.add (juce::String (t.name) + " " + juce::String (t.hz, 0) + " Hz: " + juce::String (got, 2) + " dB, measured "
+                         + juce::String (t.db, 2));
+        }
+        check (off.isEmpty(), "calibration EQ: low and high shelf match QS1 to QS12 within 0.1 dB (Q 0, 0.5, 1)"
+                                  + (off.isEmpty() ? juce::String() : ": " + off.joinIntoString (", ")));
+    }
+}
+
+// Filter slope (B7): 12 / 24 / 48 dB are 1 / 2 / 4 Butterworth stages on the same frequency. FT1 to FT6: -3 dB
+// points of the low cut and the high cut at 967.6 Hz; the resonance acts only with 12 dB; the import maps
+// 'FilterBandSlope' 0 / 1 / 2 / 3 (x 3) to 12 / 24 / 48 / 12 dB.
+void testFilterSlope()
+{
+    const double sr = 48000.0;
+    auto gainAt = [&] (bool lowCut, int stages, float res, double hz)
+    {
+        ds::ChannelFilter filter;
+        filter.prepare ({ sr, 512, 2 });
+        ds::ChannelFilterSetup setup;
+        setup.on = true;
+        setup.stages = stages;
+        if (lowCut) { setup.lowCut = 967.6f; setup.lowRes = res; }
+        else        { setup.highCut = 967.6f; setup.highRes = res; }
+        filter.start (setup, sr);
+        double in = 0.0, out = 0.0;
+        for (int i = 0; i < (int) sr; ++i)
+        {
+            float l = (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr), r = l;
+            const float x = l;
+            filter.process (l, r);
+            if (i > (int) sr / 2) { in += (double) x * x; out += (double) l * l; }
+        }
+        return 10.0 * std::log10 (out / in);
+    };
+    juce::StringArray off;
+    for (const auto& [lowCut, stages, hz] : std::vector<std::tuple<bool, int, double>> {
+             { true, 1, 972.0 }, { true, 2, 1212.0 }, { true, 4, 1471.0 }, { false, 1, 963.0 }, { false, 2, 772.0 }, { false, 4, 638.0 } })
+    {
+        const double db = gainAt (lowCut, stages, 0.7071f, hz);
+        if (std::abs (db + 3.0) > 0.15)
+            off.add (juce::String (lowCut ? "low cut " : "high cut ") + juce::String (12 * stages) + " dB at " + juce::String (hz, 0) + " Hz: "
+                     + juce::String (db, 2));
+    }
+    check (off.isEmpty(), "filter slope: -3 dB points of 12, 24 and 48 dB match FT1 to FT6 within 0.15 dB"
+                              + (off.isEmpty() ? juce::String() : ": " + off.joinIntoString (", ")));
+
+    // The slope between one and two octaves below the cutoff: about 12 and 48 dB (within 1.5 dB).
+    const double s12 = gainAt (true, 1, 0.7071f, 240.0) - gainAt (true, 1, 0.7071f, 480.0);
+    const double s48 = gainAt (true, 4, 0.7071f, 240.0) - gainAt (true, 4, 0.7071f, 480.0);
+    check (std::abs (s12 + 12.0) < 1.5 && std::abs (s48 + 48.0) < 1.5,
+           "filter slope: " + juce::String (s12, 1) + " and " + juce::String (s48, 1) + " dB per octave for 12 and 48 dB");
+
+    const double res12 = gainAt (true, 1, 5.0f, 967.6), res24 = gainAt (true, 2, 5.0f, 967.6), plain24 = gainAt (true, 2, 0.7071f, 967.6);
+    check (res12 > 10.0 && std::abs (res24 - plain24) < 1.0e-6,
+           "filter slope: the resonance lifts 12 dB by " + juce::String (res12, 1) + " dB and does nothing with 24 dB");
+
+    namespace sc = ds::stacker;
+    check (sc::filterSlopeIndex (0.0f) == 0 && sc::filterSlopeIndex (0.3333333f) == 1 && sc::filterSlopeIndex (0.6666667f) == 2
+               && sc::filterSlopeIndex (1.0f) == 0,
+           "filter slope: import of 12 / 24 / 48 dB / Rez gives 12 / 24 / 48 / 12 dB");
 }
 
 // Renders presets in a repeatable way, to compare two versions of the plugin.
@@ -6216,6 +6319,7 @@ int main (int argc, char* argv[])
 
     // 9n. Calibration: EQ gain and Q
     testCalibrationEq();
+    testFilterSlope();
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

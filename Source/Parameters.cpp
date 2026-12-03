@@ -10,6 +10,7 @@ juce::String channelId (int channel, const juce::String& id) { return channelPre
 juce::String macroId (int macro) { return "MAC_" + juce::String (macro + 1); }
 juce::StringArray waveNames()       { return { "Sine", "Triangle", "Soft Square" }; }
 juce::StringArray noiseModeNames()  { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
+juce::StringArray filterSlopeNames() { return { "12 dB", "24 dB", "48 dB" }; }
 juce::StringArray eqModeNames()     { return { "Low Shelf", "High Shelf", "Peak" }; }
 juce::StringArray clipModelNames()  { return { "Tube", "Soft Clip", "Fold" }; }
 juce::StringArray clipFilterModeNames() { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
@@ -69,6 +70,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat (layout, channelId (ch, ids::lowRes),   n + "Low Cut Res", skewed (0.3f, 10.0f, 1.0f), 0.707f);
         addFloat (layout, channelId (ch, ids::highCut),  n + "High Cut", skewed (20.0f, 20000.0f, 2000.0f), 20000.0f, "Hz");
         addFloat (layout, channelId (ch, ids::highRes),  n + "High Cut Res", skewed (0.3f, 10.0f, 1.0f), 0.707f);
+        // Slope of both cuts: 1, 2 or 4 Butterworth stages (calibration B7). The resonance acts only with 12 dB.
+        addChoice (layout, channelId (ch, ids::filterSlope), n + "Filter Slope", filterSlopeNames(), 0);
 
         addBool   (layout, channelId (ch, ids::eqOn),    n + "EQ On", false);
         addChoice (layout, channelId (ch, ids::eq1Mode), n + "EQ 1 Type", eqModeNames(), 0);
