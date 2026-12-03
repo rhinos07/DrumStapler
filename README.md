@@ -182,5 +182,17 @@ The tests and the scan change the saved DrumStapler folders; keep a copy of the 
 
 ## Licence
 
-DrumStapler uses JUCE. JUCE is available under the AGPLv3 or a commercial JUCE licence.
-Check the JUCE licence terms before you distribute binaries.
+Copyright (C) 2026 the DrumStapler contributors (https://github.com/rhinos07/DrumStapler)
+
+DrumStapler is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License as published by the Free Software Foundation, version 3
+(AGPLv3). It comes without any warranty. The full text is in [`LICENSE`](LICENSE).
+
+Third-party parts:
+
+- [JUCE](https://juce.com) 8, used under the AGPLv3 (JUCE is also available under a commercial licence).
+- The VST3 SDK by Steinberg Media Technologies, used through JUCE (MIT licence since SDK 3.8).
+  VST is a registered trademark of Steinberg Media Technologies GmbH.
+
+DrumStapler can import Stacker presets (`.sk`). It is not affiliated with or endorsed by Sample Magic.
+No Stacker presets, samples or other Stacker content are part of this repository.
