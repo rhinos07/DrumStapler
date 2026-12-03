@@ -94,11 +94,10 @@ does not go through it), the oscillator and noise levels of the synth, the order
 the order of the effects on a layer (amp envelope, Digitize, Clip Filter, EQ, low and high cut, then the stereo tools: matrix,
 phase, width with mono limit, sample delay, pan), the stereo tools themselves and pan (a linear balance, 0 dB on both
 sides in the centre), and the flanger (delay, depth, period, sync, feedback, shapes, through-zero mode, start and
-running of the movement), and Mod Shift (carrier frequency from the control or a fixed note, sine carrier, ring and
-shift modes, mix at 0.5, its place after the flanger), and Digitize (bit grid, hold lengths at 48 and 44.1 kHz,
+running of the movement, the curves of delay and depth, feedback up to 1, linear mix), and Mod Shift (carrier frequency from the control or a fixed note, sine carrier, ring and
+shift modes, its phase network, linear mix, its place after the flanger), and Digitize (bit grid, hold lengths at 48 and 44.1 kHz,
 the noise and the level it follows, mix). The oscillator level is kept with
-the imported sound; it has no control. Still estimated: the curves of flanger delay and depth (two points each), the flanger mix and its feedback above
-0.9, the Mod Shift mix at other values than 0.5 and the phase of its carrier at the start of a note, the Digitize hold
+the imported sound; it has no control. Still estimated: the phase of the Mod Shift carrier at the start of a note, the Digitize hold
 lengths at other sample rates and whether its noise is the same on both sides, the Clip Filter,
 click, the delay and impulse returns, the curve of the Clip Filter cutoff, and macros on other targets. A preset without notes can also sound different
 from Stacker.
