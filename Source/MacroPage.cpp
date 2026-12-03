@@ -15,6 +15,10 @@ namespace
 
     juce::Font uiFont (float size, bool bold = false) { return theme::font (size, bold); }
 
+    // Slot channels 0..3 are the layers, 4 the master delay ("DL", in the light text colour).
+    juce::String slotChannelName (int channel)   { return channel == delayModChannel ? juce::String ("DL") : channelShortName (channel); }
+    juce::Colour slotChannelColour (int channel) { return channel == delayModChannel ? theme::text : channelColour (channel); }
+
     // Name of a macro above its assignments
     class MacroRow : public juce::Component
     {
@@ -36,7 +40,7 @@ namespace
     {
     public:
         AssignmentRow (const ModSlot& slot, const juce::String& rowTitle)
-            : channel (juce::jlimit (0, numChannels - 1, slot.channel)), target (modTargetName (slot.target)),
+            : channel (juce::jlimit (0, numModChannels - 1, slot.channel)), target (modTargetName (slot.target)),
               amount (amountText (slot))
         {
             setTitle (rowTitle);
@@ -53,11 +57,11 @@ namespace
         {
             auto r = getLocalBounds().reduced (0, 2);
             const auto chip = r.removeFromLeft (26);
-            g.setColour (channelColour (channel));
+            g.setColour (slotChannelColour (channel));
             g.fillRoundedRectangle (chip.toFloat(), 3.0f);
             g.setColour (theme::darkText);
             g.setFont (uiFont (11.0f, true));
-            g.drawText (channelShortName (channel), chip, juce::Justification::centred);
+            g.drawText (slotChannelName (channel), chip, juce::Justification::centred);
 
             r.removeFromLeft (8);
             g.setColour (textColour);
@@ -269,7 +273,7 @@ void AssignmentList::refresh()
             if (! hasName)
                 newRows.push_back ({ nullptr, processor.getMacroName (m) });
             hasName = true;
-            newRows.push_back ({ &s, channelShortName (juce::jlimit (0, numChannels - 1, s.channel)) + " "
+            newRows.push_back ({ &s, slotChannelName (juce::jlimit (0, numModChannels - 1, s.channel)) + " "
                                      + modTargetName (s.target) + " " + AssignmentRow::amountText (s) });
         }
     }

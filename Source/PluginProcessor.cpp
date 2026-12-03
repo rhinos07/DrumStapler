@@ -453,8 +453,11 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         auto& fl = f.flanger;
         fl.on = param (channelId (ch, ids::flOn)) > 0.5f;
         fl.throughZero = (int) param (channelId (ch, ids::flMode)) == 1;
-        fl.delayMs = param (channelId (ch, ids::flDelay));
-        fl.depth = param (channelId (ch, ids::flDepth));
+        // Macros on the flanger act on the times (calibration, packages 32, 38, 71).
+        fl.delayMs = (float) juce::jlimit (0.0, Flanger::maxDelayMs,
+                                           (double) param (channelId (ch, ids::flDelay)) + stacker::modFlangerDelayMs * mod.get (ch, ModTarget::flangerDelay));
+        fl.depth = (float) juce::jlimit (0.0, 1.0, (double) param (channelId (ch, ids::flDepth))
+                                                       + stacker::modFlangerDepthMs / Flanger::hubMs * mod.get (ch, ModTarget::flangerDepth));
         fl.shape = (FlangerShape) (int) param (channelId (ch, ids::flShape));
         fl.periodSeconds = flangerPeriodSeconds (ch);
         // With Retrigger the movement starts with the note (plus the phase); the random
@@ -468,8 +471,9 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         }
         else
             fl.startPhase = clock - std::floor (clock);
-        fl.feedback = stacker::flangerFeedbackGain (param (channelId (ch, ids::flFeedback)), param (channelId (ch, ids::flNegative)) > 0.5f);
-        fl.mix = param (channelId (ch, ids::flMix));
+        const float flFeedback = juce::jlimit (0.0f, 0.999f, param (channelId (ch, ids::flFeedback)) + 0.999f * mod.get (ch, ModTarget::flangerFeedback));
+        fl.feedback = stacker::flangerFeedbackGain (flFeedback, param (channelId (ch, ids::flNegative)) > 0.5f);
+        fl.mix = mod.unit (ch, ModTarget::flangerMix, param (channelId (ch, ids::flMix)));
 
         auto& ms = f.modShift;
         ms.on = param (channelId (ch, ids::msOn)) > 0.5f;
@@ -658,9 +662,31 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     s.delaySeconds = juce::jmin (s.delaySeconds, FxChain::maxDelaySeconds);    // VERIFIED: at most 4000 ms
     s.delayEchoes = (int) param (ids::pDelayMode) == 1 ? juce::jlimit (1, FxChain::maxDelayEchoes, (int) param (ids::pDelayEchoes)) : 0;
     s.delayFeedback = param (ids::pDelayFb);
+    s.delayMix = param (ids::pDelayMix);
+
+    // Macros on the master delay (Stacker: mod layer 4). They act all the time, not only at note-on.
+    const auto mod = evaluateMacros (getModSlots(), { param (macroId (0)), param (macroId (1)),
+                                                      param (macroId (2)), param (macroId (3)) });
+    s.delaySeconds = stacker::modulatedDelaySeconds (s.delaySeconds, mod.get (delayModChannel, ModTarget::delayTime));
+    if (const float lengthSum = mod.get (delayModChannel, ModTarget::delayLength); lengthSum != 0.0f)
+    {
+        if (s.delayEchoes > 0)
+        {
+            // ESTIMATE: Length at the lower edge of the echo count, then moved like the feedback.
+            const float length = juce::jlimit (0.0f, 1.0f, (float) (s.delayEchoes - 1) / 19.0f + lengthSum);
+            s.delayEchoes = stacker::delayEchoCount (length);
+        }
+        else
+        {
+            // The import puts the feedback of the first echo into the mix, so the mix follows the new feedback.
+            const float g = stacker::delayFeedback (juce::jlimit (0.0f, 1.0f, stacker::delayLengthFromFeedback (s.delayFeedback) + lengthSum));
+            if (s.delayFeedback > 1.0e-6f)
+                s.delayMix *= g / s.delayFeedback;
+            s.delayFeedback = g;
+        }
+    }
     s.delayWidth = param (ids::pDelayWidth);
     s.delayTone = param (ids::pDelayTone);
-    s.delayMix = param (ids::pDelayMix);
     s.duck = param (ids::pDuck);
     s.duckReleaseMs = param (ids::pDuckRel);
     s.roomSize = param (ids::pRoomSize);
@@ -856,7 +882,7 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
             continue;
         ModSlot s;
         s.macro = juce::jlimit (0, numMacros - 1, (int) t.getProperty (slotMacroProp, 0));
-        s.channel = juce::jlimit (0, numChannels - 1, (int) t.getProperty (slotChannelProp, 0));
+        s.channel = juce::jlimit (0, numModChannels - 1, (int) t.getProperty (slotChannelProp, 0));
         s.target = modTargetFromId (t.getProperty (slotTargetProp).toString());
         s.amount = juce::jlimit (-1.0f, 1.0f, (float) t.getProperty (slotAmountProp, 0.0f));
         s.bipolar = (bool) t.getProperty (slotBipolarProp, false);

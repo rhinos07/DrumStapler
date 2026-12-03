@@ -74,7 +74,7 @@ original (Stacker 1.0.1), the rest are estimates:
 | Synth: oscillator and noise on/off, transpose, nearest waveform, oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width, own noise envelope | Mixed waveforms |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
 | Scatter positions (as time offsets) | Scatter tempo sync; global length and tune |
-| Delay and impulse: the highest send level (used for all layers), delay time with and without Sync (measured), feedback from Length and the echo count mode (measured), width (measured), low pass, impulse size and damping (approximate) | Send levels per layer, modulation, the shape in the echo count mode and the triplet/dotted switches, macros on the delay, impulse high pass, tune, start, end, reverse and width |
+| Delay and impulse: the highest send level (used for all layers), delay time with and without Sync (measured), feedback from Length and the echo count mode (measured), width (measured), low pass, impulse size and damping (approximate) | Send levels per layer, modulation, the shape in the echo count mode and the triplet/dotted switches, macros on delay width, modulation and EQ, impulse high pass, tune, start, end, reverse and width |
 
 Measured and converted: frequency and resonance of the low and high cut (the resonance acts only with the type
 Rez), the filter slope (24 and 48 dB are two and four Butterworth stages), EQ frequency, gain and Q (also the
@@ -83,7 +83,8 @@ master fader, scatter range, macro sources and the amount of tune macros, noise 
 has the full range of Stacker, 20 Hz to 22 kHz), noise colour (sample and hold) and width, the noise envelope (length in beats of the host tempo; it replaces the amp
 envelope for the noise), envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
-macros on the low and high cut, EQ gain and frequency, synth drive and click, noise tone, colour and width, and the Clip Filter
+macros on the low and high cut, EQ gain and frequency, synth drive and click, noise tone, colour and width, the Clip Filter,
+flanger delay, depth, feedback and mix, and delay time and length
 (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), the oscillator and noise levels of the synth, the order of noise colour, filter and width, and
 the order of the effects on a layer (amp envelope, Clip Filter, EQ, low and high cut, then the stereo tools: matrix,
@@ -181,5 +182,17 @@ The tests and the scan change the saved DrumStapler folders; keep a copy of the 
 
 ## Licence
 
-DrumStapler uses JUCE. JUCE is available under the AGPLv3 or a commercial JUCE licence.
-Check the JUCE licence terms before you distribute binaries.
+Copyright (C) 2026 the DrumStapler contributors (https://github.com/rhinos07/DrumStapler)
+
+DrumStapler is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License as published by the Free Software Foundation, version 3
+(AGPLv3). It comes without any warranty. The full text is in [`LICENSE`](LICENSE).
+
+Third-party parts:
+
+- [JUCE](https://juce.com) 8, used under the AGPLv3 (JUCE is also available under a commercial licence).
+- The VST3 SDK by Steinberg Media Technologies, used through JUCE (MIT licence since SDK 3.8).
+  VST is a registered trademark of Steinberg Media Technologies GmbH.
+
+DrumStapler can import Stacker presets (`.sk`). It is not affiliated with or endorsed by Sample Magic.
+No Stacker presets, samples or other Stacker content are part of this repository.

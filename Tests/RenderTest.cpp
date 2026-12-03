@@ -5,6 +5,7 @@
 #include "PluginEditor.h"
 #include "StackerCalibration.h"
 #include "FxChain.h"
+#include "Flanger.h"
 #include "EnvelopeEditor.h"
 #include "DrumVoice.h"
 #include <map>
@@ -3799,6 +3800,101 @@ void testCalibrationImport (const juce::File& outDir)
         check (p != nullptr && slots.num == 2 && slots.slots[0].target == ModTarget::noiseColour
                    && slots.slots[1].target == ModTarget::noiseWidth && slots.slots[0].channel == 3 && ! otherNote,
                "calibration macro import: noise colour and width are targets, 9 and 16 are skipped without a note");
+    }
+
+    // Flanger targets 14, 15, 17, 18 on a layer; on the master delay (mod layer 4) target 0 is the time and 1 the
+    // length, the other delay targets stay unsupported (ERGEBNIS-OFFEN-21/23/24/25/52/53).
+    {
+        std::vector<ds::ImportNote> notes;
+        auto slot = [] (int n, float layer, int target)
+        {
+            const auto m = "Mod" + juce::String (n);
+            return m + "Switch=\"1\" " + m + "Source=\"0.4\" " + m + "Layer=\"" + juce::String (layer) + "\" " + m + "Target=\""
+                   + juce::String (target / 27.0, 6) + "\" " + m + "Depth=\"0.75\" " + m + "Polarity=\"0\" ";
+        };
+        auto p = import ("flanger and delay macros", sample1 + slot (1, 0.0f, 14) + slot (2, 0.0f, 15) + slot (3, 0.0f, 17)
+                                                     + slot (4, 0.0f, 18) + slot (5, 0.8f, 0) + slot (6, 0.8f, 1) + slot (7, 0.8f, 2), notes);
+        const auto slots = p != nullptr ? p->getModSlots() : ModSlots();
+        int otherNotes = 0;
+        for (const auto& n : notes)
+            otherNotes += n.text.contains ("1 macro slot(s) with a target that is not supported yet") ? 1 : 0;
+        check (p != nullptr && slots.num == 6 && slots.slots[0].target == ModTarget::flangerDelay
+                   && slots.slots[1].target == ModTarget::flangerFeedback && slots.slots[2].target == ModTarget::flangerDepth
+                   && slots.slots[3].target == ModTarget::flangerMix && slots.slots[4].target == ModTarget::delayTime
+                   && slots.slots[5].target == ModTarget::delayLength && slots.slots[4].channel == ds::delayModChannel
+                   && std::abs (slots.slots[4].amount - 0.5f) < 1.0e-6f && otherNotes == 1,
+               "calibration macro import: flanger targets 14/15/17/18 and delay time and length (mod layer 4); delay width stays a note");
+
+        // Saved and loaded with the delay channel
+        if (p != nullptr)
+        {
+            juce::MemoryBlock state;
+            p->getStateInformation (state);
+            DrumStaplerProcessor q;
+            q.setStateInformation (state.getData(), (int) state.getSize());
+            const auto back = q.getModSlots();
+            check (back.num == 6 && back.slots[4].channel == ds::delayModChannel && back.slots[5].target == ModTarget::delayLength,
+                   "a delay macro slot keeps its channel through save and load");
+        }
+    }
+
+    // Delay macros in the processor: time +250 ms per unit (capped at 4 s, below 0 the full 4 s), length moves the
+    // Fade feedback along its control and the Count echo number.
+    {
+        DrumStaplerProcessor d;
+        auto setRaw = [&d] (const juce::String& id, float v)
+        {
+            auto* prm = d.apvts.getParameter (id);
+            prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+        };
+        setRaw (ids::pDelaySyncOn, 0.0f);
+        setRaw (ids::pDelayFree, 500.0f);
+        setRaw (ids::pDelayMode, 0.0f);
+        setRaw (ids::pDelayFb, sc::delayFeedback (0.5f));
+        setRaw (ids::pDelayMix, 0.4f);
+        ModSlots ms;
+        ms.add ({ 0, ds::delayModChannel, ModTarget::delayTime, 1.0f, false });
+        ms.add ({ 1, ds::delayModChannel, ModTarget::delayLength, 0.25f, false });
+        d.setModSlots (ms);
+        setRaw (macroId (0), 0.5f);
+        setRaw (macroId (1), 1.0f);
+        auto fx = d.readFxSettings();
+        const float g = sc::delayFeedback (0.75f);
+        const bool fadeOk = std::abs (fx.delaySeconds - 0.625) < 1.0e-4 && std::abs (fx.delayFeedback - g) < 1.0e-4f
+                            && std::abs (fx.delayMix - 0.4f * g / sc::delayFeedback (0.5f)) < 1.0e-3f;
+        setRaw (macroId (0), 1.0f);
+        ms = {};
+        ms.add ({ 0, ds::delayModChannel, ModTarget::delayTime, 1.0f, false });
+        ms.add ({ 0, ds::delayModChannel, ModTarget::delayTime, 1.0f, false });
+        ms.add ({ 0, ds::delayModChannel, ModTarget::delayTime, 1.0f, false });
+        ms.add ({ 0, ds::delayModChannel, ModTarget::delayTime, 1.0f, false });
+        d.setModSlots (ms);
+        setRaw (ids::pDelayFree, 1000.0f);     // the end of the control; 1 s + 4 x 250 ms = 2 s
+        const bool capOk = std::abs (d.readFxSettings().delaySeconds - 2.0) < 1.0e-4
+                           && sc::modulatedDelaySeconds (3.9, 1.0f) == 4.0 && sc::modulatedDelaySeconds (0.1, -0.5f) == 4.0;
+        ms = {};
+        ms.add ({ 0, ds::delayModChannel, ModTarget::delayTime, -1.0f, false });
+        d.setModSlots (ms);
+        setRaw (ids::pDelayFree, 200.0f);
+        const bool zeroOk = d.readFxSettings().delaySeconds == 4.0;    // below 0: the full 4 s (DTM6)
+        setRaw (ids::pDelayMode, 1.0f);
+        setRaw (ids::pDelayEchoes, 5.0f);
+        ms = {};
+        ms.add ({ 0, ds::delayModChannel, ModTarget::delayLength, 0.5f, false });
+        d.setModSlots (ms);
+        const int echoes = d.readFxSettings().delayEchoes;   // length 4/19 + 0.5 -> 1 + floor (19 * 0.7105) = 14
+        check (fadeOk && capOk && zeroOk && echoes == sc::delayEchoCount (4.0f / 19.0f + 0.5f) && echoes == 14,
+               "calibration: delay time macro +250 ms per unit (cap 4 s, below 0 the full 4 s), length macro on feedback and echo count ("
+                   + juce::String (echoes) + " echoes)");
+    }
+
+    // Flanger conversions: the delay grows by 99.8 ms per unit, the depth by 25.1 ms; the inverse of the feedback law
+    {
+        bool inverseOk = true;
+        for (float l : { 0.0f, 0.1f, 0.5f, 0.9f, 1.0f })
+            inverseOk = inverseOk && std::abs (sc::delayLengthFromFeedback (sc::delayFeedback (l)) - l) < 1.0e-5f;
+        check (inverseOk && sc::modFlangerDelayMs == 99.8 && sc::modFlangerDepthMs == 25.1 && ds::Flanger::maxDelayMs >= 124.8,
+               "calibration: delay length is the inverse of the feedback law; flanger macro reaches 25 + 99.8 ms");
     }
 
     // Targets 21 and 23 are the EQ frequencies (package 36); a macro moves the control position with s = 1.
