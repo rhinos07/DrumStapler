@@ -44,6 +44,7 @@ struct SampleLayerSetup
     ChannelFilterSetup filter;
     LayerEnvelope ampEnv;               // shape: replaces attack / hold / decay; off: full level to the sample end
     LayerEnvelope pitchEnv;             // shape: semitones added to the pitch
+    bool stackerCurves = false;         // the envelopes use the curves of Stacker (EnvelopeSet::stackerCurves)
     LayerFxSetup fx;                    // insert effects: after filter and amp envelope, before the fader
 };
 
@@ -68,6 +69,7 @@ struct SynthLayerSetup
     ChannelFilterSetup filter;
     LayerEnvelope ampEnv;               // shape: replaces attack / decay of the body
     LayerEnvelope pitchEnv;             // shape: semitones relative to endFreq; replaces the sweep
+    bool stackerCurves = false;         // the envelopes use the curves of Stacker (EnvelopeSet::stackerCurves)
     LayerFxSetup fx;                    // insert effects: after the filter, before the fader
 };
 

@@ -5,6 +5,8 @@
 #include "PluginEditor.h"
 #include "StackerCalibration.h"
 #include "FxChain.h"
+#include "EnvelopeEditor.h"
+#include "DrumVoice.h"
 #include <map>
 #include <iostream>
 
@@ -398,17 +400,14 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     expect ({ { "SynthAmp", "1" } }, "Synth", "oscillator level", false, "1.0");
     expect (with (noise, { { "SynthActive", "0" }, { "SynthAmp", "0.5" } }), "Synth", "oscillator level", false, "noise only");
 
-    // Envelope warp: amp and pitch, sample layer and synth
+    // Envelope warp: converted since calibration step 3, so there is no note any more.
     for (const auto& [env, item] : Attributes { { "AmpEnv", "amp envelope warp" }, { "PitchEnv", "pitch envelope warp" } })
         for (const auto& [n, where] : Attributes { { "2", "Layer 2" }, { "4", "Synth" } })
         {
             const auto e = env + n;
-            expect ({ { e + "Switch", "1" }, { e + "Skew", "0.3" } }, where, item, true, "warp 0.3");
-            expect ({ { e + "Switch", "1" }, { e + "Skew", "0.501" } }, where, item, false, "neutral warp");
-            expect ({ { e + "Switch", "0" }, { e + "Skew", "0.3" } }, where, item, false, "envelope off");
-            expect ({ { e + "Switch", "1" }, { e + "Skew", "0.3" }, { "MixerFader" + n, "0" } }, where, item, false, "fader down");
+            expect ({ { e + "Switch", "1" }, { e + "Skew", "0.3" } }, where, item, false, "warp 0.3 is converted");
+            expect ({ { e + "Switch", "1" }, { e + "Skew", "1" } }, where, item, false, "warp 1 is converted");
         }
-    expect ({ { "AmpEnv1Switch", "1" }, { "AmpEnv1Skew", "0.3" } }, "Layer 1", "amp envelope warp", false, "layer without a sample");
 
     // Filter slope, normalise, Clip Filter option
     expect ({ { "FilterBandSwitch2", "1" }, { "FilterBandSlope2", "0.6667" } }, "Layer 2", "filter slope", true, "slope 0.6667");
@@ -789,13 +788,12 @@ void testEnvelopeModes (const juce::File& outDir, const juce::File& stackerFolde
     };
     check (import (true, true, "1", "0") && modesAre (Mode::shape, Mode::shape, Mode::shape, Mode::shape) && ! hasNote(),
            "import with all envelopes on: SHAPE, no note");
-    check (import (false, true, "1", "0") && modesAre (Mode::off, Mode::shape, Mode::simple, Mode::shape) && hasNote()
-               && std::abs (value (layerId (1, ids::hold)) - 3000.0f) < 1.0f && std::abs (value (layerId (1, ids::decay)) - 1000.0f) < 1.0f
-               && std::abs (value (ids::synDecay) - 1000.0f) < 1.0f,
-           "import with amp off: OFF for the sample, SIMPLE with a note for the synth; the old values stay for older versions");
-    check (import (true, false, "1", "0") && modesAre (Mode::shape, Mode::off, Mode::shape, Mode::simple) && ! hasNote()
-               && std::abs (value (ids::synStartFreq) - value (ids::synEndFreq)) < 0.01f,
-           "import with pitch off: OFF for the sample, SIMPLE without a sweep for the synth");
+    // The switches of the synth envelopes have no effect in Stacker: the synth always uses SHAPE (step 3).
+    check (import (false, true, "1", "0") && modesAre (Mode::off, Mode::shape, Mode::shape, Mode::shape) && ! hasNote()
+               && std::abs (value (layerId (1, ids::hold)) - 3000.0f) < 1.0f && std::abs (value (layerId (1, ids::decay)) - 1000.0f) < 1.0f,
+           "import with amp off: OFF for the sample, SHAPE without a note for the synth; the old values stay for older versions");
+    check (import (true, false, "1", "0") && modesAre (Mode::shape, Mode::off, Mode::shape, Mode::shape) && ! hasNote(),
+           "import with pitch off: OFF for the sample, SHAPE for the synth");
     check (import (false, false, "0", "0") && ! hasNote() && import (false, false, "1", "1") && ! hasNote(),
            "import with amp off: no note when the synth is off or muted");
 
@@ -4224,6 +4222,409 @@ int makeComparisonPresets (const juce::File& folder)
 }
 } // namespace
 
+// Calibration step 3: envelopes with the curves of Stacker (switch 'stackerCurves').
+void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stackerFolder, const juce::String& samplePath)
+{
+    namespace sc = ds::stacker;
+    using Mode = EnvelopeMode;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+
+    //--- Formulas
+    {
+        juce::StringArray wrong;
+        auto expect = [&] (const juce::String& what, double got, double want, double tolerance)
+        {
+            if (! (std::abs (got - want) <= tolerance))
+                wrong.add (what + " = " + juce::String (got, 5) + " instead of " + juce::String (want, 5));
+        };
+        expect ("warp (0.5, 0.5)", sc::envelopeWarp (0.5f, 0.5f), 0.2689, 0.0001);
+        expect ("warp (0.7, 0.5)", sc::envelopeWarp (0.7f, 0.5f), 0.4782, 0.0001);
+        expect ("warp (0.5, 1)", sc::envelopeWarp (0.5f, 1.0f), 0.1192, 0.0001);
+        expect ("warp (0.37, 0)", sc::envelopeWarp (0.37f, 0.0f), 0.37, 1.0e-6);
+        expect ("warp (1, 0.5)", sc::envelopeWarp (1.0f, 0.5f), 1.0, 1.0e-6);
+        for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.0f, -36 }, { 0.25f, -18 }, { 0.443f, -4 }, { 0.5f, 0 }, { 0.6f, 7 }, { 1.0f, 36 } })
+            expect ("sample pitch (" + juce::String (x) + ")", sc::samplePitchEnvSemitones (x), want, 1.0e-6);
+        auto synthHz = [] (float level, int tune) { return sc::synthBaseHz * std::exp2 ((sc::synthPitchEnvSemitones (level, tune) + (float) tune) / 12.0f); };
+        for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.08f, 34 }, { 0.15f, 55 }, { 0.17515957f, 65 }, { 0.405f, 311 }, { 0.45f, 440 }, { 0.5f, 622 } })
+            expect ("synth pitch (" + juce::String (x, 8) + ", tune 0)", synthHz (x, 0), want, 0.01);
+        expect ("synth pitch (0.45, tune -24)", synthHz (0.45f, -24), 110, 0.01);
+        expect ("synth pitch (0.17515957, tune -24)", synthHz (0.17515957f, -24), 16, 0.01);
+        for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.0f, 0.0 }, { 0.02f, 0.000382 }, { 0.2f, 0.016028 }, { 0.5f, 0.239669 },
+                                                                            { 0.75f, 0.674289 }, { 0.95f, 0.954428 }, { 1.0f, 1.0 } })
+            expect ("amp gain (" + juce::String (x) + ")", sc::ampEnvGain (x), want, 2.0e-6);
+        const double between = sc::ampEnvGain (0.45f), y = 0.999 * between + 0.001;
+        expect ("amp gain (0.45) is log y between 0.4 and 0.5", y, std::sqrt ((0.999 * 0.120295 + 0.001) * (0.999 * 0.239669 + 0.001)), 1.0e-6);
+
+        EnvelopeShape amp;
+        amp.numPoints = 2;
+        amp.level = { 1.0f, 1.0f };     // the last point counts as 0
+        amp.pos = { 0.0f, 1.0f };
+        for (const auto& [u, db] : std::vector<std::pair<float, double>> { { 0.2f, -12.03 }, { 0.5f, -30.27 }, { 0.8f, -50.50 } })
+            expect ("amp to the end at " + juce::String (u), 20.0 * std::log10 (amp.stackerGainAt (u)), db, 0.05);
+
+        EnvelopeShape speed;
+        speed.numPoints = 2;
+        speed.level = { 0.0f, 12.0f };
+        speed.pos = { 0.0f, 1.0f };
+        expect ("sample speed half way from 0 to +12", speed.stackerSpeedAt (0.5f), 1.5, 1.0e-6);
+        expect ("synth semitones half way from 0 to +12", speed.stackerSemitonesAt (0.5f), 6.0, 1.0e-5);
+        expect ("old curve half way from 0 to +12", speed.valueAt (0.5f), 6.0, 1.0e-5);
+        speed.curve = { 0.25f, 0.5f };     // k = 16 (0.25 - 0.5) = -4: S (0.5, -4) = 0.880797
+        expect ("synth semitones half way with curve 0.25", speed.stackerSemitonesAt (0.5f), 12.0 * 0.880797, 1.0e-4);
+        expect ("sample speed half way with curve 0.25", speed.stackerSpeedAt (0.5f), 1.0 + 0.880797, 1.0e-5);
+        check (wrong.isEmpty(), "calibration envelopes: warp, pitch, amp table and curves give the values of the work order"
+                                    + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString ("; ")));
+    }
+
+    //--- No invalid values: curves 0, 0.5 and 1 (also next to them), level 0, points at the same position
+    {
+        bool ok = true;
+        for (const float c : { 0.0f, 0.0001f, 0.4999f, 0.5f, 0.5001f, 0.9999f, 1.0f })
+            for (const float levelB : { 0.0f, 0.3f, 1.0f })
+            {
+                EnvelopeShape e;
+                e.numPoints = 4;
+                e.level = { 0.0f, levelB, 0.0f, 1.0f };
+                e.pos = { 0.0f, 0.5f, 0.5f, 0.5f };
+                e.curve = { c, c, c, c };
+                e.sanitise();
+                for (int i = 0; i <= 200; ++i)
+                {
+                    const float phase = (float) i / 200.0f;
+                    const float g = e.stackerGainAt (phase);
+                    const double v = e.stackerSpeedAt (phase);
+                    const float st = e.stackerSemitonesAt (phase);
+                    ok = ok && std::isfinite (g) && g >= 0.0f && g <= 1.0f && std::isfinite (v) && v > 0.0 && std::isfinite (st);
+                }
+            }
+        for (const float skew : { 0.0f, 1.0f })
+            for (const float t : { 0.0f, 0.5f, 1.0f })
+                ok = ok && std::isfinite (sc::envelopeWarp (t, skew)) && sc::envelopeWarp (t, skew) >= 0.0f && sc::envelopeWarp (t, skew) <= 1.0f;
+        check (ok, "calibration envelopes: no invalid values for curve 0, 0.5, 1, warp 0 and 4, level 0 and points at the same position");
+    }
+
+    //--- The voice plays the curves: sample layer with a constant and with a rising sample
+    {
+        auto data = std::make_shared<SampleData>();
+        data->sampleRate = sr;
+        data->buffer.setSize (1, (int) sr * 2);
+        for (int i = 0; i < data->buffer.getNumSamples(); ++i)
+            data->buffer.setSample (0, i, 1.0f);
+        auto ramp = std::make_shared<SampleData>();
+        ramp->sampleRate = sr;
+        ramp->buffer.setSize (1, (int) sr * 2);
+        for (int i = 0; i < ramp->buffer.getNumSamples(); ++i)
+            ramp->buffer.setSample (0, i, (float) i * 1.0e-5f);
+
+        auto play = [&] (const SampleDataPtr& d, const LayerEnvelope& ampEnv, const LayerEnvelope& pitchEnv, bool stackerCurves)
+        {
+            DrumVoice v;
+            v.prepare (sr, blockSize);
+            VoiceSetup setup;
+            auto& L = setup.layers[0];
+            L.active = true;
+            L.data = d;
+            L.gainL = L.gainR = 1.0f;
+            L.ampEnv = ampEnv;
+            L.pitchEnv = pitchEnv;
+            L.stackerCurves = stackerCurves;
+            v.start (60, setup, 1);
+            juce::AudioBuffer<float> out (2, (int) sr);
+            out.clear();
+            float peaks[numChannels] {};
+            for (int pos = 0; pos < out.getNumSamples(); pos += blockSize)
+                v.render (out, pos, juce::jmin (blockSize, out.getNumSamples() - pos), peaks);
+            return out;
+        };
+        LayerEnvelope amp;
+        amp.mode = Mode::shape;
+        amp.lengthMs = 1000.0f;
+        amp.shape.numPoints = 2;
+        amp.shape.level = { 1.0f, 1.0f };
+        amp.shape.pos = { 0.0f, 1.0f };
+        LayerEnvelope off;
+        off.mode = Mode::off;
+
+        const auto a = play (data, amp, off, true);
+        auto db = [&a] (double t) { return 20.0 * std::log10 (a.getSample (0, (int) (t * sr))); };
+        check (std::abs (db (0.2) + 12.03) < 0.05 && std::abs (db (0.5) + 30.27) < 0.05 && std::abs (db (0.8) + 50.50) < 0.05,
+               "calibration envelopes: the sample layer plays the amp curve (" + juce::String (db (0.2), 2) + ", " + juce::String (db (0.5), 2)
+                   + ", " + juce::String (db (0.8), 2) + " dB)");
+        const auto oldCurve = play (data, amp, off, false);
+        check (std::abs (oldCurve.getSample (0, (int) (0.5 * sr)) - 1.0f) < 1.0e-6f, "calibration envelopes: without the switch the old curve plays (level 1 holds)");
+
+        // Last point before the end: silent after it.
+        auto early = amp;
+        early.shape.numPoints = 3;
+        early.shape.level = { 1.0f, 0.5f, 1.0f };
+        early.shape.pos = { 0.0f, 0.25f, 0.5f };
+        const auto e = play (data, early, off, true);
+        float after = 0.0f;
+        for (int i = (int) (0.5 * sr); i < (int) sr; ++i)
+            after = juce::jmax (after, std::abs (e.getSample (0, i)));
+        check (after == 0.0f && e.getSample (0, (int) (0.4 * sr)) > 0.0f, "calibration envelopes: after a last point before the end the layer is silent");
+
+        // Pitch: from 0 to +12 semitones, straight line: speed 1.5 half way.
+        LayerEnvelope pitch;
+        pitch.mode = Mode::shape;
+        pitch.lengthMs = 1000.0f;
+        pitch.shape.numPoints = 2;
+        pitch.shape.level = { 0.0f, 12.0f };
+        pitch.shape.pos = { 0.0f, 1.0f };
+        LayerEnvelope ampOff;
+        ampOff.mode = Mode::off;
+        const auto r = play (ramp, ampOff, pitch, true);
+        const int mid = (int) (0.5 * sr);
+        const double step = (r.getSample (0, mid + 1) - r.getSample (0, mid)) / 1.0e-5;
+        const auto rOld = play (ramp, ampOff, pitch, false);
+        const double stepOld = (rOld.getSample (0, mid + 1) - rOld.getSample (0, mid)) / 1.0e-5;
+        check (std::abs (step - 1.5) < 0.01 && std::abs (stepOld - std::sqrt (2.0)) < 0.01,
+               "calibration envelopes: the sample pitch is straight in speed (" + juce::String (step, 3) + " half way, before "
+                   + juce::String (stepOld, 3) + ")");
+    }
+
+    //--- Import and the switch
+    DrumStaplerProcessor p;
+    p.setPlayConfigDetails (0, 2, sr, blockSize);
+    p.prepareToPlay (sr, blockSize);
+    p.setStackerFolder (stackerFolder);
+    const auto file = outDir.getChildFile ("Test Envelopes.sk");
+    using Attributes = std::vector<std::pair<juce::String, juce::String>>;
+    auto load = [&] (const Attributes& changes)
+    {
+        juce::XmlElement xml ("Stacker");
+        for (const auto& [name, value] : changes)
+            xml.setAttribute (name, value);
+        return xml.writeTo (file) && p.loadPresetFile (file);
+    };
+    // A render starts without the voices and effect tails of the one before.
+    auto render = [&] (double seconds)
+    {
+        p.releaseResources();
+        p.prepareToPlay (sr, blockSize);
+        return renderNotes (p, sr, blockSize, seconds, { 0.0 });
+    };
+    auto state = [] (DrumStaplerProcessor& q)
+    {
+        juce::MemoryBlock b;
+        q.getStateInformation (b);
+        return b;
+    };
+
+    // Synth with a constant pitch (one point) and a long amp envelope with one point.
+    auto synth = [] (const juce::String& level, const juce::String& transpose)
+    {
+        return Attributes { { "SynthActive", "1" }, { "SynthWaveform", "0.5" }, { "SynthTranspose", transpose },
+                            { "PitchEnv4EndPoint", "0" }, { "PitchEnv4Level1", level }, { "PitchEnv4Switch", "1" },
+                            { "AmpEnv4EndPoint", "0" }, { "AmpEnv4Level1", "1" }, { "AmpEnv4Time", "1" }, { "AmpEnv4Switch", "1" } };
+    };
+    auto frequency = [&] (const juce::AudioBuffer<float>& b)
+    {
+        int crossings = 0;
+        const int from = (int) (0.5 * sr), to = (int) (2.5 * sr);
+        int first = -1, lastCrossing = -1;
+        for (int i = from; i < to; ++i)
+            if (b.getSample (0, i - 1) < 0.0f && b.getSample (0, i) >= 0.0f)
+            {
+                if (first < 0) first = i;
+                lastCrossing = i;
+                ++crossings;
+            }
+        return crossings > 1 ? (double) (crossings - 1) * sr / (double) (lastCrossing - first) : 0.0;
+    };
+    {
+        const bool ok1 = load (synth ("0.17515957", "0.5"));
+        const double f65 = frequency (render (3.0));
+        const bool ok2 = load (synth ("0.17515957", "0"));
+        const double f16 = frequency (render (3.0));
+        const bool ok3 = load (synth ("0.45", "0"));
+        const double f110 = frequency (render (3.0));
+        check (ok1 && ok2 && ok3 && std::abs (f65 - 65.0) < 0.1 && std::abs (f16 - 16.0) < 0.1 && std::abs (f110 - 110.0) < 0.1,
+               "calibration envelopes: the synth plays 65 Hz (tune 0), 16 Hz and 110 Hz (tune -24): " + juce::String (f65, 2) + ", "
+                   + juce::String (f16, 2) + ", " + juce::String (f110, 2) + " Hz");
+        const auto notes = p.getLastImportNotes().joinIntoString (" | ");
+        check (notes.contains ("Synth: amp envelope with one point is approximated"),
+               "calibration envelopes: an amp envelope with one point gives a note");
+    }
+
+    // The switches of the synth envelopes have no effect.
+    {
+        auto on = synth ("0.3", "0.5");
+        on.push_back ({ "PitchEnv4EndPoint", "0.2857" });   // replaces the one point by three points
+        on.push_back ({ "PitchEnv4Level3", "0.1" });
+        on.push_back ({ "AmpEnv4EndPoint", "0.2857" });
+        on.push_back ({ "AmpEnv4Time", "0.3" });
+        auto off = on;
+        for (auto& [name, value] : off)
+            if (name == "PitchEnv4Switch" || name == "AmpEnv4Switch")
+                value = "0";
+        load (on);
+        const auto a = render (1.0);
+        load (off);
+        const auto b = render (1.0);
+        bool same = analyse (a).peak > 0.01f;
+        for (int i = 0; i < a.getNumSamples() && same; ++i)
+            same = a.getSample (0, i) == b.getSample (0, i);
+        check (same, "calibration envelopes: the synth sounds the same with its envelope switches on and off");
+    }
+
+    // The processor passes the switch to both kinds of layer: the same import with the switch off sounds different.
+    {
+        auto switchMatters = [&] (const Attributes& preset)
+        {
+            load (preset);
+            const auto on = render (1.0);
+            auto set = p.getEnvelopes();
+            set.stackerCurves = false;
+            p.setEnvelopes (set);
+            const auto off = render (1.0);
+            float diff = 0.0f;
+            for (int i = 0; i < on.getNumSamples(); ++i)
+                diff = juce::jmax (diff, std::abs (on.getSample (0, i) - off.getSample (0, i)));
+            return diff > 0.01f;
+        };
+        const bool sampleUses = switchMatters ({ { "SampleLayerPath2", samplePath }, { "AmpEnv2Switch", "1" }, { "AmpEnv2EndPoint", "0.1428" },
+                                                 { "AmpEnv2Level1", "1" }, { "AmpEnv2Time", "0.1" } });
+        const bool synthUses = switchMatters ({ { "SynthActive", "1" }, { "PitchEnv4EndPoint", "0.1428" }, { "PitchEnv4Level1", "0.5" },
+                                                { "PitchEnv4Level2", "0.2" }, { "PitchEnv4Curve1", "0.2" }, { "AmpEnv4EndPoint", "0" }, { "AmpEnv4Level1", "1" } });
+        check (sampleUses && synthUses, "calibration envelopes: sample layers and synth play the curves of the switch ("
+                                            + juce::String (sampleUses ? "sample yes" : "sample no") + ", " + (synthUses ? "synth yes" : "synth no") + ")");
+    }
+
+    // The last level of an amp envelope does not matter.
+    {
+        Attributes base { { "SampleLayerPath2", samplePath }, { "AmpEnv2Switch", "1" }, { "AmpEnv2EndPoint", "0.2857" },
+                          { "AmpEnv2Level2", "0.6" }, { "AmpEnv2Time1", "0.3" }, { "AmpEnv2Time2", "0.6" } };
+        auto withLast = [base] (const juce::String& level) { auto a = base; a.push_back ({ "AmpEnv2Level3", level }); return a; };
+        load (withLast ("1"));
+        const auto a = render (1.0);
+        load (withLast ("0"));
+        const auto b = render (1.0);
+        bool same = analyse (a).peak > 0.001f;
+        for (int i = 0; i < a.getNumSamples() && same; ++i)
+            same = a.getSample (0, i) == b.getSample (0, i);
+        check (same, "calibration envelopes: the last level 1 or 0 of an amp envelope gives the same sound");
+        const auto envs = p.getEnvelopes();
+        check (std::abs (envs.amp[1].shape.pos[1] - sc::envelopeWarp (0.3f, 0.5f)) < 1.0e-6f
+                   && std::abs (envs.amp[1].shape.pos[2] - sc::envelopeWarp (0.6f, 0.5f)) < 1.0e-6f
+                   && std::abs (envs.amp[1].shape.level[1] - sc::ampEnvGain (0.6f)) < 1.0e-6f && envs.amp[1].shape.level[2] == 0.0f,
+               "calibration envelopes: the import warps the positions (missing Skew = 0.5) and converts the levels");
+    }
+
+    // Switch: on after an import, kept by save and load, off for old states, unchanged by a failed import.
+    {
+        DrumStaplerProcessor fresh;
+        const auto freshState = state (fresh);
+        check (! fresh.getEnvelopes().stackerCurves && ! freshState.toString().contains ("stackerCurves"),
+               "calibration envelopes: a new sound has the switch off and does not store it");
+
+        load ({ { "SampleLayerPath2", samplePath }, { "AmpEnv2Switch", "1" } });
+        const auto imported = state (p);
+        const bool onAfterImport = p.getEnvelopes().stackerCurves;
+
+        DrumStaplerProcessor copy;
+        copy.setStateInformation (imported.getData(), (int) imported.getSize());
+        const bool kept = copy.getEnvelopes().stackerCurves;
+
+        const auto bad = outDir.getChildFile ("Test Broken.sk");
+        bad.replaceWithText ("not a preset");
+        const bool failed = ! p.loadPresetFile (bad);
+        const bool unchanged = p.getEnvelopes().stackerCurves && state (p) == imported;
+
+        // An old preset after an import: off, and it sounds as in a new processor.
+        DrumStaplerProcessor old;
+        old.setPlayConfigDetails (0, 2, sr, blockSize);
+        old.prepareToPlay (sr, blockSize);
+        old.setStackerFolder (stackerFolder);
+        auto set = old.getEnvelopes();
+        set.amp[3].mode = Mode::shape;
+        set.amp[3].shape.numPoints = 3;
+        set.amp[3].shape.level = { 1.0f, 0.4f, 0.2f };
+        set.amp[3].shape.pos = { 0.0f, 0.3f, 0.7f };
+        set.amp[3].shape.curve = { 0.2f, 0.8f, 0.5f };
+        set.pitch[3].mode = Mode::shape;
+        set.pitch[3].shape.level = { 24.0f, 0.0f };
+        set.pitch[3].shape.curve = { 0.3f, 0.5f };
+        old.setEnvelopes (set);
+        setParam (old, ids::synOn, 1.0f);
+        const auto oldState = state (old);
+        const auto reference = renderNotes (old, sr, blockSize, 1.0, { 0.0 });
+        p.releaseResources();
+        p.prepareToPlay (sr, blockSize);
+
+        p.setStateInformation (oldState.getData(), (int) oldState.getSize());
+        const auto after = renderNotes (p, sr, blockSize, 1.0, { 0.0 });
+
+        // The same history without the switch: the same import, then the switch off, then the old state.
+        // JUCE leaves tiny float residues in parameters that a state changes (here End Freq 55 -> 50 Hz),
+        // with or without the switch; this comparison shows that the switch itself leaves nothing behind.
+        DrumStaplerProcessor twin;
+        twin.setPlayConfigDetails (0, 2, sr, blockSize);
+        twin.prepareToPlay (sr, blockSize);
+        twin.setStackerFolder (stackerFolder);
+        juce::XmlElement twinXml ("Stacker");
+        twinXml.setAttribute ("SampleLayerPath2", samplePath);
+        twinXml.setAttribute ("AmpEnv2Switch", "1");
+        twinXml.writeTo (file);
+        twin.loadPresetFile (file);
+        auto twinSet = twin.getEnvelopes();
+        twinSet.stackerCurves = false;
+        twin.setEnvelopes (twinSet);
+        const bool twinOff = ! twin.getEnvelopes().stackerCurves;
+        twin.setStateInformation (oldState.getData(), (int) oldState.getSize());
+        const auto twinOut = renderNotes (twin, sr, blockSize, 1.0, { 0.0 });
+
+        bool same = analyse (after).peak > 0.01f && twinOff && state (twin) == state (p);
+        float residue = 0.0f;
+        for (int i = 0; i < after.getNumSamples(); ++i)
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                same = same && twinOut.getSample (ch, i) == after.getSample (ch, i);
+                residue = juce::jmax (residue, std::abs (reference.getSample (ch, i) - after.getSample (ch, i)));
+            }
+        std::cout << "INFO old state after an import against a new processor: largest difference "
+                  << juce::Decibels::gainToDecibels (residue, -400.0f) << " dBFS" << std::endl;
+
+        check (onAfterImport && kept && failed && unchanged && ! p.getEnvelopes().stackerCurves && same,
+               "calibration envelopes: switch on after an import, kept by a state, unchanged by a failed import; an old state after an import is off and sounds the same");
+    }
+
+    //--- Editor: a point at +100 semitones stays; the range grows only above 48
+    {
+        auto set = p.getEnvelopes();
+        set.stackerCurves = true;
+        set.pitch[3].mode = Mode::shape;
+        set.pitch[3].shape.numPoints = 2;
+        set.pitch[3].shape.level = { 100.0f, -18.0f };
+        set.pitch[3].shape.pos = { 0.0f, 1.0f };
+        p.setEnvelopes (set);
+        const auto before = state (p);
+        float range = 0.0f;
+        {
+            ds::ui::EnvelopePage page (p);
+            page.setBounds (0, 0, 740, 200);
+            page.select (3, true);
+            page.refresh();
+            range = page.getGraph().getLevelMax();
+        }
+        ds::ui::EnvelopeGraph small;
+        LayerEnvelope e;
+        e.mode = Mode::shape;
+        e.shape.level = { 30.0f, 0.0f };
+        small.setEnvelope (e, true, juce::Colours::white);
+        LayerEnvelope sampleEnvelope = set.pitch[3];
+        sampleEnvelope.shape.level = { 0.0f, 12.0f };
+        sampleEnvelope.shape.curve = { 0.5f, 0.5f };
+        ds::ui::EnvelopeGraph line;
+        line.setEnvelope (sampleEnvelope, true, juce::Colours::white, true, false);
+        check (state (p) == before && range >= 100.0f && small.getLevelMax() == 48.0f
+                   && std::abs (line.lineValueAt (0.5f) - 12.0f * std::log2 (1.5f)) < 1.0e-4f,
+               "calibration envelopes: the editor keeps a point at +100 semitones (range " + juce::String (range, 0)
+                   + "), keeps +/-48 below it, and draws the sample pitch as it sounds");
+    }
+}
+
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -4501,7 +4902,7 @@ int main (int argc, char* argv[])
             check (envs.amp[0].mode == EnvelopeMode::off && envs.amp[2].mode == EnvelopeMode::off && envs.amp[3].usesShape(),
                    "Stacker amp envelope switches");
             check (pitch4.usesShape() && pitch4.shape.numPoints == 3
-                       && std::abs (pitch4.shape.level[0] - stacker::pitchEnvSemitones (0.376f)) < 0.001f
+                       && std::abs (pitch4.shape.level[0] - stacker::synthPitchEnvSemitones (0.376f, (int) value (ids::synTune))) < 0.001f
                        && pitch4.shape.level[2] < pitch4.shape.level[1] && pitch4.shape.level[1] < pitch4.shape.level[0],
                    "Stacker pitch envelope of the synth falls over 3 points");
             check (envs.pitch[0].mode == EnvelopeMode::off && envs.pitch[1].mode == EnvelopeMode::off, "Stacker pitch envelopes of the sample layers are off");
@@ -5046,6 +5447,10 @@ int main (int argc, char* argv[])
 
     // 9n. Calibration: EQ gain and Q
     testCalibrationEq();
+
+    // 9o. Calibration: envelopes
+    testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),
+                              "C:\\ProgramData\\Sample Magic\\Stacker\\AudioFiles/HiHat/HH Test/HH Test 01.wav");
 
     // 10. Editor screenshot
     {

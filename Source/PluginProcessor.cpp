@@ -16,6 +16,7 @@ namespace
     const juce::Identifier envModeProp ("mode");
     const juce::Identifier envMsProp ("ms");
     const juce::Identifier envPointsProp ("points");
+    const juce::Identifier stackerCurvesProp ("stackerCurves");   // only written when on
 
     const juce::Identifier macrosTag ("Macros");
     const juce::Identifier slotTag ("Slot");
@@ -416,6 +417,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         L.filter = filterSetup (i);
         L.ampEnv = envs.amp[(size_t) i];
         L.pitchEnv = envs.pitch[(size_t) i];
+        L.stackerCurves = envs.stackerCurves;
         L.fx = fxSetup (i);
     }
 
@@ -447,6 +449,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.filter = filterSetup (synthChannel);
         S.ampEnv = envs.amp[(size_t) synthChannel];
         S.pitchEnv = envs.pitch[(size_t) synthChannel];
+        S.stackerCurves = envs.stackerCurves;
         S.fx = fxSetup (synthChannel);
     }
 }
@@ -644,6 +647,9 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
         envTree.appendChild (envelopeToTree (envelopeTag (false, ch), envs.amp[(size_t) ch]), nullptr);
         envTree.appendChild (envelopeToTree (envelopeTag (true, ch), envs.pitch[(size_t) ch]), nullptr);
     }
+    // Only when on, so that the states of sounds without it stay as before.
+    if (envs.stackerCurves)
+        envTree.setProperty (stackerCurvesProp, true, nullptr);
     state.appendChild (envTree, nullptr);
 
     state.removeChild (state.getChildWithName (macrosTag), nullptr);
@@ -691,6 +697,8 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
         envs.amp[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (false, ch)), false, ch);
         envs.pitch[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (true, ch)), true, ch);
     }
+    // Missing (older state or preset): off.
+    envs.stackerCurves = (bool) envTree.getProperty (stackerCurvesProp, false);
     setEnvelopes (envs);
 
     // States without macros (older version): default names, no assignments.

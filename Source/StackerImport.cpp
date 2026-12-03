@@ -4,7 +4,8 @@
 // Index 1-3 = sample layers, 4 = synth, 5 = delay return, 6 = impulse return.
 //
 // The conversions to physical units are in StackerCalibration.h. Most of them are estimates;
-// the envelope shapes and lengths are exact.
+// the envelope shapes and lengths are exact. An import switches on the curves of Stacker for the
+// envelopes (EnvelopeSet::stackerCurves).
 
 #include "PluginProcessor.h"
 #include "StackerCalibration.h"
@@ -39,29 +40,47 @@ namespace
         return path.fromLastOccurrenceOf ("/", false, false).fromLastOccurrenceOf ("\\", false, false);
     }
 
+    // Transpose of the synth in whole semitones (the value of 'synTune').
+    int synthTune (const Sk& sk)
+    {
+        return juce::roundToInt (stacker::transposeSemitones (sk.f ("SynthTranspose", 0.5f)));
+    }
+
     // Reads an envelope ("AmpEnv2", "PitchEnv4"). 'TimeN' is the position of point N + 1 and
     // 'CurveN' the curve of the segment after point N. Without 'EndPoint' the envelope has 3 points
-    // (the Stacker default).
+    // (the Stacker default). The values are for the curves of Stacker (EnvelopeSet::stackerCurves):
+    //   positions with the warp ('Skew') applied, so the sound does not apply it again
+    //   amp: gains from the measured table; with more than one point the last point is 0
+    //   pitch of a sample layer: whole semitones (+/-36); pitch of the synth: see synthPitchEnvSemitones
+    // The switch of the synth envelopes has no effect in Stacker: the synth always uses SHAPE.
     LayerEnvelope readEnvelope (const Sk& sk, bool pitch, int channel)
     {
         LayerEnvelope e;
         const auto name = (pitch ? "PitchEnv" : "AmpEnv") + juce::String (channel + 1);
-        if (sk.on (name + "Switch"))
+        if (sk.on (name + "Switch") || channel == synthChannel)
             e.mode = EnvelopeMode::shape;
         else
-            e.mode = channel == synthChannel ? EnvelopeMode::simple : EnvelopeMode::off;
+            e.mode = EnvelopeMode::off;
         e.lengthMs = stacker::envelopeMs (sk.f (name + "Time", 0.358801f));
         e.shape.numPoints = stacker::envelopePoints (sk.f (name + "EndPoint", 2.0f / 7.0f));
 
+        const float skew = sk.f (name + "Skew", 0.5f);
+        const int tune = synthTune (sk);
+        const int last = e.shape.numPoints - 1;
         const float defaultLevel = pitch ? 0.5f : 1.0f;
         for (int i = 0; i < e.shape.numPoints; ++i)
         {
             const auto n = juce::String (i + 1);
-            const float level = sk.f (name + "Level" + n, i == e.shape.numPoints - 1 && ! pitch ? 0.0f : defaultLevel);
-            e.shape.level[(size_t) i] = pitch ? stacker::pitchEnvSemitones (level) : juce::jlimit (0.0f, 1.0f, level);
+            const float level = sk.f (name + "Level" + n, i == last && ! pitch ? 0.0f : defaultLevel);
+            if (! pitch)
+                e.shape.level[(size_t) i] = last > 0 && i == last ? 0.0f : stacker::ampEnvGain (level);
+            else if (channel == synthChannel)
+                e.shape.level[(size_t) i] = stacker::synthPitchEnvSemitones (level, tune);
+            else
+                e.shape.level[(size_t) i] = stacker::samplePitchEnvSemitones (level);
             e.shape.curve[(size_t) i] = sk.f (name + "Curve" + n, 0.5f);
             if (i > 0)
-                e.shape.pos[(size_t) i] = sk.f (name + "Time" + juce::String (i), 1.0f);
+                e.shape.pos[(size_t) i] = stacker::envelopeWarp (sk.f (name + "Time" + juce::String (i), 1.0f), skew);
         }
         e.shape.sanitise();
         return e;
@@ -103,7 +122,7 @@ namespace
         const bool noiseOn = sk.on ("SynthNoiseActive") && sk.f ("SynthNoiseAmp") > 0.0f;
         const auto sounds = channelSounds (sk);
 
-        //--- Channels: envelope warp, filter slope, normalise, Clip Filter option, oscillator level
+        //--- Channels: filter slope, normalise, Clip Filter option, oscillator level
         for (int ch = 0; ch < numChannels; ++ch)
         {
             if (! sounds[(size_t) ch])
@@ -113,10 +132,6 @@ namespace
             juce::StringArray items;
             if (ch == synthChannel && oscOn && sk.f ("SynthAmp", 1.0f) < 0.97f)
                 items.add ("oscillator level");
-            if (sk.on ("AmpEnv" + n + "Switch") && differs (sk.f ("AmpEnv" + n + "Skew", 0.5f), 0.5f))
-                items.add ("amp envelope warp");
-            if (sk.on ("PitchEnv" + n + "Switch") && differs (sk.f ("PitchEnv" + n + "Skew", 0.5f), 0.5f))
-                items.add ("pitch envelope warp");
             if (sk.on ("FilterBandSwitch" + n) && differs (sk.f ("FilterBandSlope" + n, 1.0f), 1.0f))
                 items.add ("filter slope");
             if (ch != synthChannel && sk.on ("SampleNormalize" + n))
@@ -126,9 +141,15 @@ namespace
             addNote (ch, ch == synthChannel ? juce::String ("Synth") : "Layer " + n, items);
         }
 
-        // The synth has no OFF: an oscillator has no end of its own.
-        if (sounds[(size_t) synthChannel] && ! sk.on ("AmpEnv4Switch"))
-            notes.add (synthChannel, Kind::approximated, "Synth: amp envelope is off; its length is approximated");
+        // An amp envelope with one point is not measured: it keeps its level to the end.
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            const auto n = juce::String (ch + 1);
+            if (sounds[(size_t) ch] && (ch == synthChannel || sk.on ("AmpEnv" + n + "Switch"))
+                && stacker::envelopePoints (sk.f ("AmpEnv" + n + "EndPoint", 2.0f / 7.0f)) == 1)
+                notes.add (ch, Kind::approximated, (ch == synthChannel ? juce::String ("Synth") : "Layer " + n)
+                                                       + ": amp envelope with one point is approximated");
+        }
 
         //--- Noise
         if (sounds[(size_t) synthChannel] && noiseOn)
@@ -331,6 +352,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     loadImpulse ({});
 
     EnvelopeSet envs;
+    envs.stackerCurves = true;
 
     // Stacker mixer channel index (1-based) for each DrumStapler channel.
     auto idx = [] (int channel) { return juce::String (channel + 1); };
@@ -461,7 +483,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     setParamValue (ids::synOn, synthOn ? 1.0f : 0.0f);
     if (synthOn)
     {
-        setParamValue (ids::synTune, (float) juce::roundToInt (stacker::transposeSemitones (sk.f ("SynthTranspose", 0.5f))));
+        setParamValue (ids::synTune, (float) synthTune (sk));
         const float waveform = sk.f ("SynthWaveform", 0.5f);
         setParamValue (ids::synWave, (float) stacker::synthWave (waveform));
         if (oscOn && stacker::isSynthWaveMorph (waveform))

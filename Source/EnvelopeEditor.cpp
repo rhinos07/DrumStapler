@@ -49,11 +49,13 @@ EnvelopeGraph::EnvelopeGraph()
     setMouseCursor (juce::MouseCursor::CrosshairCursor);
 }
 
-void EnvelopeGraph::setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour c)
+void EnvelopeGraph::setEnvelope (const LayerEnvelope& envelope, bool isPitch, juce::Colour c, bool stackerCurves, bool synth)
 {
     env = envelope;
     env.shape.sanitise();
     pitch = isPitch;
+    stacker = stackerCurves;
+    synthEnvelope = synth;
     colour = c;
     repaint();
 }
@@ -63,15 +65,33 @@ juce::Rectangle<float> EnvelopeGraph::plotArea() const
     return getLocalBounds().toFloat().reduced (10.0f, 8.0f).withTrimmedBottom (14.0f).withTrimmedLeft (30.0f);
 }
 
-// Amp: 0..1. Pitch: +/-24 semitones, or +/-48 when a point is outside.
+// Amp: 0..1. Pitch: +/-24 semitones, or +/-48 when a point is outside; above 48 (imported synth
+// pitch) the next multiple of 24. While a point is dragged the range stays as it was at the start.
 float EnvelopeGraph::levelMax() const
 {
     if (! pitch)
         return 1.0f;
+    if (dragPoint >= 0 && dragLevelMax > 0.0f)
+        return dragLevelMax;
     float peak = 0.0f;
     for (int i = 0; i < env.shape.numPoints; ++i)
         peak = juce::jmax (peak, std::abs (env.shape.level[(size_t) i]));
-    return peak > 24.0f ? 48.0f : 24.0f;
+    if (peak <= 24.0f)
+        return 24.0f;
+    if (peak <= 48.0f)
+        return 48.0f;
+    return std::ceil (peak / 24.0f) * 24.0f;
+}
+
+float EnvelopeGraph::lineValueAt (float phase) const
+{
+    if (! stacker)
+        return env.shape.valueAt (phase);
+    if (! pitch)
+        return env.shape.stackerGainAt (phase);
+    if (synthEnvelope)
+        return env.shape.stackerSemitonesAt (phase);
+    return (float) (12.0 * std::log2 (env.shape.stackerSpeedAt (phase)));
 }
 
 float EnvelopeGraph::levelMin() const { return pitch ? -levelMax() : 0.0f; }
@@ -225,7 +245,7 @@ void EnvelopeGraph::paint (juce::Graphics& g)
     for (int i = 0; i <= steps; ++i)
     {
         const float phase = (float) i / (float) steps;
-        const float norm = (env.shape.valueAt (phase) - levelMin()) / (levelMax() - levelMin());
+        const float norm = (lineValueAt (phase) - levelMin()) / (levelMax() - levelMin());
         const float x = area.getX() + phase * area.getWidth();
         const float y = area.getBottom() - juce::jlimit (0.0f, 1.0f, norm) * area.getHeight();
         if (i == 0) path.startNewSubPath (x, y);
@@ -272,7 +292,11 @@ void EnvelopeGraph::mouseExit (const juce::MouseEvent&)
 
 void EnvelopeGraph::mouseDown (const juce::MouseEvent& e)
 {
+    dragPoint = -1;
+    dragLevelMax = 0.0f;
+    const float range = levelMax();    // the range before the drag; it stays until mouseUp
     dragPoint = pointAt (e.position);
+    dragLevelMax = range;
     dragSegment = dragPoint < 0 ? segmentAt (e.position.x) : -1;
     if (dragSegment >= 0)
         dragStartCurve = env.shape.curve[(size_t) dragSegment];
@@ -307,6 +331,7 @@ void EnvelopeGraph::mouseDrag (const juce::MouseEvent& e)
 void EnvelopeGraph::mouseUp (const juce::MouseEvent&)
 {
     dragPoint = dragSegment = -1;
+    dragLevelMax = 0.0f;
     repaint();
 }
 
@@ -465,7 +490,7 @@ void EnvelopePage::refresh()
 
     // While the user drags, the graph has the newest values.
     if (! graph.isDragging())
-        graph.setEnvelope (e, pitch, colour);
+        graph.setEnvelope (e, pitch, colour, set.stackerCurves, channel == synthChannel);
     else
         graph.repaint();
 }

@@ -27,12 +27,54 @@ inline int envelopePoints (float endPoint)
     return std::clamp ((int) std::lround (clamp01 (endPoint) * 7.0f) + 1, 1, 8);
 }
 
-// ESTIMATE. Level of a pitch envelope point: 0.5 = no shift, 0 and 1 = -/+ 24 semitones.
-constexpr float pitchEnvRangeSemitones = 24.0f;
-inline float pitchEnvSemitones (float level) { return (clamp01 (level) - 0.5f) * 2.0f * pitchEnvRangeSemitones; }
+// VERIFIED (pitch, 30 of 30 points and 16 random envelopes). Warp of an envelope: each position
+// (also the last one) becomes S (Time, 4 Skew). A missing 'Skew' counts as 0.5.
+inline float envelopeWarp (float time, float skew) { return expShape (clamp01 (time), 4.0f * clamp01 (skew)); }
 
-// ESTIMATE. Pitch of the synth oscillator at the root key without transpose.
+// VERIFIED. Level of a pitch envelope point of a sample layer: round (72 (Level - 0.5)) semitones,
+// -36 to +36. Stacker rounds the exact middle between two semitones in no fixed way; this does not.
+inline float samplePitchEnvSemitones (float level)
+{
+    return (float) std::lround (72.0 * ((double) clamp01 (level) - 0.5));
+}
+
+// Internal reference of the synth pitch: 'synEndFreq' of an import. The original has no fixed root
+// pitch; the pitch envelope sets the frequency directly (synthPitchEnvSemitones). Do not change.
 constexpr float synthBaseHz = 55.0f;
+
+// VERIFIED (30 of 30 points). Level of a pitch envelope point of the synth: f = 20 * 1000^Level, the
+// note below it (rounded down), plus the transpose in whole semitones, then whole Hz (rounded down).
+// Returns semitones relative to synthBaseHz without the transpose, which DrumStapler adds itself.
+inline float synthPitchEnvSemitones (float level, int tune)
+{
+    const double f = 20.0 * std::pow (1000.0, (double) clamp01 (level));
+    const double note = std::floor (69.0 + 12.0 * std::log2 (f / 440.0) + 1.0e-6) + tune;
+    const double hz = std::max (1.0, std::floor (440.0 * std::exp2 ((note - 69.0) / 12.0) + 1.0e-6));
+    return (float) (12.0 * std::log2 (hz / (double) synthBaseHz) - tune);
+}
+
+// Gain g of an amp envelope point (0..1). The table is measured on S1 (VERIFIED for these values);
+// between the values y = 0.999 g + 0.001 is interpolated in log y (ESTIMATE), and level 0 gives
+// g = 0 (ESTIMATE). Not checked for the synth (ESTIMATE).
+inline float ampEnvGain (float level)
+{
+    static constexpr std::array<double, 16> lv { 0.0, 0.02, 0.05, 0.10, 0.20, 0.25, 0.30, 0.40,
+                                                 0.50, 0.60, 0.70, 0.75, 0.80, 0.90, 0.95, 1.0 };
+    static constexpr std::array<double, 16> g  { 0.0, 0.000382, 0.001208, 0.003613, 0.016028, 0.029115, 0.049460, 0.120295,
+                                                 0.239669, 0.402273, 0.584919, 0.674289, 0.757849, 0.898903, 0.954428, 1.0 };
+    const double x = (double) clamp01 (level);
+    for (size_t i = 1; i < lv.size(); ++i)
+    {
+        if (x <= lv[i])
+        {
+            const double t = (x - lv[i - 1]) / (lv[i] - lv[i - 1]);
+            const double ya = 0.999 * g[i - 1] + 0.001, yb = 0.999 * g[i] + 0.001;
+            const double y = ya * std::pow (yb / ya, t);
+            return (float) std::clamp ((y - 0.001) / 0.999, 0.0, 1.0);
+        }
+    }
+    return 1.0f;
+}
 
 // VERIFIED. Transpose: 0.5 = 0, 0 and 1 = -/+ 24 semitones. Shown for S1 to S3 and SY (0.558 gives
 // 2.78, the display rounds to 3); measured as audio for the synth (110 and 1760 Hz).

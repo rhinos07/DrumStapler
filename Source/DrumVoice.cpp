@@ -251,6 +251,7 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
     const bool customAmp = s.setup.ampEnv.usesShape();
     const bool ampOff = s.setup.ampEnv.mode == EnvelopeMode::off;
     const bool customPitch = s.setup.pitchEnv.usesShape();
+    const bool stackerCurves = s.setup.stackerCurves;
     // Off: only the end of the sample stops the layer.
     const int end = customAmp ? s.ampEnvSamples
                               : ampOff ? std::numeric_limits<int>::max() : holdEnd + s.setup.decaySamples;
@@ -275,7 +276,9 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
 
         if (customAmp)
         {
-            s.env = s.setup.ampEnv.shape.valueAt ((float) s.t * ampStep) * envEndFade (s.t, end);
+            const auto& shape = s.setup.ampEnv.shape;
+            const float phase = (float) s.t * ampStep;
+            s.env = (stackerCurves ? shape.stackerGainAt (phase) : shape.valueAt (phase)) * envEndFade (s.t, end);
             if (startsInside && s.t < envEdgeSamples)
                 s.env *= (float) (s.t + 1) / (float) envEdgeSamples;
         }
@@ -305,7 +308,9 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         right[i] += r;
         peak = juce::jmax (peak, std::abs (l), std::abs (r));
 
-        if (customPitch)
+        if (customPitch && stackerCurves)
+            s.pos += s.setup.rate * s.setup.pitchEnv.shape.stackerSpeedAt ((float) s.t * s.pitchEnvStep);
+        else if (customPitch)
             s.pos += s.setup.rate * std::exp2 ((double) s.setup.pitchEnv.shape.valueAt ((float) s.t * s.pitchEnvStep) / 12.0);
         else
             s.pos += s.setup.rate;
@@ -319,6 +324,7 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
     const auto& p = y.setup;
     const bool customAmp = p.ampEnv.usesShape();
     const bool customPitch = p.pitchEnv.usesShape();
+    const bool stackerCurves = p.stackerCurves;
     const int bodyEnd = customAmp ? y.ampEnvSamples : p.attackSamples + p.decaySamples;
     const float ampStep = 1.0f / (float) y.ampEnvSamples;
     const int end = juce::jmax (bodyEnd,
@@ -344,9 +350,13 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         }
 
         // Body oscillator with exponential pitch sweep
-        const float freq = customPitch
-                               ? p.endFreq * std::exp2 (p.pitchEnv.shape.valueAt ((float) y.t * y.pitchEnvStep) / 12.0f)
-                               : p.endFreq + (p.startFreq - p.endFreq) * y.pitchEnv;
+        float freq = p.endFreq + (p.startFreq - p.endFreq) * y.pitchEnv;
+        if (customPitch)
+        {
+            const float pitchPhase = (float) y.t * y.pitchEnvStep;
+            freq = p.endFreq * std::exp2 ((stackerCurves ? p.pitchEnv.shape.stackerSemitonesAt (pitchPhase)
+                                                         : p.pitchEnv.shape.valueAt (pitchPhase)) / 12.0f);
+        }
         y.pitchEnv *= y.pitchCoef;
         const float sine = std::sin (juce::MathConstants<float>::twoPi * (float) y.phase);
         float osc = sine;
@@ -361,7 +371,11 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         if (customAmp)
         {
             if (y.t < bodyEnd)
-                amp = p.ampEnv.shape.valueAt ((float) y.t * ampStep) * envEndFade (y.t, bodyEnd);
+            {
+                const float phase = (float) y.t * ampStep;
+                amp = (stackerCurves ? p.ampEnv.shape.stackerGainAt (phase) : p.ampEnv.shape.valueAt (phase))
+                      * envEndFade (y.t, bodyEnd);
+            }
         }
         else if (y.t < p.attackSamples)
             amp = (float) (y.t + 1) / (float) p.attackSamples;
