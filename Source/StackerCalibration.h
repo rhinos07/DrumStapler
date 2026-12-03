@@ -436,6 +436,28 @@ inline float modAmount (float depth) { return (clamp01 (depth) - 0.5f) * 2.0f; }
 // so the import halves the amount for this target.
 constexpr float modTuneAmountScale = 0.5f;
 
+// Macros on times act on the time, not on the control (ERGEBNIS-OFFEN-21, -23, -24, -25, -52, -53), with
+// S = sum of depth x macro:
+// - Flanger Delay: + 99.8 ms S (beyond the control's 25 ms; ESTIMATE: DrumStapler stops at 125 ms).
+// - Flanger Depth: sweep + 25.1 ms S, between 0 and the sweep of the control at 1 (VERIFIED, packages 38 and 71).
+// - Delay Time: echo distance + 250 ms S, also with Sync (not in note steps); at most 4000 ms (VERIFIED,
+//   packages 39, 40, 71, 72). Below 0 the echo comes after the full 4000 ms (VERIFIED, DTM6: -5.8 ms gives echoes
+//   at 4000 and 8000 ms with the normal factor; exactly 0 is an ESTIMATE).
+constexpr double modFlangerDelayMs = 99.8;
+constexpr double modFlangerDepthMs = 25.1;
+constexpr double modDelayTimeSeconds = 0.25;
+inline double modulatedDelaySeconds (double seconds, float sum)
+{
+    if (sum == 0.0f)
+        return seconds;
+    const double t = seconds + modDelayTimeSeconds * (double) sum;
+    return t <= 0.0 ? 4.0 : std::min (t, 4.0);
+}
+// Flanger Mix and Feedback: the control plus S (Mix VERIFIED bit-identical, package 32; Feedback ESTIMATE,
+// within -56 dB). Delay Length: the control plus S, limited to 0..1 (VERIFIED, FBM1 and FBM2 equal the direct
+// Length 0.75 and 1). DrumStapler keeps the feedback g, so Length comes back from g = (0.999 x)^0.42.
+inline float delayLengthFromFeedback (float g) { return clamp01 ((float) (std::pow ((double) clamp01 (g), 1.0 / 0.42) / 0.999)); }
+
 // VERIFIED. Scatter time range: 10 + 990 S(x, 4.5); 6 displayed values (the unit is not shown, the
 // manual says 1,000 ms). The default 0.378664 gives 60 ms. ESTIMATE: the offset of a layer is
 // 'ScatterPos' x this range.

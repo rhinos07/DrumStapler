@@ -30,7 +30,7 @@ struct FlangerSetup
 class Flanger
 {
 public:
-    static constexpr double maxDelayMs = 25.0;     // D and the depth each reach 25 ms
+    static constexpr double maxDelayMs = 125.0;    // D: 25 ms with the control, up to 125 ms with a macro (ESTIMATE)
     static constexpr double hubMs = 25.0;           // 1200 samples at 48 kHz for depth 1
 
     void prepare (double sampleRate);

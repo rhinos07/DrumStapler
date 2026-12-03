@@ -670,6 +670,10 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
             case 11: return ModTarget::clipCutoff;
             case 12: return ModTarget::clipDrive;
             case 13: return ModTarget::clipMix;
+            case 14: return ModTarget::flangerDelay;     // VERIFIED (ERGEBNIS-OFFEN-21/23): +99.8 ms per unit
+            case 15: return ModTarget::flangerFeedback;  // VERIFIED (ERGEBNIS-OFFEN-23): +1 per unit
+            case 17: return ModTarget::flangerDepth;     // VERIFIED (ERGEBNIS-OFFEN-24): +25.1 ms per unit
+            case 18: return ModTarget::flangerMix;       // VERIFIED (ERGEBNIS-OFFEN-25): +1 per unit
             case 21: return ModTarget::eq1Freq;     // VERIFIED (package 36)
             case 22: return ModTarget::eq1Gain;
             case 23: return ModTarget::eq2Freq;
@@ -701,8 +705,17 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         s.amount = stacker::modAmount (sk.f (m + "Depth", 0.5f));
         s.bipolar = sk.on (m + "Polarity");
         if (s.macro < 0)                 { ++otherSource; continue; }
-        if (s.channel >= numChannels)    { ++otherTarget; continue; }
+        if (s.channel > delayModChannel) { ++otherTarget; continue; }
         const int targetIndex = stacker::modTargetIndex (sk.f (m + "Target"));
+        if (s.channel == delayModChannel)
+        {
+            // VERIFIED (ERGEBNIS-OFFEN-52/53): on the master delay target 0 is the time, 1 the length.
+            // The other delay targets (width, modulation, EQ) are not measured yet.
+            s.target = targetIndex == 0 ? ModTarget::delayTime : targetIndex == 1 ? ModTarget::delayLength : ModTarget::none;
+            if (s.target == ModTarget::none) { ++otherTarget; continue; }
+            slots.add (s);
+            continue;
+        }
         if (targetIndex == 9 || targetIndex == 16)
             continue;   // VERIFIED (packages 22, 23): these targets have no effect in Stacker
         s.target = modTarget (targetIndex, s.channel == synthChannel);

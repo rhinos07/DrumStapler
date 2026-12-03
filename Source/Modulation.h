@@ -4,13 +4,14 @@
 #include <array>
 #include <cmath>
 
-// Macros: four knobs that move several parameters of the layers at note-on.
+// Macros: four knobs that move several parameters of the layers at note-on (the master delay: all the time).
 // This header has no JUCE dependency.
 namespace ds
 {
 constexpr int numMacros = 4;
 constexpr int maxModSlots = 16;
-constexpr int numModChannels = 4;   // 0..2 = sample layers, 3 = synth
+constexpr int numModChannels = 5;   // 0..2 = sample layers, 3 = synth, 4 = the master delay (Stacker: mod layer 4)
+constexpr int delayModChannel = 4;
 
 // Parameter of a channel that a macro can move. The names are used in the state; do not rename.
 enum class ModTarget
@@ -32,6 +33,12 @@ enum class ModTarget
     noiseWidth,      // amount 1 = full range; the processor applies the strength of Stacker (2)
     eq1Freq,         // amount 1 = the full control range of Stacker (eqFrequencyHz)
     eq2Freq,
+    flangerDelay,    // amount 1 = +99.8 ms
+    flangerDepth,    // amount 1 = +25.1 ms of the sweep
+    flangerMix,      // amount 1 = full range
+    flangerFeedback, // amount 1 = full range
+    delayTime,       // master delay; amount 1 = +250 ms
+    delayLength,     // master delay; amount 1 = the full range of Stacker's Length
     count
 };
 
@@ -39,7 +46,8 @@ inline const char* modTargetId (ModTarget t)
 {
     static const char* ids[] = { "none", "tune", "synthDrive", "synthClick", "noiseTone", "clipDrive", "clipCutoff",
                                  "clipResonance", "clipMix", "eq1Gain", "eq2Gain", "lowCut", "highCut",
-                                 "noiseColour", "noiseWidth", "eq1Freq", "eq2Freq" };
+                                 "noiseColour", "noiseWidth", "eq1Freq", "eq2Freq", "flangerDelay", "flangerDepth",
+                                 "flangerMix", "flangerFeedback", "delayTime", "delayLength" };
     return ids[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
@@ -47,7 +55,8 @@ inline const char* modTargetName (ModTarget t)
 {
     static const char* names[] = { "-", "Tune", "Drive", "Click", "Noise Tone", "Clip Drive", "Clip Cutoff",
                                    "Clip Resonance", "Clip Mix", "EQ 1 Gain", "EQ 2 Gain", "Low Cut", "High Cut",
-                                   "Noise Colour", "Noise Width", "EQ 1 Freq", "EQ 2 Freq" };
+                                   "Noise Colour", "Noise Width", "EQ 1 Freq", "EQ 2 Freq", "Flanger Delay", "Flanger Depth",
+                                   "Flanger Mix", "Flanger Feedback", "Delay Time", "Delay Length" };
     return names[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
