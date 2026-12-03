@@ -207,7 +207,7 @@ namespace
 
         if (returnSounds ("A", "5", "delay"))
         {
-            juce::StringArray items { "length" };       // has no neutral value
+            juce::StringArray items;
             if (sk.on ("DelayMode"))
             {
                 items.add ("model");
@@ -217,9 +217,9 @@ namespace
                 items.add ("width");
             if (differs (sk.f ("DelayModDepth"), 0.0f))
                 items.add ("modulation");
-            if (differs (sk.f ("DelaySync", 1.0f), 1.0f) || differs (sk.f ("DelayTriplet", 1.0f), 1.0f)
-                || differs (sk.f ("DelayDotted", 1.0f), 1.0f))
-                items.add ("time mode");
+            // Measured only with Triplet and Dotted on; with Sync off they do not matter.
+            if (sk.f ("DelaySync", 1.0f) > 0.5f && (differs (sk.f ("DelayTriplet", 1.0f), 1.0f) || differs (sk.f ("DelayDotted", 1.0f), 1.0f)))
+                items.add ("triplet and dotted switches");
             addNote (ImportNote::delay, "Delay", items);
         }
 
@@ -554,8 +554,15 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     const float returnA = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader5", 0.76f)));
     const float returnB = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader6", 0.76f)));
     setParamValue (ids::pDuck, 0.0f);
-    setParamValue (ids::pDelayMix, juce::jlimit (0.0f, 1.0f, sendA * returnA));
-    setParamValue (ids::pDelaySync, (float) juce::roundToInt (sk.f ("DelayTime", 0.5f) * 8.0f));
+    // Delay: time, Sync, feedback (calibration, packages 25, 39, 40). Stacker scales every echo with the feedback,
+    // also the first; DrumStapler plays the first echo with the mix, so the mix gets the feedback factor too.
+    const float delayTime = sk.f ("DelayTime", 0.5f);
+    const float feedback = stacker::delayFeedback (sk.f ("DelayLength", 0.5f));
+    setParamValue (ids::pDelayMix, juce::jlimit (0.0f, 1.0f, sendA * returnA * feedback * stacker::delayEchoLevel));
+    setParamValue (ids::pDelayFb, feedback);
+    setParamValue (ids::pDelaySyncOn, sk.f ("DelaySync", 1.0f) > 0.5f ? 1.0f : 0.0f);
+    setParamValue (ids::pDelaySync, (float) stacker::delaySyncStep (delayTime));
+    setParamValue (ids::pDelayFree, (float) stacker::delayFreeMs (delayTime));
     setParamValue (ids::pDelayTone, stacker::frequencyHz (sk.f ("DelayLowPass", 1.0f)));
     setParamValue (ids::pRoomMix, juce::jlimit (0.0f, 1.0f, sendB * returnB));
     setParamValue (ids::pRoomSize, sk.f ("ReverbSize", 0.5f));

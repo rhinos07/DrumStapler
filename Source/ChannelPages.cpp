@@ -343,7 +343,7 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
       eq (p, "EQ", masterColour, 4),
       compressor (p, "COMPRESSOR", masterColour, 6),
       exportSection (p, "EXPORT", masterColour, 1),
-      space (p, "SPACE", masterColour, 9),
+      space (p, "SPACE", masterColour, 11),
       impulse (p, "IMPULSE RESPONSE", masterColour, 1)
 {
     drive.addKnob (ids::fxDrive, "Drive");
@@ -362,7 +362,9 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
     compressor.addKnob (ids::fxCompMix, "Mix");
 
     // Delay, ducking and room: the Stacker import uses them, so they are not part of FX ACTIVE.
+    space.addToggle (ids::pDelaySyncOn, "Sync");
     space.addChoice (ids::pDelaySync, "Delay Time", delaySyncNames());
+    delayFree = &space.addKnob (ids::pDelayFree, "Time Free");
     space.addKnob (ids::pDelayFb, "Feedback");
     space.addKnob (ids::pDelayTone, "Tone");
     space.addKnob (ids::pDelayMix, "Delay Mix");
@@ -371,6 +373,22 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
     space.addKnob (ids::pRoomSize, "Size");
     space.addKnob (ids::pRoomDamp, "Damp");
     space.addKnob (ids::pRoomMix, "Room Mix");
+
+    if (auto* syncParam = p.apvts.getParameter (ids::pDelaySyncOn))
+    {
+        syncWatcher = std::make_unique<juce::ParameterAttachment> (*syncParam, [this] (float value)
+        {
+            const bool sync = value > 0.5f;
+            delayFree->setAvailable (! sync, "Sync is on: the delay uses the note value");
+            if (auto* noteValue = space.findChildWithID ("ctl-" + ids::pDelaySync))
+            {
+                noteValue->setEnabled (sync);
+                noteValue->setAlpha (sync ? 1.0f : 0.4f);
+                noteValue->setHelpText (sync ? juce::String() : "Sync is off: the delay uses the free time");
+            }
+        });
+        syncWatcher->sendInitialUpdate();
+    }
 
     impulse.setHeaderHeight (64);
     exportSection.setHeaderHeight (40);
