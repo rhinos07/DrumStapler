@@ -24,7 +24,7 @@ struct FlangerSetup
     std::uint32_t randomIndex = 0;      // step of the fixed random sequence at the start
     double startDelaySeconds = 0.0;     // the movement holds this long before it runs (1 ms with Retrigger)
     float feedback = 0.0f;              // g per round trip, -1..1
-    float mix = 0.5f;                   // 0 = dry, 1 = wet
+    float mix = 0.5f;                   // 0 = dry, 1 = wet, linear (VERIFIED, ERGEBNIS-OFFEN-56)
 };
 
 class Flanger

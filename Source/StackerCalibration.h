@@ -541,7 +541,7 @@ inline float panGainLeft (float p)  { return std::clamp (1.0f - p, 0.0f, 1.0f); 
 inline float panGainRight (float p) { return std::clamp (1.0f + p, 0.0f, 1.0f); }
 
 // Flanger (ERGEBNIS-OFFEN-31, -33 to -41).
-// ESTIMATE (exact at the two measured points, round constants): 'FlangerDelay' x -> D = 25 ms (e^(4x) - 1) / (e^4 - 1)
+// VERIFIED (ERGEBNIS-OFFEN-56, delay to 0.002 samples over the whole range): 'FlangerDelay' x -> D = 25 ms (e^(4x) - 1) / (e^4 - 1)
 // (0.2864 -> 1 ms, 0.5 -> 2.98007 ms); 'FlangerModRate' (depth) x -> a = (e^(2x) - 1) / (e^2 - 1) (0.1 -> 0.0346534,
 // 0.5 -> 0.268941, the default 0.247 -> 0.1).
 inline float flangerDelayMs (float x) { return 25.0f * std::expm1 (4.0f * clamp01 (x)) / std::expm1 (4.0f); }
@@ -556,8 +556,8 @@ inline double flangerSyncQuarters (int step)
     static constexpr double quarters[] = { 1.0 / 32, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2, 1, 2, 4, 8, 12, 16 };
     return quarters[std::clamp (step, 0, 10)];
 }
-// VERIFIED (three points, exponent 0.420): each round trip multiplies by f^0.42, f = displayed feedback (about
-// 0.999 x); 'FlangerFeedbackMode' 1 turns the sign. Above 0.9 not measured.
+// VERIFIED (ERGEBNIS-OFFEN-56, seven points from 0.1 to 1, exponent 0.4200): each round trip multiplies by f^0.42,
+// f = displayed feedback = 0.999 x; 'FlangerFeedbackMode' 1 turns the sign. At 1, g = 0.99958: the echoes still fade.
 inline float flangerFeedbackDisplay (float x) { return 0.999f * clamp01 (x); }
 inline float flangerFeedbackGain (float f, bool negative)
 {
