@@ -238,6 +238,26 @@ inline bool isSynthWaveMorph (float x)
 // with Q 0, at every sample rate.
 inline float noiseFilterHz (float x) { return 20.0f + 21980.0f * expShape (clamp01 (x), 6.0f); }
 
+// Control position of a noise filter frequency (the inverse of noiseFilterHz).
+inline double noiseFilterPosition (double hz)
+{
+    const double f = std::clamp (hz, 20.0, 22000.0);
+    return std::clamp (std::log1p ((f - 20.0) / 21980.0 * std::expm1 (6.0)) / 6.0, 0.0, 1.0);
+}
+
+// A macro on the noise filter moves the control position: position + shift, limited to 0..1, then
+// noiseFilterHz. VERIFIED (MW3: s = 1, limited). Without a shift the frequency stays exactly as it is.
+inline float modulatedNoiseFilterHz (float hz, float shift)
+{
+    if (shift == 0.0f)
+        return hz;
+    return noiseFilterHz ((float) std::clamp (noiseFilterPosition ((double) hz) + (double) shift, 0.0, 1.0));
+}
+
+// Macro strength s of the noise width: the control moves by 2 x depth x source, then limited to 0..1
+// (VERIFIED, MW5). Colour, drive, click, Clip Drive and Clip Mix move by 1 x (MW1, MW2, MW4, MW7, MW8).
+constexpr float modNoiseWidthStrength = 2.0f;
+
 // VERIFIED (NF6): with Q 0 the noise filter is a state variable filter with Q 0.7071; its band pass is not
 // normalised (-3 dB in the centre), as the band pass of juce::dsp::StateVariableTPTFilter with this Q.
 constexpr float noiseFilterQ = 0.7071f;

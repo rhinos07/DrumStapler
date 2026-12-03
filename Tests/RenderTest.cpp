@@ -3742,6 +3742,27 @@ void testCalibrationImport (const juce::File& outDir)
                "calibration: a tune macro with depth +50 % gives +12 semitones; other targets keep their amount");
     }
 
+    // Synth targets 4 (noise colour) and 6 (noise width) are imported; 9 and 16 have no effect in Stacker
+    // and are skipped without a note.
+    {
+        std::vector<ds::ImportNote> notes;
+        auto slot = [] (int n, int target)
+        {
+            const auto m = "Mod" + juce::String (n);
+            return m + "Switch=\"1\" " + m + "Source=\"0.4\" " + m + "Layer=\"0.6\" " + m + "Target=\""
+                   + juce::String (target / 27.0, 6) + "\" " + m + "Depth=\"0.75\" " + m + "Polarity=\"0\" ";
+        };
+        auto p = import ("noise macros", "SynthActive=\"1\" SynthNoiseActive=\"1\" MixerFader4=\"0.76\" "
+                                         + slot (1, 4) + slot (2, 6) + slot (3, 9) + slot (4, 16), notes);
+        const auto slots = p != nullptr ? p->getModSlots() : ModSlots();
+        bool otherNote = false;
+        for (const auto& n : notes)
+            otherNote = otherNote || n.text.contains ("not supported yet");
+        check (p != nullptr && slots.num == 2 && slots.slots[0].target == ModTarget::noiseColour
+                   && slots.slots[1].target == ModTarget::noiseWidth && slots.slots[0].channel == 3 && ! otherNote,
+               "calibration macro import: noise colour and width are targets, 9 and 16 are skipped without a note");
+    }
+
     // Noise filter: Off, LP, HP, BP
     {
         bool ok = true;
@@ -4380,8 +4401,8 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
                    + juce::String (wrongOld, 1) + " dB)");
     }
     {
-        // Clip Filter cutoff and noise tone keep the old macro (factor 1000): the macro sounds the same as the
-        // moved value without a macro.
+        // The macro sounds the same as the moved value without a macro: Clip Filter cutoff by the factor 1000,
+        // noise tone by the control position of Stacker (MW3), colour with s = 1 (MW4), width with s = 2 (MW5).
         auto same = [] (const juce::AudioBuffer<float>& m, const juce::AudioBuffer<float>& f)
         {
             double d = 0.0, e = 0.0;
@@ -4393,6 +4414,7 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
             return e > 1.0e-6 && d <= e * 1.0e-10;
         };
         const float movedHz = std::pow (1000.0f, -0.3f * 0.7f);
+        const float movedTone = sc::noiseFilterHz ((float) (sc::noiseFilterPosition (4000.0) - 0.3 * 0.7));
         auto clip = [&] (bool macro)
         {
             auto p = make();
@@ -4409,8 +4431,8 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
             p->prepareToPlay (sr, blockSize);
             return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
         };
-        // Noise alone: the macro moves the tone by 1000^(-0.3 * 0.7).
-        auto noiseTone = [&] (bool macro)
+        // Noise alone: the macro moves a setting of the noise by -0.3 x 0.7 (tone) or +0.3 x 0.7.
+        auto noise = [&] (ModTarget target, bool macro)
         {
             auto p = make();
             for (const int ch : { 0, 1, 2 })
@@ -4420,10 +4442,12 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
             setParam (*p, ids::synOsc, 0.0f);
             setParam (*p, ids::synClick, 0.0f);
             setParam (*p, ids::synNoise, 0.5f);
-            setParam (*p, ids::synNoiseTone, macro ? 4000.0f : 4000.0f * movedHz);
+            setParam (*p, ids::synNoiseTone, target == ModTarget::noiseTone && ! macro ? movedTone : 4000.0f);
+            setParam (*p, ids::synNoiseColour, target == ModTarget::noiseColour && ! macro ? 0.1f + 0.21f : 0.1f);
+            setParam (*p, ids::synNoiseWidth, target == ModTarget::noiseWidth && ! macro ? 0.1f + 2.0f * 0.21f : 0.1f);
             ModSlots slots;
             if (macro)
-                slots.add ({ 0, 3, ModTarget::noiseTone, -0.3f, false });
+                slots.add ({ 0, 3, target, target == ModTarget::noiseTone ? -0.3f : 0.3f, false });
             p->setModSlots (slots);
             setParam (*p, macroId (0), 0.7f);
             p->setTestSeed (11);
@@ -4431,7 +4455,14 @@ void testCalibrationVelocityFilter (const juce::File& outDir)
             p->prepareToPlay (sr, blockSize);
             return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
         };
-        check (same (noiseTone (true), noiseTone (false)), "calibration filter macro: the noise tone moves by the old factor 1000");
+        const float oldTone = 4000.0f * movedHz;
+        check (same (noise (ModTarget::noiseTone, true), noise (ModTarget::noiseTone, false)) && std::abs (movedTone - oldTone) > 100.0f,
+               "calibration filter macro: the noise tone moves along the control of Stacker (" + juce::String (movedTone, 0)
+                   + " Hz, the old factor 1000 gave " + juce::String (oldTone, 0) + " Hz)");
+        check (same (noise (ModTarget::noiseColour, true), noise (ModTarget::noiseColour, false)),
+               "calibration noise macro: colour moves with strength 1");
+        check (same (noise (ModTarget::noiseWidth, true), noise (ModTarget::noiseWidth, false)),
+               "calibration noise macro: width moves with strength 2");
         check (same (clip (true), clip (false)), "calibration filter macro: the Clip Filter cutoff moves by the old factor 1000");
     }
 }
@@ -4717,7 +4748,7 @@ void testCalibrationNoiseFilter (const juce::File& outDir)
            "calibration noise filter: the band pass is " + juce::String (on, 3)
                + " dB against the low pass at 16 kHz (Q 0.7071; 1.05 dB below the old Q 0.9)");
 
-    // Import: noise frequency, the limit of the tone control, and the Q of the layer filters.
+    // Import: noise frequency over the full range of Stacker (20 Hz to 22 kHz), and the Q of the layer filters.
     const auto folder = outDir.getChildFile ("calibration");
     folder.createDirectory();
     auto import = [&] (const juce::String& name, const juce::String& attributes, std::vector<ds::ImportNote>& notes)
@@ -4745,12 +4776,17 @@ void testCalibrationNoiseFilter (const juce::File& outDir)
     auto p1 = import ("Noise 0603", noise ("0.603", "0.3333333"), n1);
     auto p2 = import ("Noise 01", noise ("0.1", "0.3333333"), n2);
     auto p3 = import ("Noise 01 off", noise ("0.1", "0"), n3);
-    check (p1 != nullptr && p2 != nullptr && p3 != nullptr
+    std::vector<ds::ImportNote> n0, n9;
+    auto p0 = import ("Noise 0", noise ("0", "0.3333333"), n0);
+    auto p9 = import ("Noise 1", noise ("1", "0.3333333"), n9);
+    check (p1 != nullptr && p2 != nullptr && p3 != nullptr && p0 != nullptr && p9 != nullptr
                && std::abs (value (*p1, ids::synNoiseTone) - 2000.62f) < 1.0f && ! limitNote (n1)
-               && std::abs (value (*p2, ids::synNoiseTone) - 200.0f) < 0.5f && limitNote (n2) && ! limitNote (n3)
-               && value (*p3, ids::synNoiseMode) == 0.0f,
+               && std::abs (value (*p2, ids::synNoiseTone) - sc::noiseFilterHz (0.1f)) < 0.1f && ! limitNote (n2) && ! limitNote (n3)
+               && std::abs (value (*p0, ids::synNoiseTone) - 20.0f) < 0.1f && std::abs (value (*p9, ids::synNoiseTone) - 22000.0f) < 1.0f
+               && ! limitNote (n0) && ! limitNote (n9) && value (*p3, ids::synNoiseMode) == 0.0f,
            "calibration noise filter: import 0.603 = " + juce::String (p1 != nullptr ? value (*p1, ids::synNoiseTone) : 0.0f, 1)
-               + " Hz; 0.1 is limited to 200 Hz with a note; filter off is Off, without it");
+               + " Hz, 0.1 = " + juce::String (p2 != nullptr ? value (*p2, ids::synNoiseTone) : 0.0f, 1)
+               + " Hz, 0 and 1 = 20 Hz and 22 kHz, without a note; filter off is Off");
 
     const juce::String layer = "SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" MixerFader1=\"0.76\" FilterBandSwitch1=\"1\" "
                                "FilterBandLoQ1=\"0.5\" FilterBandHiQ1=\"0.75\" ";

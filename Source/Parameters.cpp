@@ -120,7 +120,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat  (layout, ids::synDecay,      "Synth Decay", skewed (10.0f, 3000.0f, 300.0f), 400.0f, "ms");
     addFloat  (layout, ids::synNoise,      "Synth Noise", Range (0.0f, 1.0f, 0.01f), 0.0f);
     addFloat  (layout, ids::synNoiseDecay, "Synth Noise Decay", skewed (1.0f, 1000.0f, 100.0f), 120.0f, "ms");
-    addFloat  (layout, ids::synNoiseTone,  "Synth Noise Tone", skewed (200.0f, 16000.0f, 3000.0f), 4000.0f, "Hz");
+    addFloat  (layout, ids::synNoiseTone,  "Synth Noise Tone", skewed (20.0f, 22000.0f, 1062.4f), 4000.0f, "Hz");   // the range of Stacker
     addChoice (layout, ids::synNoiseMode,  "Synth Noise Filter", noiseModeNames(), 2);
     addFloat  (layout, ids::synNoiseRes,    "Synth Noise Resonance", Range (0.0f, 1.0f, 0.001f), 0.0f);
     addFloat  (layout, ids::synNoiseColour, "Synth Noise Colour", Range (0.0f, 1.0f, 0.001f), 0.0f);

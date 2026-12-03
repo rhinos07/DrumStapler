@@ -19,29 +19,33 @@ enum class ModTarget
     tune,            // amount 1 = 48 semitones
     synthDrive,      // amount 1 = full range
     synthClick,
-    noiseTone,       // frequencies: amount 1 = 3 decades (factor 1000)
+    noiseTone,       // amount 1 = the full control range of Stacker (noiseFilterHz)
     clipDrive,
-    clipCutoff,
+    clipCutoff,      // amount 1 = 3 decades (factor 1000)
     clipResonance,
     clipMix,
     eq1Gain,         // amount 1 = 24 dB
     eq2Gain,
     lowCut,
     highCut,
+    noiseColour,     // amount 1 = full range
+    noiseWidth,      // amount 1 = full range; the processor applies the strength of Stacker (2)
     count
 };
 
 inline const char* modTargetId (ModTarget t)
 {
     static const char* ids[] = { "none", "tune", "synthDrive", "synthClick", "noiseTone", "clipDrive", "clipCutoff",
-                                 "clipResonance", "clipMix", "eq1Gain", "eq2Gain", "lowCut", "highCut" };
+                                 "clipResonance", "clipMix", "eq1Gain", "eq2Gain", "lowCut", "highCut",
+                                 "noiseColour", "noiseWidth" };
     return ids[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
 inline const char* modTargetName (ModTarget t)
 {
     static const char* names[] = { "-", "Tune", "Drive", "Click", "Noise Tone", "Clip Drive", "Clip Cutoff",
-                                   "Clip Resonance", "Clip Mix", "EQ 1 Gain", "EQ 2 Gain", "Low Cut", "High Cut" };
+                                   "Clip Resonance", "Clip Mix", "EQ 1 Gain", "EQ 2 Gain", "Low Cut", "High Cut",
+                                   "Noise Colour", "Noise Width" };
     return names[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
