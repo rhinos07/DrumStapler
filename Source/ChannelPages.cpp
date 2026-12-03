@@ -224,7 +224,7 @@ SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
       unit (std::make_shared<UnitSwitch> (p.apvts, ids::synOn)),
       title (unit, "SYNTH", 13.0f, textColour, dimText),
       osc (p, "OSC", channelColour (synthChannel), 2),
-      noise (p, "NOISE", channelColour (synthChannel), 2),
+      noise (p, "NOISE", channelColour (synthChannel), 3),
       tuning (p, "PAN AND TUNING", channelColour (synthChannel), 2)
 {
     auto powerButton = std::make_unique<PowerButton> (p.apvts, ids::synOn, channelColour (synthChannel));
@@ -249,6 +249,9 @@ SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
     noiseDecay = &noise.addKnob (ids::synNoiseDecay, "Decay");
     noise.addChoice (ids::synNoiseMode, "Filter", noiseModeNames());
     noise.addKnob (ids::synNoiseTone, "Tone");
+    noise.addKnob (ids::synNoiseRes, "Resonance");
+    noise.addKnob (ids::synNoiseColour, "Colour");
+    noise.addKnob (ids::synNoiseWidth, "Width");
 
     tuning.addKnob (ids::synPan, "Pan");
     tuning.addKnob (ids::synTune, "Tune");
@@ -285,7 +288,8 @@ void SynthEditPage::resized()
     power->setBounds (titleRow.withWidth (26));
     title.setBounds (titleRow.withTrimmedLeft (30).withWidth (title.getIdealWidth()));
     area.removeFromTop (6);
-    osc.setBounds (area.removeFromLeft ((area.getWidth() - sectionGap) / 2));
+    // NOISE has 7 controls in 3 columns, OSC 4 in 2: NOISE gets the larger part.
+    osc.setBounds (area.removeFromLeft ((area.getWidth() - sectionGap) * 2 / 5));
     area.removeFromLeft (sectionGap);
     noise.setBounds (area);
 }

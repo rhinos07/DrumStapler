@@ -150,13 +150,16 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
         y.ampEnvSamples = envSamples (y.setup.ampEnv, sampleRate);
         y.pitchEnvStep = 1.0f / (float) envSamples (y.setup.pitchEnv, sampleRate);
         y.random.setSeed ((juce::int64) seed);
+        y.sideRandom.setSeed ((juce::int64) seed * 7919 + 17);   // WIDTH: an independent second noise
+        y.holdLeft = 0;
+        y.heldMid = y.heldSide = 0.0f;
         y.noiseFilter.reset();
-        y.noiseFilter.setType (y.setup.noiseMode == 0 ? juce::dsp::StateVariableTPTFilterType::lowpass
-                               : y.setup.noiseMode == 2 ? juce::dsp::StateVariableTPTFilterType::highpass
+        y.noiseFilter.setType (y.setup.noiseMode == 1 ? juce::dsp::StateVariableTPTFilterType::lowpass
+                               : y.setup.noiseMode == 3 ? juce::dsp::StateVariableTPTFilterType::highpass
                                                         : juce::dsp::StateVariableTPTFilterType::bandpass);
         y.noiseFilter.setCutoffFrequency (juce::jlimit (20.0f, nyquistLimit, y.setup.noiseTone));
-        // The band pass has the Q of Stacker (-3 dB in the centre).
-        y.noiseFilter.setResonance (y.setup.noiseMode == 1 ? stacker::noiseFilterQ : 0.707f);
+        // VERIFIED: a state variable filter; the band pass is not normalised (-3 dB in the centre at Q 0).
+        y.noiseFilter.setResonance (y.setup.noiseResonance);
         y.filter.start (y.setup.filter, sampleRate);
         y.fx.start (y.setup.fx, sampleRate);
         active = true;
@@ -388,14 +391,43 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
 
         float body = osc * amp * p.oscLevel;
 
-        // Noise (snare wires, hats)
-        float noise = 0.0f;
+        // Noise (snare wires, hats). ESTIMATE: the order COLOUR -> filter -> WIDTH, and the side noise gets
+        // the same COLOUR and filter as the mid noise (each was measured on its own).
+        float noiseL = 0.0f, noiseR = 0.0f;
         if (p.noise > 0.0f)
         {
-            const float white = y.random.nextFloat() * 2.0f - 1.0f;
+            const bool side = p.noiseWidth > 0.0f;
+            float mid = y.random.nextFloat() * 2.0f - 1.0f;
+            float sideNoise = side ? y.sideRandom.nextFloat() * 2.0f - 1.0f : 0.0f;
+            if (p.noiseHold > 1)
+            {
+                // COLOUR: the value at the start of each hold stays for noiseHold samples.
+                if (y.holdLeft <= 0)
+                {
+                    y.heldMid = mid;
+                    y.heldSide = sideNoise;
+                    y.holdLeft = p.noiseHold;
+                }
+                --y.holdLeft;
+                mid = y.heldMid;
+                sideNoise = y.heldSide;
+            }
+            if (p.noiseMode != 0)
+            {
+                mid = y.noiseFilter.processSample (0, mid);
+                if (side)
+                    sideNoise = y.noiseFilter.processSample (1, sideNoise);
+            }
             // With a multi-point amp envelope the noise follows it; else it has its own decay.
             const float noiseGain = stacker::synthAmpGain (p.noise) * stacker::synthNoiseLevel;
-            noise = y.noiseFilter.processSample (0, white) * (customAmp ? noiseAmp : y.noiseEnv) * noiseGain;
+            const float envGain = customAmp ? noiseAmp : y.noiseEnv;
+            noiseL = noiseR = mid * envGain * noiseGain;
+            if (side)
+            {
+                const float s = p.noiseWidth * (sideNoise * envGain * noiseGain);
+                noiseL += s;
+                noiseR -= s;
+            }
             y.noiseEnv *= y.noiseCoef;
         }
 
@@ -413,9 +445,9 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         // then 'SynthAmp'; the noise is added after both.
         const float tone = p.drive > 0.001f ? stacker::synthDriveShape ((body + click) * std::max (1.0f, stackerDriveK * amp))
                                             : body + click;
-        const float x = tone * p.oscOutGain + noise;
+        const float x = tone * p.oscOutGain;
 
-        float l = x, r = x;
+        float l = x + noiseL, r = x + noiseR;
         y.filter.process (l, r);
         y.fx.process (l, r);
         l *= p.gainL;

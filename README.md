@@ -15,7 +15,7 @@ presets at the right. The window can be scaled from 75 to 200 % (resize corner, 
 |---|---|
 | **Channel strip** (S1, S2, S3, SY) | Fader with level meter, **M**ute and **S**olo, Pan, Tune. Sample layers have a bar with a menu (**Load Sample...**, **Remove Sample**), previous and next sample in the folder, and a dice for a random sample. Drop files from Explorer or Finder on a strip. |
 | **Channel name** | A click opens the channel in the middle, a second click changes between **EDIT** and **FX**. A right-click opens the channel menu. |
-| **EDIT** | Samples: sample bar, start, velocity, reverse, key track, pan, tune, fine. Synth: power, **OSC** (wave, level, drive, click) and **NOISE** (level, decay, filter, tone), pan, tune, velocity, key track. |
+| **EDIT** | Samples: sample bar, start, velocity, reverse, key track, pan, tune, fine. Synth: power, **OSC** (wave, level, drive, click) and **NOISE** (level, decay, filter, tone, resonance, colour, width), pan, tune, velocity, key track. |
 | **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel. |
 | **AMP / PITCH** | The envelopes of the last opened channel: **SIMPLE** (a few knobs), **SHAPE** (up to 8 points with curves and length) or **OFF** (a sample plays to its end; no pitch envelope). The synth has no OFF. |
 | **SCATTER** | The fixed start offset of each channel, and **HUMANIZE**: variation per hit (time, spread, level, pitch), added to the fixed offsets. |
@@ -69,19 +69,19 @@ original (Stacker 1.0.1), the rest are estimates:
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer | Sample end point, loop mode, normalise, gate mode |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
-| Synth: oscillator and noise on/off, transpose, nearest waveform, oscillator level, drive, click, noise level, filter type and frequency | Mixed waveforms, noise colour, width, filter resonance and own envelope |
+| Synth: oscillator and noise on/off, transpose, nearest waveform, oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width | Mixed waveforms, own noise envelope |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
 | Scatter positions (as time offsets) | Scatter tempo sync; global length, tune and width |
 | Delay and impulse: the highest send level (used for all layers), delay time and low pass, impulse size and damping (approximate) | Send levels per layer, other delay settings, impulse high pass, tune, start, end, reverse and width |
 
 Measured and converted: frequency and resonance of the low and high cut (the resonance acts only with the type
 Rez; the 24 and 48 dB types play as 12 dB), EQ frequency, gain and Q, channel and
-master fader, scatter range, macro sources and the amount of tune macros, noise filter type and frequency (the tone control
-ends at 200 Hz and 16 kHz), envelope warp and
+master fader, scatter range, macro sources and the amount of tune macros, noise filter type, frequency and resonance (the tone control
+ends at 200 Hz and 16 kHz), noise colour (sample and hold) and width, envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
 macros on the low and high cut and on EQ gain (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), and the oscillator and noise levels of the synth. The oscillator level is kept with the
-imported sound; it has no control. Still estimated: the Clip Filter, noise filter off (a low pass at 16 kHz),
+imported sound; it has no control. Still estimated: the Clip Filter, the order of noise colour, filter and width,
 click, the delay and impulse returns, and macros on other targets. A preset without notes can also sound different
 from Stacker.
 

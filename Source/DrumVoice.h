@@ -60,7 +60,10 @@ struct SynthLayerSetup
     float noise = 0.0f;
     float noiseDecaySamples = 1000.0f;
     float noiseTone = 4000.0f;
-    int noiseMode = 1;                  // 0 = low pass, 1 = band pass, 2 = high pass
+    int noiseMode = 2;                  // 0 = off, 1 = low pass, 2 = band pass, 3 = high pass
+    float noiseResonance = 0.7071f;     // Q of the noise filter
+    int noiseHold = 1;                  // COLOUR: samples each noise value is held (1 = none)
+    float noiseWidth = 0.0f;            // WIDTH: level of an independent side noise, L = M + w S, R = M - w S
     float oscLevel = 1.0f;              // level of the oscillator; 0 = noise and click only
     float oscOutGain = 1.0f;            // 'SynthAmp' after the drive (oscillator + click)
     float click = 0.0f;
@@ -124,7 +127,10 @@ private:
         double clickPhase = 0.0;
         int ampEnvSamples = 1;
         float pitchEnvStep = 0.0f;
-        juce::dsp::StateVariableTPTFilter<float> noiseFilter;
+        juce::dsp::StateVariableTPTFilter<float> noiseFilter;   // channel 0: mid noise, channel 1: side noise
+        juce::Random sideRandom;
+        int holdLeft = 0;
+        float heldMid = 0.0f, heldSide = 0.0f;
         ChannelFilter filter;
         LayerFx fx;
         juce::Random random;

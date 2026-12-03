@@ -233,7 +233,7 @@ inline bool isSynthWaveMorph (float x)
 }
 
 // VERIFIED. Noise filter of the synth: the steps 0 to 3 are Off, LP, HP, BP (menu of Stacker 1.0.1
-// and N2 to N4). Off is no filter (NF12). The resonance of the noise filter is not converted yet.
+// and N2 to N4). Off is no filter (NF12).
 // VERIFIED (101 displayed values, NG2 to NG5 and NF1 to NF5): frequency 20 + 21980 S(x, 6) Hz; -3 dB there
 // with Q 0, at every sample rate.
 inline float noiseFilterHz (float x) { return 20.0f + 21980.0f * expShape (clamp01 (x), 6.0f); }
@@ -242,20 +242,56 @@ inline float noiseFilterHz (float x) { return 20.0f + 21980.0f * expShape (clamp
 // normalised (-3 dB in the centre), as the band pass of juce::dsp::StateVariableTPTFilter with this Q.
 constexpr float noiseFilterQ = 0.7071f;
 
+// VERIFIED (NQ1 to NQ15, NF1, NF2, NF7 to NF9, NR8): Q control 0..1 -> Q of the filter,
+// 0.7071 + 0.128 (e^(5.92 x) - 1), within 0.08 dB, for every type, frequency and sample rate. 1 = 48.2.
+inline float noiseFilterResonance (float x)
+{
+    return noiseFilterQ + 0.128f * (std::exp (5.92f * clamp01 (x)) - 1.0f);
+}
+
+// VERIFIED (NE1, NC1 to NC6, NH1 to NH20, N5, N6): COLOUR is a sample and hold of the same noise. Held
+// samples at 48 kHz for 28 values; between them interpolated in ln (ESTIMATE). The hold is fixed in time
+// (NR2 to NR6): samples = floor (rate x T), with T = (held at 48 kHz + 0.5) / 48 ms (ESTIMATE within the
+// measured range; NR3 gives 42 at 44.1 kHz, this 41). Colour 1 = 10 ms. Returns 1 (no hold) for colour 0.
+inline int noiseColourHoldSamples (float x, double sampleRate)
+{
+    static constexpr std::array<std::pair<float, float>, 29> table {{
+        { 0.0f, 1.0f }, { 0.001f, 2.0f }, { 0.02f, 2.0f }, { 0.04f, 2.0f }, { 0.057f, 2.0f }, { 0.06f, 2.0f },
+        { 0.08f, 3.0f }, { 0.09f, 3.0f }, { 0.1f, 3.0f }, { 0.12f, 3.0f }, { 0.15f, 4.0f }, { 0.173f, 4.0f },
+        { 0.2f, 4.0f }, { 0.25f, 6.0f }, { 0.3f, 7.0f }, { 0.35f, 9.0f }, { 0.4f, 11.0f }, { 0.45f, 14.0f },
+        { 0.5f, 17.0f }, { 0.55f, 22.0f }, { 0.6f, 27.0f }, { 0.65f, 35.0f }, { 0.7f, 45.0f }, { 0.75f, 59.0f },
+        { 0.8f, 79.0f }, { 0.85f, 110.0f }, { 0.9f, 159.0f }, { 0.95f, 252.0f }, { 1.0f, 480.0f } }};
+    const float c = clamp01 (x);
+    if (c <= 0.0f)
+        return 1;
+    float held = table.back().second;
+    for (size_t i = 1; i < table.size(); ++i)
+        if (c <= table[i].first)
+        {
+            const auto [x0, h0] = table[i - 1];
+            const auto [x1, h1] = table[i];
+            const float u = (c - x0) / (x1 - x0);
+            held = std::exp (std::log (h0) + u * (std::log (h1) - std::log (h0)));
+            break;
+        }
+    held = std::max (held, 2.0f);   // every colour above 0 holds at least 2 samples at 48 kHz (NC1)
+    return std::max (1, (int) std::floor (sampleRate * (held + 0.5) / 48000.0));
+}
+
 // VERIFIED (FT7, FT8, FQ1 to FQ4): the Q of the layer filters acts only with the type Rez ('FilterBandSlope'
 // 1). The types 12, 24 and 48 dB are Butterworth stages; 12 dB is the same as Rez with Q 0 (FT1, FT4).
 inline bool filterSlopeIsRez (float slope) { return std::lround (clamp01 (slope) * 3.0f) == 3; }
 inline int noiseFilterStep (float x) { return std::clamp ((int) std::lround (clamp01 (x) * 3.0f), 0, 3); }
 
-// Index of noiseModeNames() (low pass, band pass, high pass) for a step. Off has no index: the import
-// uses low pass with the highest tone and gives a note.
+// Index of noiseModeNames() (Off, Low Pass, Band Pass, High Pass) for a step.
 inline int noiseFilterMode (float x)
 {
     switch (noiseFilterStep (x))
     {
-        case 2:  return 2;      // HP
-        case 3:  return 1;      // BP
-        default: return 0;      // LP, and Off (approximated)
+        case 1:  return 1;      // LP
+        case 2:  return 3;      // HP
+        case 3:  return 2;      // BP
+        default: return 0;      // Off
     }
 }
 
@@ -322,9 +358,9 @@ inline float synthAmpGain (float x)
     return (std::exp (4.0f * clamp01 (x)) - 1.0f) * norm;
 }
 
-// VERIFIED (NE1): gain of the noise with 'SynthNoiseAmp' 1, relative to the white noise of the synth voice.
-// Measured with the noise filter off, which DrumStapler plays as a low pass at 16 kHz.
+// VERIFIED (NE1, NF1 to NF12, N2 to N5, NW4): gain of the noise with 'SynthNoiseAmp' 1, relative to the white
+// noise of the synth voice. Measured with the noise filter off (unfiltered); the same level fits every filter type.
 // ESTIMATE: 'SynthAmp' does not act on the noise (the noise has its own level; not measured together).
-constexpr float synthNoiseLevel = 0.8666f;
+constexpr float synthNoiseLevel = 0.7020f;
 
 } // namespace ds::stacker

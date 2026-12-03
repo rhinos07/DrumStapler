@@ -117,7 +117,6 @@ namespace
                 notes.add (channel, Kind::notConverted, where + ": not converted: " + items.joinIntoString (", "));
         };
 
-        const bool oscOn = sk.on ("SynthActive");
         const bool noiseOn = sk.on ("SynthNoiseActive") && sk.f ("SynthNoiseAmp") > 0.0f;
         const auto sounds = channelSounds (sk);
 
@@ -152,12 +151,6 @@ namespace
         if (sounds[(size_t) synthChannel] && noiseOn)
         {
             juce::StringArray items;
-            if (differs (sk.f ("SynthNoiseColour"), 0.0f))
-                items.add ("colour");
-            if (differs (sk.f ("SynthNoiseWidth"), 0.0f))
-                items.add ("width");
-            if (differs (sk.f ("SynthNoiseFilterQ"), 0.0f))
-                items.add ("filter resonance");
             // 'FXBPMEnv1' is the noise envelope (2 = pump of the delay, 3 = pump of the impulse):
             // 73 different .sksyn presets have the same shape as index 1 of the .sk presets that use them.
             if (sk.on ("FXBPMEnv1Switch"))
@@ -506,13 +499,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
             if (stacker::noiseFilterStep (sk.f ("SynthNoiseFilterMode")) != 0 && sounds[(size_t) synthChannel]
                 && (noiseHz < toneRange.start || noiseHz > toneRange.end))
                 notes.add (synthChannel, Kind::approximated, "Synth: noise filter frequency is limited to the range of the tone control");
-            if (stacker::noiseFilterStep (sk.f ("SynthNoiseFilterMode")) == 0)
-            {
-                // Off: there is no "off" in the list of DrumStapler, so a low pass at the highest tone.
-                setParamValue (ids::synNoiseTone, 16000.0f);
-                if (sounds[(size_t) synthChannel])
-                    notes.add (synthChannel, Kind::approximated, "Synth: noise filter off is approximated");
-            }
+            setParamValue (ids::synNoiseRes, stacker::clamp01 (sk.f ("SynthNoiseFilterQ")));
+            setParamValue (ids::synNoiseColour, stacker::clamp01 (sk.f ("SynthNoiseColour")));
+            setParamValue (ids::synNoiseWidth, stacker::clamp01 (sk.f ("SynthNoiseWidth")));
             setParamValue (ids::synNoiseDecay, envs.amp[(size_t) synthChannel].lengthMs * 0.5f);
         }
 

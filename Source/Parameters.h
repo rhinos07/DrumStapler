@@ -73,6 +73,9 @@ namespace ids
     inline const juce::String synNoiseDecay { "S_ndecay" };
     inline const juce::String synNoiseTone  { "S_ntone" };
     inline const juce::String synNoiseMode  { "S_nmode" };
+    inline const juce::String synNoiseRes    { "S_nres" };
+    inline const juce::String synNoiseColour { "S_ncolour" };
+    inline const juce::String synNoiseWidth  { "S_nwidth" };
     inline const juce::String synOsc        { "S_osc" };
     inline const juce::String synClick      { "S_click" };
     inline const juce::String synDrive      { "S_drive" };
