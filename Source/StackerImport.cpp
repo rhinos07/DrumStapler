@@ -423,8 +423,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         setParamValue (channelId (ch, ids::flFeedback), round6 (0.999 * (double) sk.f ("FlangerFeedback" + n, 0.5005005f)));
         setParamValue (channelId (ch, ids::flNegative), sk.on ("FlangerFeedbackMode" + n) ? 1.0f : 0.0f);
         setParamValue (channelId (ch, ids::flMix), sk.f ("FlangerMix" + n, 0.5f));
-        if (sounds[(size_t) ch] && sk.on ("FlangerSwitch" + n) && sk.f ("FlangerLowPass" + n, 1.0f) < 0.999f)
-            notes.add (ch, Kind::notConverted, channelName (ch) + ": flanger low pass is not converted");
+        // VERIFIED (ERGEBNIS-OFFEN-56, -57): 'FlangerLowPass' has no effect in the original (all modes), so it is not read.
 
         // Mod Shift (ring modulator, calibration, packages 45, 46, 51): mode 2 has no effect and imports as off.
         // 'RingModMIDISwitch' stored 1 means the frequency control. 'RingModWidth' has no effect in the original.

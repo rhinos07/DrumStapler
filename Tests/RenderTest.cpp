@@ -4658,8 +4658,8 @@ void testFlanger (const juce::File& outDir)
                     && std::abs (value (*all, ids::flMix) - 0.26f) < 1e-6f
                     && value (*defaults, ids::flDelay) == 1.0f && std::abs (value (*defaults, ids::flDepth) - 0.1f) < 1e-7f
                     && value (*defaults, ids::flRetrig) < 0.5f && std::abs (value (*defaults, ids::flPeriod) - 1.128273f) < 1e-6f
-                    && ! hasNote (notes, "Flanger") && ! hasNote (defaultNotes, "low pass") && hasNote (lowPassNotes, "flanger low pass");
-    check (ok, "flanger: import of all controls; defaults of Stacker give the defaults of DrumStapler; low pass below 1 is a note");
+                    && ! hasNote (notes, "Flanger") && ! hasNote (defaultNotes, "low pass") && ! hasNote (lowPassNotes, "low pass");
+    check (ok, "flanger: import of all controls; defaults of Stacker give the defaults of DrumStapler; the low pass (no effect in Stacker) gives no note");
 }
 
 // Echo count mode of the delay (ERGEBNIS-OFFEN-46, -48, -49): N echoes at full level, width, import.
@@ -4785,6 +4785,46 @@ void testModShift (const juce::File& outDir)
         float l1 = 1.0f, r1 = 1.0f;
         m.process (l1, r1);
         check (l0 == 0.0f && std::abs (l1 - 1.0f) < 1e-6f, "mod shift: sine carrier, silent at 0 Hz; starts at the phase of the free-running clock");
+    }
+
+    // Stacker's network (ERGEBNIS-OFFEN-54, RP-phasennetz.csv): with the carrier at cos 1 the impulse response is the
+    // cosine branch h_c, at sin 1 the sine branch h_s. At 0 Hz the shift passes the input through (RP1).
+    {
+        auto response = [sr] (double startPhase)
+        {
+            ds::ModShiftSetup q;
+            q.on = true; q.mix = 1.0f; q.mode = ds::ModShiftMode::shiftUp; q.carrierHz = 1.0e-4f; q.startPhase = startPhase;
+            ds::ModShift m;
+            m.start (q, sr);
+            std::vector<double> h;
+            for (int i = 0; i < 6; ++i)
+            {
+                float l = i == 0 ? 1.0f : 0.0f, r = l;
+                m.process (l, r);
+                h.push_back (l);
+            }
+            return h;
+        };
+        const double hc[] = { 0.075495331, -0.686864931, 0.47433832, 0.377753522, 0.207768, 0.083116 };
+        const double hs[] = { -0.172971678, 0.0713743494, 0.821357832, -0.296346949, -0.074120, -0.258476 };
+        const auto c = response (0.0), sn = response (0.25);
+        double worst = 0.0;
+        for (int i = 0; i < 6; ++i)
+            worst = std::max ({ worst, std::abs (c[(size_t) i] - hc[i]), std::abs (sn[(size_t) i] - hs[i]) });
+        ds::ModShiftSetup z;
+        z.on = true; z.mix = 1.0f; z.mode = ds::ModShiftMode::shiftUp; z.carrierHz = 0.0f;
+        ds::ModShift m;
+        m.start (z, sr);
+        bool through = true;
+        for (int i = 0; i < 64; ++i)
+        {
+            const float x = (float) std::sin (0.3 * i) * 0.7f;
+            float l = x, r = -x;
+            m.process (l, r);
+            through = through && l == x && r == -x;
+        }
+        check (worst < 1.0e-4 && through, "mod shift: the network of Stacker (h_c and h_s on 6 values within "
+                                              + juce::String (worst, 8) + "); at 0 Hz the shift passes the input through");
     }
 
     s.mode = ds::ModShiftMode::shiftUp; s.mix = 1.0f;
