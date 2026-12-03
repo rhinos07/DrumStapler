@@ -5,6 +5,10 @@ It is a replacement for the discontinued *Sample Magic Stacker* workflow: it can
 WAV/AIFF samples and impulse responses of an existing Stacker installation.
 It does not contain any Stacker code or content.
 
+![DrumStapler with sample layer S1 open](docs/screenshots/s1-edit.png)
+
+More views: [docs/screenshots](docs/screenshots/README.md).
+
 ## Features
 
 The user interface follows the places of Stacker, with its own look: the mixer at the top, the selected
@@ -161,6 +165,7 @@ build/DrumStaplerTest_artefacts/Release/DrumStaplerTest test-output
 
 With a Stacker installation, `--scan <Stacker folder> <csv>` imports and renders every preset, and
 `--render <Stacker folder> <list> <folder> [--no-wav]` renders a list of presets repeatably to compare versions.
+`--docs-screenshots <folder>` writes the screenshots of `docs/screenshots` (test tones and an example import only).
 The tests and the scan change the saved DrumStapler folders; keep a copy of the settings file if you need them.
 
 ## Project structure
