@@ -16,7 +16,7 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
     dryBuffer.setSize (2, maxBlockSize);
     wetBuffer.setSize (2, maxBlockSize);
 
-    delayLine.setSize (2, (int) (sampleRate * 4.0) + 4);
+    delayLine.setSize (2, (int) (sampleRate * maxDelaySeconds) + 4);
     delayTimeSmoothed.reset (sampleRate, 0.05);
     outputGain.reset (sampleRate, 0.02);
     outputGainStarted = false;
@@ -148,7 +148,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
     }
 
     // 4. Pump: delay and room, both ducked by the dry signal
-    const bool useDelay = s.delayMix > 0.001f;
+    // A time of 0 gives no echo (Stacker: Sync off with the control at 0).
+    const bool useDelay = s.delayMix > 0.001f && s.delaySeconds > 0.0005;
     const bool useRoom = s.roomMix > 0.001f;
     if (useDelay || useRoom)
     {
@@ -159,8 +160,11 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
         const float duckRelCoef = std::exp (-1.0f / (float) (s.duckReleaseMs * 0.001 * sampleRate));
         const float duckAtkCoef = std::exp (-1.0f / (float) (0.001 * sampleRate));
         const int delayLen = delayLine.getNumSamples();
-        const float toneCoef = std::exp (-juce::MathConstants<float>::twoPi * s.delayTone / (float) sampleRate);
-        delayTimeSmoothed.setTargetValue ((float) juce::jlimit (0.001, 3.9, s.delaySeconds));
+        // The tone control at its top (20 kHz) is no filter, as the low pass of Stacker at 1 (package 25: the echos
+        // lose only the feedback factor).
+        const bool toneOn = s.delayTone < 19999.0f;
+        const float toneCoef = toneOn ? std::exp (-juce::MathConstants<float>::twoPi * s.delayTone / (float) sampleRate) : 0.0f;
+        delayTimeSmoothed.setTargetValue ((float) juce::jlimit (0.001, maxDelaySeconds - 0.01, s.delaySeconds));
 
         if (useDelay)
             delayLineSilent = false;
@@ -203,7 +207,12 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
 
             if (useDelay)
             {
-                const float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
+                // While the time glides the read position is interpolated; at a fixed time it is a whole sample, so
+                // the echos keep their high frequencies (linear interpolation would act as a low pass).
+                const bool gliding = delayTimeSmoothed.isSmoothing();
+                float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
+                if (! gliding)
+                    delaySamples = std::round (delaySamples);
                 float readPos = (float) delayWrite - delaySamples;
                 while (readPos < 0.0f)
                     readPos += (float) delayLen;

@@ -21,7 +21,7 @@ presets at the right. The window can be scaled from 75 to 200 % (resize corner, 
 | **NOISE** | Only for SY: the own envelope of the synth noise, as in Stacker. **SHAPE**: up to 8 points with curves; the length is a note value of the host tempo (1/128T to 4/1T). **OFF**: the noise uses its decay, or follows the AMP shape. |
 | **SCATTER** | The fixed start offset of each channel, and **HUMANIZE**: variation per hit (time, spread, level, pitch), added to the fixed offsets. |
 | **GLOBAL** | The filters of all channels in the middle; below velocity of each channel, key track for all or single layers, choke, root note. |
-| **MASTER** | A click on MASTER shows the master effects: drive, 3-band EQ, compressor, and **SPACE** with the tempo-synced delay, ducking, room and impulse response; Export WAV. **FX ACTIVE** below the preset name shows when drive, EQ or compressor change the sound. |
+| **MASTER** | A click on MASTER shows the master effects: drive, 3-band EQ, compressor, and **SPACE** with the delay (**SYNC** on: 22 note values of the host tempo; off: free time in ms), ducking, room and impulse response; Export WAV. **FX ACTIVE** below the preset name shows when drive, EQ or compressor change the sound. |
 | **Macros** | Four knobs, always visible. Rename with a double-click on the name, a right-click or the small menu. **ASSIGNMENTS** at the right lists what each macro moves (read only). |
 | **Presets** | Preset bar with a menu (**Save Preset...**, **Export WAV...**, **Show Preset List**), previous, next and the name. **PRESETS** at the right: source DrumStapler or Stacker, list (double-click to load), Save. |
 | **Gear menu** | Sample library and Stacker folder with their paths; window size. |
@@ -73,7 +73,7 @@ original (Stacker 1.0.1), the rest are estimates:
 | Synth: oscillator and noise on/off, transpose, nearest waveform, oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width, own noise envelope | Mixed waveforms |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
 | Scatter positions (as time offsets) | Scatter tempo sync; global length, tune and width |
-| Delay and impulse: the highest send level (used for all layers), delay time and low pass, impulse size and damping (approximate) | Send levels per layer, other delay settings, impulse high pass, tune, start, end, reverse and width |
+| Delay and impulse: the highest send level (used for all layers), delay time with and without Sync (measured), feedback from Length (measured), low pass, impulse size and damping (approximate) | Send levels per layer, delay width, modulation, the second model and the triplet/dotted switches, macros on the delay, impulse high pass, tune, start, end, reverse and width |
 
 Measured and converted: frequency and resonance of the low and high cut (the resonance acts only with the type
 Rez), the filter slope (24 and 48 dB are two and four Butterworth stages), EQ frequency, gain and Q (also the
