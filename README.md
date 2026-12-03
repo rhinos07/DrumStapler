@@ -84,8 +84,9 @@ envelope for the noise), envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
 macros on the low and high cut, EQ gain and frequency, synth drive and click, noise tone, colour and width, and the Clip Filter
 (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
-does not go through it), and the oscillator and noise levels of the synth. The oscillator level is kept with the
-imported sound; it has no control. Still estimated: the Clip Filter, the order of noise colour, filter and width,
+does not go through it), the oscillator and noise levels of the synth, the order of noise colour, filter and width, and
+the order of the effects on a layer (amp envelope, Clip Filter, EQ, low and high cut). The oscillator level is kept with
+the imported sound; it has no control. Still estimated: the Clip Filter,
 click, the delay and impulse returns, the curve of the Clip Filter cutoff, and macros on other targets. A preset without notes can also sound different
 from Stacker.
 

@@ -104,6 +104,9 @@ float LayerFx::shape (ClipModel model, float x, float drive) noexcept
 
 void LayerFx::process (float& left, float& right) noexcept
 {
+    if (clipActive)
+        processClip (left, right);
+
     if (eqActive)
         for (auto& band : bands)
             if (band.active)
@@ -111,10 +114,10 @@ void LayerFx::process (float& left, float& right) noexcept
                 left = band.process (left, 0);
                 right = band.process (right, 1);
             }
+}
 
-    if (! clipActive)
-        return;
-
+void LayerFx::processClip (float& left, float& right) noexcept
+{
     float l = left, r = right;
     if (filterActive && ! setup.filterPost)
     {

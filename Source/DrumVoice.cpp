@@ -320,13 +320,12 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         float l = readHermite (srcL, frames, readPos);
         float r = readHermite (srcR, frames, readPos);
 
-        s.filter.process (l, r);
-
-        // The envelope acts before the insert effects (the distortion follows the envelope),
-        // the fader after them.
+        // As in Stacker (calibration, packages 41, 45): envelope -> Clip Filter -> EQ -> layer filter -> fader.
+        // The envelope acts before the insert effects (the distortion follows the envelope).
         l *= s.env;
         r *= s.env;
         s.fx.process (l, r);
+        s.filter.process (l, r);
         l *= s.setup.gainL;
         r *= s.setup.gainR;
         left[i]  += l;
@@ -485,8 +484,9 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         const float x = tone * p.oscOutGain;
 
         float l = x + noiseL, r = x + noiseR;
-        y.filter.process (l, r);
+        // Same order as the sample layers (package 42): Clip Filter -> EQ -> layer filter.
         y.fx.process (l, r);
+        y.filter.process (l, r);
         l *= p.gainL;
         r *= p.gainR;
         left[i]  += l;

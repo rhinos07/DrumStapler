@@ -4,7 +4,7 @@
 #include <array>
 
 // Insert effects of one layer: 2-band EQ and Clip Filter (multi-mode filter + distortion).
-// Signal order: EQ, then Clip Filter.
+// Signal order: Clip Filter, then EQ (calibration, packages 41 and 42: the EQ is behind the Clip Filter).
 namespace ds
 {
 enum class EqMode { lowShelf = 0, highShelf, peak };
@@ -66,6 +66,8 @@ public:
     static float shape (ClipModel model, float x, float drive) noexcept;
 
 private:
+    void processClip (float& left, float& right) noexcept;
+
     bool eqActive = false, clipActive = false, filterActive = false;
     LayerFxSetup setup;
     std::array<EqBand, 2> bands;

@@ -4147,6 +4147,64 @@ void testDelay (const juce::File& outDir)
                                      + (widthWrong.isEmpty() ? juce::String() : ": " + widthWrong.joinIntoString (", ")));
 }
 
+// Order of the insert effects (packages 41, 42, RF1/RF3): the EQ is behind the Clip Filter. A 1 kHz peak of
+// -15.6 dB behind a tube clip lowers the fundamental only, so H3/H1 rises by the EQ's own difference of 3 kHz to
+// 1 kHz (about +15.5 dB). In front of the clip it would only drive the clip less (fewer harmonics).
+void testInsertOrder()
+{
+    const double sr = 48000.0;
+    auto harmonics = [&] (bool withEq)
+    {
+        ds::LayerFxSetup setup;
+        setup.clipOn = true;
+        setup.drive = 0.5f;
+        setup.model = ds::ClipModel::tube;
+        setup.eqOn = withEq;
+        setup.bands[0] = { ds::EqMode::peak, 1000.0f, -15.6f, 5.746f };
+        setup.bands[1] = { ds::EqMode::peak, 1000.0f, 0.0f, 1.0f };
+        ds::LayerFx fx;
+        fx.prepare ({ sr, 512, 2 });
+        fx.start (setup, sr);
+        const int n = 48000, skip = 4800;
+        double re1 = 0, im1 = 0, re3 = 0, im3 = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            float l = 0.25f * (float) std::sin (juce::MathConstants<double>::twoPi * 1000.0 * i / sr), r = l;
+            fx.process (l, r);
+            if (i < skip)
+                continue;
+            const double w = juce::MathConstants<double>::twoPi * 1000.0 * i / sr;
+            re1 += l * std::cos (w);     im1 += l * std::sin (w);
+            re3 += l * std::cos (3 * w); im3 += l * std::sin (3 * w);
+        }
+        return 20.0 * std::log10 (std::hypot (re3, im3) / std::hypot (re1, im1));
+    };
+    auto eqGainDb = [&] (double hz)
+    {
+        ds::LayerFxSetup setup;
+        setup.eqOn = true;
+        setup.bands[0] = { ds::EqMode::peak, 1000.0f, -15.6f, 5.746f };
+        setup.bands[1] = { ds::EqMode::peak, 1000.0f, 0.0f, 1.0f };
+        ds::LayerFx fx;
+        fx.prepare ({ sr, 512, 2 });
+        fx.start (setup, sr);
+        double in = 0, out = 0;
+        for (int i = 0; i < 48000; ++i)
+        {
+            const float x = (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr);
+            float l = x, r = x;
+            fx.process (l, r);
+            if (i >= 4800) { in += x * x; out += l * l; }
+        }
+        return 10.0 * std::log10 (out / in);
+    };
+    const double clipOnly = harmonics (false), clipEq = harmonics (true);
+    const double expected = eqGainDb (3000.0) - eqGainDb (1000.0);
+    check (std::abs ((clipEq - clipOnly) - expected) < 0.2 && expected > 10.0,
+           "insert order: the EQ is behind the Clip Filter (H3/H1 " + juce::String (clipOnly, 1) + " -> " + juce::String (clipEq, 1)
+               + " dB, change " + juce::String (clipEq - clipOnly, 2) + " dB, EQ 3 kHz - 1 kHz " + juce::String (expected, 2) + " dB)");
+}
+
 // Filter slope (B7): 12 / 24 / 48 dB are 1 / 2 / 4 Butterworth stages on the same frequency. FT1 to FT6: -3 dB
 // points of the low cut and the high cut at 967.6 Hz; the resonance acts only with 12 dB; the import maps
 // 'FilterBandSlope' 0 / 1 / 2 / 3 (x 3) to 12 / 24 / 48 / 12 dB.
@@ -6468,6 +6526,7 @@ int main (int argc, char* argv[])
     testCalibrationEq();
     testFilterSlope();
     testDelay (outDir);
+    testInsertOrder();
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),
