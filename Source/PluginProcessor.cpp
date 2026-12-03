@@ -154,12 +154,11 @@ namespace
 
     inline int msToSamples (float ms, double sr) { return juce::jmax (0, (int) std::lround (ms * 0.001 * sr)); }
 
-    // Constant-power pan; unity gain in the centre.
+    // Pan as in Stacker: a linear balance, 0 dB on both sides in the centre (calibration, package 7).
     inline void panGains (float pan, float gain, float& l, float& r)
     {
-        const float angle = (pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-        l = std::cos (angle) * juce::MathConstants<float>::sqrt2 * gain;
-        r = std::sin (angle) * juce::MathConstants<float>::sqrt2 * gain;
+        l = stacker::panGainLeft (pan) * gain;
+        r = stacker::panGainRight (pan) * gain;
     }
 }
 
@@ -477,6 +476,16 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         L.ampEnv = envs.amp[(size_t) i];
         L.pitchEnv = envs.pitch[(size_t) i];
         L.fx = fxSetup (i);
+
+        auto& st = L.stereo;
+        st.stereoOn = param (layerId (i, ids::stereoOn)) > 0.5f;
+        st.mode = (StereoMode) juce::jlimit (0, 3, (int) param (layerId (i, ids::stereoMode)));
+        st.phaseLeft = param (layerId (i, ids::phaseLeft)) > 0.5f;
+        st.phaseRight = param (layerId (i, ids::phaseRight)) > 0.5f;
+        st.widthOn = param (layerId (i, ids::widthOn)) > 0.5f;
+        st.width = param (layerId (i, ids::width));
+        st.monoHz = param (layerId (i, ids::monoFreq));
+        st.delaySamples = (int) std::lround (param (layerId (i, ids::sampleDelay)));
     }
 
     auto& S = setup.synth;

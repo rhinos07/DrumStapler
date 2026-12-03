@@ -171,7 +171,7 @@ namespace
         //--- Global controls: they act on the channels whose switch is on and whose amount is above 0
         {
             juce::StringArray items;
-            for (const auto* name : { "Length", "Tune", "Width" })
+            for (const auto* name : { "Length", "Tune" })    // Global Width is added to the layer width
             {
                 const auto id = "Global" + juce::String (name);
                 bool acts = false;
@@ -473,8 +473,21 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
 
         if (path.isNotEmpty() && (sk.on ("LoFiSwitch" + n) || sk.on ("FlangerSwitch" + n) || sk.on ("RingModSwitch" + n)))
             notes.add (i, Kind::notConverted, "Layer " + n + ": Digitize, Zero Flanger and Mod Shift are not converted");
-        if (path.isNotEmpty() && (sk.on ("StereoSwitch" + n) || sk.on ("WidthSwitch" + n)))
-            notes.add (i, Kind::notConverted, "Layer " + n + ": stereo tools are not converted");
+
+        // Stereo tools (calibration, packages 47a to 49c). Global Width shifts the width of each layer whose
+        // width switch and 'GlobalWidthN' are on; 'GlobalWidthAmountN' has no effect in the original.
+        setParamValue (layerId (i, ids::stereoOn), sk.on ("StereoSwitch" + n) ? 1.0f : 0.0f);
+        setParamValue (layerId (i, ids::stereoMode), (float) stacker::stereoModeIndex (sk.f ("StereoMode" + n)));
+        setParamValue (layerId (i, ids::phaseLeft), sk.on ("PhaseInvertL" + n) ? 1.0f : 0.0f);
+        setParamValue (layerId (i, ids::phaseRight), sk.on ("PhaseInvertR" + n) ? 1.0f : 0.0f);
+        const bool widthOn = sk.on ("WidthSwitch" + n);
+        float width = sk.f ("StereoWidth" + n, 0.5f);
+        if (widthOn && sk.f ("GlobalWidth" + n, 1.0f) > 0.5f)
+            width = stacker::clamp01 (width + 2.0f * sk.f ("GlobalWidth", 0.5f) - 1.0f);
+        setParamValue (layerId (i, ids::widthOn), widthOn ? 1.0f : 0.0f);
+        setParamValue (layerId (i, ids::width), width);
+        setParamValue (layerId (i, ids::monoFreq), stacker::monoFrequencyHz (sk.f ("MonoFrequency" + n)));
+        setParamValue (layerId (i, ids::sampleDelay), (float) stacker::sampleDelaySamples (sk.f ("SampleDelay" + n, 0.5f)));
     }
 
     //--- Synth layer (index 4)

@@ -15,7 +15,7 @@ presets at the right. The window can be scaled from 75 to 200 % (resize corner, 
 |---|---|
 | **Channel strip** (S1, S2, S3, SY) | Fader with level meter, **M**ute and **S**olo, Pan, Tune. Sample layers have a bar with a menu (**Load Sample...**, **Remove Sample**), previous and next sample in the folder, and a dice for a random sample. Drop files from Explorer or Finder on a strip. |
 | **Channel name** | A click opens the channel in the middle, a second click changes between **EDIT** and **FX**. A right-click opens the channel menu. |
-| **EDIT** | Samples: sample bar, start, velocity, reverse, key track, pan, tune, fine. Synth: power, **OSC** (wave, level, drive, click) and **NOISE** (level, decay, filter, tone, resonance, colour, width), pan, tune, velocity, key track. |
+| **EDIT** | Samples: sample bar, start, velocity, reverse, key track, pan, tune, fine, **STEREO** (matrix, phase L and R), **WIDTH** (width, mono below) and **DELAY** (left/right in samples). Synth: power, **OSC** (wave, level, drive, click) and **NOISE** (level, decay, filter, tone, resonance, colour, width), pan, tune, velocity, key track. |
 | **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel, with the slope 12, 24 or 48 dB (the resonance acts only with 12 dB). |
 | **AMP / PITCH** | The envelopes of the last opened channel: **SIMPLE** (a few knobs), **SHAPE** (up to 8 points with curves and length) or **OFF** (a sample plays to its end; no pitch envelope). The synth has no OFF. |
 | **NOISE** | Only for SY: the own envelope of the synth noise, as in Stacker. **SHAPE**: up to 8 points with curves; the length is a note value of the host tempo (1/128T to 4/1T). **OFF**: the noise uses its decay, or follows the AMP shape. |
@@ -65,14 +65,14 @@ original (Stacker 1.0.1), the rest are estimates:
 | Converted | Not converted |
 |---|---|
 | Samples and impulse response (also found by file name in the library and Stacker folders) | Digitize, Zero Flanger, Mod Shift and the Clip Filter option |
-| Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | Stereo tools |
+| Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | |
 | Filter on/off, low cut, high cut, resonance, slope (12, 24, 48 dB; Rez is 12 dB with resonance) | |
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
-| Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer | Sample end point, loop mode, normalise, gate mode |
+| Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer; stereo tools (matrix, phase, width with mono limit and global width, sample delay) | Sample end point, loop mode, normalise, gate mode |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
 | Synth: oscillator and noise on/off, transpose, nearest waveform, oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width, own noise envelope | Mixed waveforms |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
-| Scatter positions (as time offsets) | Scatter tempo sync; global length, tune and width |
+| Scatter positions (as time offsets) | Scatter tempo sync; global length and tune |
 | Delay and impulse: the highest send level (used for all layers), delay time with and without Sync (measured), feedback from Length (measured), width (measured), low pass, impulse size and damping (approximate) | Send levels per layer, modulation, the second model and the triplet/dotted switches, macros on the delay, impulse high pass, tune, start, end, reverse and width |
 
 Measured and converted: frequency and resonance of the low and high cut (the resonance acts only with the type
@@ -85,7 +85,9 @@ curves, amp levels (the synth oscillator drops twice as many dB as a sample laye
 macros on the low and high cut, EQ gain and frequency, synth drive and click, noise tone, colour and width, and the Clip Filter
 (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), the oscillator and noise levels of the synth, the order of noise colour, filter and width, and
-the order of the effects on a layer (amp envelope, Clip Filter, EQ, low and high cut). The oscillator level is kept with
+the order of the effects on a layer (amp envelope, Clip Filter, EQ, low and high cut, then the stereo tools: matrix,
+phase, width with mono limit, sample delay, pan), the stereo tools themselves and pan (a linear balance, 0 dB on both
+sides in the centre). The oscillator level is kept with
 the imported sound; it has no control. Still estimated: the Clip Filter,
 click, the delay and impulse returns, the curve of the Clip Filter cutoff, and macros on other targets. A preset without notes can also sound different
 from Stacker.

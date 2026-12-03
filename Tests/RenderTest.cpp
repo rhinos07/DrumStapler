@@ -411,7 +411,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     expect ({ { "DistSwitch2", "0" }, { "DistOption2", "1" } }, "Layer 2", "Clip Filter option", false, "Clip Filter off");
 
     // Global controls
-    for (const auto& [name, item] : Attributes { { "GlobalLength", "length" }, { "GlobalTune", "tune" }, { "GlobalWidth", "width" } })
+    for (const auto& [name, item] : Attributes { { "GlobalLength", "length" }, { "GlobalTune", "tune" } })
     {
         expect ({ { name, "0.45" } }, "Global", item, true, "0.45");
         expect ({ { name, "0.501" } }, "Global", item, false, "neutral");
@@ -419,6 +419,8 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
         expect ({ { name, "0.45" }, { name + "Amount2", "0" }, { name + "Amount4", "0" } }, "Global", item, false, "amount 0 for all sounding channels");
         expect ({ { name, "0.45" }, { name + "2", "0" } }, "Global", item, true, "still on for the synth");
     }
+    // Global Width is added to the width of each layer since the stereo tools: no note any more.
+    expect ({ { "GlobalWidth", "0.45" }, { "WidthSwitch2", "1" } }, "Global", "width", false, "converted");
 
     // Delay, impulse and sends
     const Attributes delay { { "MixerSendA2", "0.3" }, { "MixerSendA4", "0.3" } };
@@ -465,7 +467,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     const Attributes unread { { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
                               { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" },
                               { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
-                              { "GlobalWidth", "0.4" }, { "DelayMode", "1" }, { "DelayShape", "0.9" },
+                              { "DelayMode", "1" }, { "DelayShape", "0.9" },
                               { "DelayModDepth", "0.2" }, { "DelayTriplet", "0" },
                               { "DelayDotted", "0" }, { "ReverbTune", "1" }, { "ReverbHiPass", "1" }, { "ReverbStartPhase", "0.1" },
                               { "ReverbEndPhase", "0.8" }, { "ReverbReverse", "1" }, { "ReverbWidth", "0.2" } };
@@ -1486,7 +1488,8 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
             return sorted ({ "S_on", "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone",
                              "S_nres", "S_ncolour", "S_nwidth", "S_pan", "S_tune", "S_keytrack", "S_vel" });
         juce::StringArray list;
-        for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine" })
+        for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine",
+                                  "ston", "stmode", "phl", "phr", "won", "width", "monof", "sdelay" })
             list.add ("L" + juce::String (ch + 1) + "_" + name);
         return sorted (list);
     };
@@ -1681,7 +1684,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
             const auto id = (fx ? "fx-" : "edit-") + shortName (ch);
             checkTexts (*findById (*editor, id), id);
         }
-    check (tooNarrow.isEmpty() && numBoxes == 2 + 4 * numChannels,
+    check (tooNarrow.isEmpty() && numBoxes == 2 + 4 * numChannels + numSampleLayers,
            "all entries of the drop-down lists are readable" + (tooNarrow.isEmpty() ? juce::String() : ": too narrow for " + tooNarrow.joinIntoString ("; ")));
     check (negativeZero.isEmpty(), "no value is shown as -0.00" + (negativeZero.isEmpty() ? juce::String() : ": " + negativeZero.joinIntoString ("; ")));
 
@@ -4205,6 +4208,131 @@ void testInsertOrder()
                + " dB, change " + juce::String (clipEq - clipOnly, 2) + " dB, EQ 3 kHz - 1 kHz " + juce::String (expected, 2) + " dB)");
 }
 
+// Stereo tools of a sample layer (ERGEBNIS-OFFEN-29/30): Matrix -> Phase -> Width with mono limit -> Sample Delay,
+// and pan as a linear balance.
+void testStereoTools (const juce::File& outDir)
+{
+    const double sr = 48000.0;
+    auto run = [&] (const ds::StereoSetup& setup, float inL, float inR, int n)
+    {
+        ds::StereoTools t;
+        t.prepare();
+        t.start (setup, sr);
+        float l = 0, r = 0;
+        for (int i = 0; i < n; ++i) { l = inL; r = inR; t.process (l, r); }
+        return std::pair<float, float> { l, r };
+    };
+    auto near = [] (std::pair<float, float> a, float l, float r) { return std::abs (a.first - l) < 1e-6f && std::abs (a.second - r) < 1e-6f; };
+
+    ds::StereoSetup m;
+    m.stereoOn = true;
+    m.mode = ds::StereoMode::swapped;    const auto sw = run (m, 0.3f, -0.2f, 4);
+    m.mode = ds::StereoMode::monoLeft;   const auto ml = run (m, 0.3f, -0.2f, 4);
+    m.mode = ds::StereoMode::monoRight;  const auto mr = run (m, 0.3f, -0.2f, 4);
+    m.mode = ds::StereoMode::swapped; m.phaseLeft = true; const auto sp = run (m, 0.3f, -0.2f, 4);
+    m.stereoOn = false;                  const auto off = run (m, 0.3f, -0.2f, 4);
+    check (near (sw, -0.2f, 0.3f) && near (ml, 0.3f, 0.3f) && near (mr, -0.2f, -0.2f) && near (sp, 0.2f, 0.3f) && near (off, 0.3f, -0.2f),
+           "stereo tools: matrix swaps or copies a side, phase inverts after the matrix, both only with the stereo switch");
+
+    // Width over mid and side, far above the mono limit (9001 Hz, limit 20 Hz).
+    auto widthGains = [&] (float w)
+    {
+        ds::StereoSetup s;
+        s.widthOn = true; s.width = w; s.monoHz = 20.0f;
+        ds::StereoTools t; t.prepare(); t.start (s, sr);
+        double mm = 0, ss = 0, ref = 0;
+        for (int i = 0; i < 48000; ++i)
+        {
+            const float x = (float) std::sin (juce::MathConstants<double>::twoPi * 9001.0 * i / sr);
+            float l = x, r = 0.0f;
+            t.process (l, r);
+            if (i < 4800) continue;
+            mm += (l + r) * (l + r); ss += (l - r) * (l - r); ref += x * x;
+        }
+        return std::pair<double, double> { std::sqrt (mm / ref), std::sqrt (ss / ref) };    // M and S gain (input M = S = x / 2)
+    };
+    bool widthOk = true;
+    juce::String widthText;
+    for (float w : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+    {
+        const auto g = widthGains (w);
+        const double em = ds::stacker::stereoWidthMid (w), es = ds::stacker::stereoWidthSide (w);
+        widthOk = widthOk && std::abs (g.first - em) < 2e-3 && std::abs (g.second - es) < 2e-3;
+        widthText << " " << juce::String (w, 2) << ": M " << juce::String (g.first, 3) << " S " << juce::String (g.second, 3);
+    }
+    check (widthOk && std::abs (ds::stacker::stereoWidthSide (1.0f) - 2.99526f) < 2e-5f && std::abs (ds::stacker::stereoWidthSide (0.75f) - 1.99763f) < 2e-5f
+               && std::abs (ds::stacker::stereoWidthSide (0.51f) - 1.03991f) < 2e-5f,
+           "stereo tools: width M x 1 / 2 (1 - w), S x 2w / 1 + (2w - 1) 10^(6/20)" + widthText);
+
+    // Mono limit at 20 kHz, width 0.5: a 101 Hz tone on the left is mono with M x 1.5, each side 0.75 x.
+    {
+        ds::StereoSetup s;
+        s.widthOn = true; s.width = 0.5f; s.monoHz = ds::stacker::monoFrequencyHz (1.0f);
+        ds::StereoTools t; t.prepare(); t.start (s, sr);
+        double ll = 0, rr = 0, ref = 0;
+        for (int i = 0; i < 96000; ++i)
+        {
+            const float x = (float) std::sin (juce::MathConstants<double>::twoPi * 101.0 * i / sr);
+            float l = x, r = 0.0f;
+            t.process (l, r);
+            if (i < 48000) continue;
+            ll += l * l; rr += r * r; ref += x * x;
+        }
+        const double gl = std::sqrt (ll / ref), gr = std::sqrt (rr / ref);
+        check (std::abs (gl - 0.75) < 0.01 && std::abs (gr - 0.75) < 0.01 && std::abs (s.monoHz - 20000.0f) < 0.5f
+                   && std::abs (ds::stacker::monoFrequencyHz (0.5f) - 605.658f) < 0.05f,
+               "stereo tools: below the mono limit the layer is mono with M x 1.5 (L " + juce::String (gl, 3) + ", R " + juce::String (gr, 3) + ")");
+    }
+
+    // Sample delay in samples: negative delays the left side.
+    auto onsets = [&] (int d)
+    {
+        ds::StereoSetup s; s.delaySamples = d;
+        ds::StereoTools t; t.prepare(); t.start (s, sr);
+        int ol = -1, or_ = -1;
+        for (int i = 0; i < 20; ++i)
+        {
+            float l = i == 0 ? 1.0f : 0.0f, r = l;
+            t.process (l, r);
+            if (ol < 0 && l != 0.0f) ol = i;
+            if (or_ < 0 && r != 0.0f) or_ = i;
+        }
+        return std::pair<int, int> { ol, or_ };
+    };
+    const auto dl = onsets (-5), dr = onsets (7);
+    check (dl == std::pair<int, int> { 5, 0 } && dr == std::pair<int, int> { 0, 7 }
+               && ds::stacker::sampleDelaySamples (0.0f) == -10000 && ds::stacker::sampleDelaySamples (1.0f) == 10000
+               && ds::stacker::sampleDelaySamples (0.5f) == 0,
+           "stereo tools: sample delay in samples, left for negative values, up to 10000");
+
+    check (ds::stacker::panGainLeft (0.0f) == 1.0f && ds::stacker::panGainRight (0.0f) == 1.0f
+               && ds::stacker::panGainLeft (-1.0f) == 1.0f && ds::stacker::panGainRight (-1.0f) == 0.0f
+               && std::abs (ds::stacker::panGainLeft (0.5f) - 0.5f) < 1e-6f && ds::stacker::panGainRight (0.5f) == 1.0f,
+           "stereo tools: pan is a linear balance, 0 dB on both sides in the centre");
+
+    // Import: all stereo controls of the layer; Global Width moves the layer width when its width switch is on.
+    const auto folder = outDir.getChildFile ("stereo");
+    folder.createDirectory();
+    auto import = [&] (const juce::String& name, const juce::String& attributes)
+    {
+        const auto file = folder.getChildFile (name + ".sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" "
+                              + attributes + "/>\n");
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        std::vector<ds::ImportNote> notes;
+        return p->importStackerPreset (file, notes) ? std::move (p) : std::unique_ptr<DrumStaplerProcessor>();
+    };
+    auto value = [] (DrumStaplerProcessor& p, const juce::String& id) { return p.apvts.getRawParameterValue (layerId (0, id))->load(); };
+    auto all = import ("all", "StereoSwitch1=\"1\" StereoMode1=\"0.3333\" PhaseInvertL1=\"1\" PhaseInvertR1=\"0\" WidthSwitch1=\"1\" "
+                              "StereoWidth1=\"0.25\" GlobalWidth=\"0.75\" MonoFrequency1=\"0.5\" SampleDelay1=\"0.25\"");
+    auto noGlobal = import ("noglobal", "WidthSwitch1=\"1\" StereoWidth1=\"0.25\" GlobalWidth=\"0.75\" GlobalWidth1=\"0\"");
+    check (all != nullptr && noGlobal != nullptr && value (*all, ids::stereoOn) > 0.5f && (int) value (*all, ids::stereoMode) == 1
+               && value (*all, ids::phaseLeft) > 0.5f && value (*all, ids::phaseRight) < 0.5f && value (*all, ids::widthOn) > 0.5f
+               && std::abs (value (*all, ids::width) - 0.75f) < 1e-6f && std::abs (value (*all, ids::monoFreq) - 605.66f) < 0.1f
+               && (int) value (*all, ids::sampleDelay) == -1192 && std::abs (value (*noGlobal, ids::width) - 0.25f) < 1e-6f,
+           "stereo tools: import of matrix, phase, width with Global Width, mono limit and sample delay");
+}
+
 // Filter slope (B7): 12 / 24 / 48 dB are 1 / 2 / 4 Butterworth stages on the same frequency. FT1 to FT6: -3 dB
 // points of the low cut and the high cut at 967.6 Hz; the resonance acts only with 12 dB; the import maps
 // 'FilterBandSlope' 0 / 1 / 2 / 3 (x 3) to 12 / 24 / 48 / 12 dB.
@@ -6527,6 +6655,7 @@ int main (int argc, char* argv[])
     testFilterSlope();
     testDelay (outDir);
     testInsertOrder();
+    testStereoTools (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

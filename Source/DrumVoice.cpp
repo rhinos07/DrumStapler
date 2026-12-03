@@ -99,6 +99,7 @@ void DrumVoice::prepare (double newSampleRate, int maxBlockSize)
     {
         layer.filter.prepare (spec);
         layer.fx.prepare (spec);
+        layer.stereo.prepare();
     }
     synthLayer.fx.prepare (spec);
     synthLayer.noiseFilter.prepare (spec);
@@ -144,6 +145,9 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
 
         s.filter.start (s.setup.filter, sampleRate);
         s.fx.start (s.setup.fx, sampleRate);
+        s.stereo.start (s.setup.stereo, sampleRate);
+        s.ending = false;
+        s.tail = 0;
         active = true;
     }
 
@@ -292,11 +296,29 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
             continue;
         }
 
-        if (s.pos >= lastPos || s.t >= end)
+        if (! s.ending && (s.pos >= lastPos || s.t >= end))
         {
-            s.running = false;
-            s.setup.data = nullptr;
-            return false;
+            s.ending = true;
+            s.tail = s.stereo.tailSamples();
+        }
+        if (s.ending)
+        {
+            // The source has ended; only the delayed side of the stereo tools is left.
+            if (s.tail <= 0)
+            {
+                s.running = false;
+                s.setup.data = nullptr;
+                return false;
+            }
+            --s.tail;
+            float l = 0.0f, r = 0.0f;
+            s.stereo.process (l, r);
+            l *= s.setup.gainL;
+            r *= s.setup.gainR;
+            left[i]  += l;
+            right[i] += r;
+            peak = juce::jmax (peak, std::abs (l), std::abs (r));
+            continue;
         }
 
         if (customAmp)
@@ -320,12 +342,13 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         float l = readHermite (srcL, frames, readPos);
         float r = readHermite (srcR, frames, readPos);
 
-        // As in Stacker (calibration, packages 41, 45): envelope -> Clip Filter -> EQ -> layer filter -> fader.
-        // The envelope acts before the insert effects (the distortion follows the envelope).
+        // As in Stacker (calibration, packages 41, 45, 47, 48): envelope -> Clip Filter -> EQ -> layer filter ->
+        // stereo tools -> pan and fader. The envelope acts before the insert effects (the distortion follows it).
         l *= s.env;
         r *= s.env;
         s.fx.process (l, r);
         s.filter.process (l, r);
+        s.stereo.process (l, r);
         l *= s.setup.gainL;
         r *= s.setup.gainR;
         left[i]  += l;

@@ -33,6 +33,7 @@ set(DRUMSTAPLER_SOURCES
     Source/SampleData.cpp
     Source/DrumVoice.cpp
     Source/LayerFx.cpp
+    Source/StereoTools.cpp
     Source/FxChain.cpp
     Source/PluginProcessor.cpp
     Source/StackerImport.cpp

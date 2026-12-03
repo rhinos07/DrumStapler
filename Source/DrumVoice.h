@@ -2,6 +2,7 @@
 
 #include "Envelope.h"
 #include "LayerFx.h"
+#include "StereoTools.h"
 #include "Parameters.h"
 #include "SampleData.h"
 #include <juce_dsp/juce_dsp.h>
@@ -49,7 +50,8 @@ struct SampleLayerSetup
     ChannelFilterSetup filter;
     LayerEnvelope ampEnv;               // shape: replaces attack / hold / decay; off: full level to the sample end
     LayerEnvelope pitchEnv;             // shape: semitones added to the pitch
-    LayerFxSetup fx;                    // insert effects: after filter and amp envelope, before the fader
+    LayerFxSetup fx;                    // insert effects: after the amp envelope, before the layer filter
+    StereoSetup stereo;                 // stereo tools: after the layer filter, before pan and fader
 };
 
 // Settings for the synth layer, latched at note-on.
@@ -116,8 +118,11 @@ private:
         int ampEnvSamples = 1;         // length of the amp envelope in host samples
         float pitchEnvStep = 0.0f;     // phase step of the pitch envelope per host sample
         bool running = false;
+        bool ending = false;           // the source has ended; the delayed side of the stereo tools still sounds
+        int tail = 0;
         ChannelFilter filter;
         LayerFx fx;
+        StereoTools stereo;
     };
 
     struct SynthLayerState

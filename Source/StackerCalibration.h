@@ -489,4 +489,34 @@ inline float synthAmpGain (float x)
 // ESTIMATE: 'SynthAmp' does not act on the noise (the noise has its own level; not measured together).
 constexpr float synthNoiseLevel = 0.7020f;
 
+//==============================================================================
+// Stereo tools of a sample layer (calibration, packages 47a to 49c, ERGEBNIS-OFFEN-29 and -30). Order in the
+// layer: ... layer filter -> Matrix -> Phase -> Width with mono limit -> Sample Delay -> Pan, fader.
+
+// VERIFIED: 'StereoMode' 0 / 0.333 / 0.667 / 1 = Stereo / swapped / Mono L (both sides = L) / Mono R.
+inline int stereoModeIndex (float x) { return std::clamp ((int) std::lround (3.0f * x), 0, 3); }
+
+// VERIFIED: Width over mid M = (L + R) / 2 and side S = (L - R) / 2. Up to 0.5: M x 1, S x 2w. Above: M x 2 (1 - w),
+// S x (1 + (2w - 1) 10^(6/20)), both exactly linear (16 points, on 1e-5).
+inline float stereoWidthMid (float w)  { w = clamp01 (w); return w <= 0.5f ? 1.0f : 2.0f * (1.0f - w); }
+inline float stereoWidthSide (float w) { w = clamp01 (w); return w <= 0.5f ? 2.0f * w : 1.0f + (2.0f * w - 1.0f) * 1.9952623f; }
+
+// VERIFIED: mono limit of the width, f = 20 + 19980 (e^(7x) - 1) / (e^7 - 1) Hz (as displayed). Below it the
+// side is removed (2nd order Butterworth high pass on S) and the mid gets s / 2 more (low pass on M).
+inline float monoFrequencyHz (float x) { return 20.0f + 19980.0f * std::expm1 (7.0f * clamp01 (x)) / std::expm1 (7.0f); }
+
+// VERIFIED: 'SampleDelay' v = 2x - 1: floor (10000 (e^(4|v|) - 1) / (e^4 - 1)) samples at any sample rate;
+// v < 0 delays the left side, v > 0 the right side. Returned with the sign of v.
+inline int sampleDelaySamples (float x)
+{
+    const float v = 2.0f * clamp01 (x) - 1.0f;
+    const int n = (int) std::floor (10000.0 * std::expm1 (4.0 * std::abs ((double) v)) / std::expm1 (4.0));
+    return v < 0.0f ? -n : n;
+}
+
+// VERIFIED (package 7, MP1 to MP6): pan is a linear balance. The centre is 0 dB on both sides; the other side
+// falls to 2 (1 - x) or 2 x of its level and is silent at the end. p = 2x - 1 (-1 = left).
+inline float panGainLeft (float p)  { return std::clamp (1.0f - p, 0.0f, 1.0f); }
+inline float panGainRight (float p) { return std::clamp (1.0f + p, 0.0f, 1.0f); }
+
 } // namespace ds::stacker
