@@ -616,7 +616,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
             case 11: return ModTarget::clipCutoff;
             case 12: return ModTarget::clipDrive;
             case 13: return ModTarget::clipMix;
+            case 21: return ModTarget::eq1Freq;     // VERIFIED (package 36)
             case 22: return ModTarget::eq1Gain;
+            case 23: return ModTarget::eq2Freq;
             case 24: return ModTarget::eq2Gain;
             case 25: return ModTarget::lowCut;
             case 26: return ModTarget::highCut;

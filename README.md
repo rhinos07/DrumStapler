@@ -82,7 +82,7 @@ master fader, scatter range, macro sources and the amount of tune macros, noise 
 has the full range of Stacker, 20 Hz to 22 kHz), noise colour (sample and hold) and width, the noise envelope (length in beats of the host tempo; it replaces the amp
 envelope for the noise), envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
-macros on the low and high cut, EQ gain, synth drive and click, noise tone, colour and width, and the Clip Filter
+macros on the low and high cut, EQ gain and frequency, synth drive and click, noise tone, colour and width, and the Clip Filter
 (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), and the oscillator and noise levels of the synth. The oscillator level is kept with the
 imported sound; it has no control. Still estimated: the Clip Filter, the order of noise colour, filter and width,

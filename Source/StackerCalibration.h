@@ -100,8 +100,8 @@ inline double filterFrequencyPosition (double hz)
 
 // A macro on LowCut or HighCut moves the stored control position, not the frequency: position + shift,
 // limited to 0..1, then filterFrequencyHz. Without a shift the frequency stays exactly as it is.
-// VERIFIED for LowCut (8 random values, UNI and BI, within 0.14 %, and the lower end); ESTIMATE for HighCut.
-// Several slots on the same target are not measured; their shifts are added.
+// VERIFIED for LowCut (8 random values, UNI and BI, within 0.14 %, and the lower end) and for both with
+// s = 1 (package 28: S1 Filter Low and High, bit-identical with the control). Several slots on a target add.
 inline float modulatedFilterHz (float hz, float shift)
 {
     const float f = std::clamp (hz, 20.0f, 20000.0f);
@@ -121,6 +121,23 @@ inline float filterResonanceQ (float x) { return 0.7071f + 49.2929f * expShape (
 
 // VERIFIED. Frequency of the EQ bands: 20 + 21980 S(x, 6) Hz. 101 displayed values for both bands on S1.
 inline float eqFrequencyHz (float x) { return 20.0f + 21980.0f * expShape (clamp01 (x), 6.0f); }
+
+// The inverse of eqFrequencyHz: the control position 0..1 of a frequency (limited to 20 Hz .. 22 kHz).
+inline double eqFrequencyPosition (double hz)
+{
+    const double f = std::clamp (hz, 20.0, 22000.0);
+    return std::clamp (std::log1p ((f - 20.0) / 21980.0 * std::expm1 (6.0)) / 6.0, 0.0, 1.0);
+}
+
+// A macro on the EQ frequency moves the control position: position + shift, limited to 0..1, then
+// eqFrequencyHz. VERIFIED (packages 36 and 37: s = 1 on both bands of S1 and on the returns; Stacker lands
+// about -40 dB next to the control value, s = 0.99). Without a shift the frequency stays exactly as it is.
+inline float modulatedEqFrequencyHz (float hz, float shift)
+{
+    if (shift == 0.0f)
+        return hz;
+    return eqFrequencyHz ((float) std::clamp (eqFrequencyPosition ((double) hz) + (double) shift, 0.0, 1.0));
+}
 
 // VERIFIED. Channel fader: straight lines in dB between the points below. 97 displayed values from
 // 0.04 on S1 and SY, 3 audio measurements on S1. Below 0.04 Stacker falls to -200 dB; DrumStapler
@@ -240,8 +257,12 @@ inline int synthWave (float x)
 // ESTIMATE. True if the waveform is a mix of two shapes. Up to 0.02 next to a shape counts as the
 // shape (plus 0.0005 for rounding): this includes the two most common values next to the sine
 // (0.489 and 0.481). There is no clear gap in the values of the factory presets.
+// VERIFIED (package 29): the control is flat at both ends; 0 to 0.1875 and 0.8125 to 1 sound bit-identical
+// with 0 and 1, so they are no mix.
 inline bool isSynthWaveMorph (float x)
 {
+    if (x <= 0.1875f || x >= 0.8125f)
+        return false;
     const float position = clamp01 (x) * 2.0f;
     return std::abs (position - std::round (position)) * 0.5f > 0.0205f;
 }

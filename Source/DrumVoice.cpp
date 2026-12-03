@@ -421,8 +421,8 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
 
         float body = osc * amp * p.oscLevel;
 
-        // Noise (snare wires, hats). ESTIMATE: the order COLOUR -> filter -> WIDTH, and the side noise gets
-        // the same COLOUR and filter as the mid noise (each was measured on its own).
+        // Noise (snare wires, hats): COLOUR -> filter -> WIDTH; the side noise gets the same COLOUR (one hold
+        // counter for both) and the same filter as the mid noise. VERIFIED (package 27, RO0 to RO10).
         float noiseL = 0.0f, noiseR = 0.0f;
         if (p.noise > 0.0f)
         {
