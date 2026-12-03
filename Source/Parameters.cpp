@@ -209,7 +209,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // Delay time: a note value of the host tempo (Sync on) or free in ms (Sync off), as in Stacker.
     addBool   (layout, ids::pDelaySyncOn, "Delay Sync", true);
     addChoice (layout, ids::pDelaySync, "Delay Time", delaySyncNames(), 10);
-    addFloat  (layout, ids::pDelayFree, "Delay Time Free", skewed (0.0f, 1000.0f, 120.0f, 0.01f), 119.2f, "ms");
+    addFloat  (layout, ids::pDelayFree, "Delay Time Free", skewed (0.0f, 1000.0f, 120.0f), 119.2f, "ms");   // no step: 0.01 ms is half a sample
     addFloat  (layout, ids::pDelayFb,   "Delay Feedback", Range (0.0f, 1.0f, 0.0f), 0.3f);
     addChoice (layout, ids::pDelayMode, "Delay Mode", delayModeNames(), 0);
     addFloat  (layout, ids::pDelayEchoes, "Delay Echoes", Range (1.0f, 20.0f, 1.0f), 10.0f);

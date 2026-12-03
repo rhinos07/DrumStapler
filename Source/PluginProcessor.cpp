@@ -692,7 +692,7 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
         else
         {
             // The import puts the feedback of the first echo into the mix, so the mix follows the new feedback.
-            const float g = stacker::delayFeedback (juce::jlimit (0.0f, 1.0f, stacker::delayLengthFromFeedback (s.delayFeedback) + lengthSum));
+            const float g = stacker::modulatedDelayFeedback (stacker::delayLengthFromFeedback (s.delayFeedback), lengthSum);
             if (s.delayFeedback > 1.0e-6f)
                 s.delayMix *= g / s.delayFeedback;
             s.delayFeedback = g;
