@@ -454,9 +454,14 @@ inline double modulatedDelaySeconds (double seconds, float sum)
     return t <= 0.0 ? 4.0 : std::min (t, 4.0);
 }
 // Flanger Mix and Feedback: the control plus S (Mix VERIFIED bit-identical, package 32; Feedback ESTIMATE,
-// within -56 dB). Delay Length: the control plus S, limited to 0..1 (VERIFIED, FBM1 and FBM2 equal the direct
-// Length 0.75 and 1). DrumStapler keeps the feedback g, so Length comes back from g = (0.999 x)^0.42.
+// within -56 dB). Delay Length ('DelayMode' 0): S is added after the scaling, g = (0.999 x + S)^0.42, and the base
+// is limited to 0.9999 (VERIFIED, FBM1 and FBM2 within 1e-8; the upper limit from FBM2 only, below 0 not measured).
+// DrumStapler keeps the feedback g, so Length comes back from g = (0.999 x)^0.42.
 inline float delayLengthFromFeedback (float g) { return clamp01 ((float) (std::pow ((double) clamp01 (g), 1.0 / 0.42) / 0.999)); }
+inline float modulatedDelayFeedback (float length, float sum)
+{
+    return (float) std::pow (std::clamp (0.999 * (double) clamp01 (length) + (double) sum, 0.0, 0.9999), 0.42);
+}
 
 // VERIFIED. Scatter time range: 10 + 990 S(x, 4.5); 6 displayed values (the unit is not shown, the
 // manual says 1,000 ms). The default 0.378664 gives 60 ms. ESTIMATE: the offset of a layer is

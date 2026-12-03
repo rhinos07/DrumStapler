@@ -3955,8 +3955,10 @@ void testCalibrationImport (const juce::File& outDir)
         setRaw (macroId (0), 0.5f);
         setRaw (macroId (1), 1.0f);
         auto fx = d.readFxSettings();
-        const float g = sc::delayFeedback (0.75f);
-        const bool fadeOk = std::abs (fx.delaySeconds - 0.625) < 1.0e-4 && std::abs (fx.delayFeedback - g) < 1.0e-4f
+        const float g = (float) std::pow (0.999 * 0.5 + 0.25, 0.42);     // the sum comes after the scaling (FBM1)
+        const bool fadeOk = std::abs (fx.delaySeconds - 0.625) < 1.0e-4 && std::abs (fx.delayFeedback - g) < 1.0e-5f
+                            && std::abs (sc::modulatedDelayFeedback (0.25f, 1.0f) - (float) std::pow (0.9999, 0.42)) < 1.0e-7f
+                            && sc::modulatedDelayFeedback (0.25f, -1.0f) == 0.0f
                             && std::abs (fx.delayMix - 0.4f * g / sc::delayFeedback (0.5f)) < 1.0e-3f;
         setRaw (macroId (0), 1.0f);
         ms = {};
