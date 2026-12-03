@@ -92,11 +92,24 @@ inline float faderDb (float x)
     return std::max (-60.0f, 40.0f * std::log10 (x / unity));
 }
 
-// VERIFIED. EQ gain: +/-12 dB (manual), 0.5 = 0 dB.
-inline float eqGainDb (float x) { return (clamp01 (x) - 0.5f) * 24.0f; }
+// EQ gain: d = 2x - 1; factor 1 + 5d for d >= 0, else 1 + 5d / 6; dB = 20 log10 (factor). So +/-15.56 dB
+// with a bend in the centre; the manual says 12 dB (wrong). VERIFIED for peak (band 1 with 12 positions,
+// band 2 only the maximum); for high shelf only the maximum. ESTIMATE for low shelf (the same formula).
+inline float eqGainDb (float x)
+{
+    const double d = 2.0 * (double) clamp01 (x) - 1.0;
+    const double factor = d >= 0.0 ? 1.0 + 5.0 * d : 1.0 + 5.0 * d / 6.0;
+    return (float) (20.0 * std::log10 (factor));
+}
 
-// ESTIMATE. EQ Q: 0.25 .. 4, 0.5 = 1.
-inline float eqQ (float x) { return 0.25f * std::pow (16.0f, clamp01 (x)); }
+// EQ Q of the peak: bandwidth B = 10 - 9.75 x octaves, Q = 1 / (2 sinh (ln 2 / 2 * B)).
+// VERIFIED within about 0.3 % at 1062 Hz with 5 positions (measured 0.0312, 0.0730, 0.1740, 0.4655,
+// 5.746). The shelves keep their fixed slope (Q 0.707); their form is not measured.
+inline float eqQ (float x)
+{
+    const double octaves = 10.0 - 9.75 * (double) clamp01 (x);
+    return (float) (1.0 / (2.0 * std::sinh (std::log (2.0) / 2.0 * octaves)));
+}
 
 // VERIFIED. EQ type: 3 steps in the order low shelf, high shelf, peak (2 is the Stacker default).
 // Menu of Stacker 1.0.1; Q8 raises the lows, Q9 the highs.

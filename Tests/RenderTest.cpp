@@ -2219,7 +2219,8 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
     const auto skFile = outDir.getChildFile ("Units Off.sk");
     changeControls (*p, 0.2f);
     allOff();
-    otherWaysOk = otherWaysOk && sk.writeTo (skFile) && p->loadPresetFile (skFile) && std::abs (param ("L1_eq1g")->getValue() - 0.9f) < 0.02f;
+    otherWaysOk = otherWaysOk && sk.writeTo (skFile) && p->loadPresetFile (skFile)
+                  && std::abs (p->apvts.getRawParameterValue ("L1_eq1g")->load() - 13.979f) < 0.02f;     // measured curve: 0.9 gives 20 log10 (5) dB
     p->dispatchPendingMessages();
     otherWaysOk = otherWaysOk && onlyOn ({});
 
@@ -3809,6 +3810,119 @@ void testCalibrationImport (const juce::File& outDir)
     }
 }
 
+// Calibration, step 2: EQ gain and Q of Stacker (decision E1). The expected values are copied from
+// KALIBRIERUNG-AUFTRAG-MAC.md; they do not come from the code.
+void testCalibrationEq()
+{
+    namespace sc = ds::stacker;
+    juce::StringArray wrong;
+    for (const auto& [x, want] : std::vector<std::pair<float, double>> { { 0.0f, -15.563 }, { 0.25f, -4.682 }, { 0.5f, 0.0 }, { 0.55f, 3.522 },
+                                                                         { 0.75f, 10.881 }, { 1.0f, 15.563 } })
+        if (std::abs (sc::eqGainDb (x) - want) > 0.01)
+            wrong.add ("eqGainDb (" + juce::String (x) + ") = " + juce::String (sc::eqGainDb (x), 3));
+    // Table of the work order (0.1 %) and the measured values (0.5 %)
+    for (const auto& [x, want, measured] : std::vector<std::tuple<float, double, double>> { { 0.0f, 0.0313, 0.0312 }, { 0.25f, 0.0731, 0.0730 }, { 0.5f, 0.1743, 0.1740 },
+                                                                                          { 0.75f, 0.4664, 0.4655 }, { 1.0f, 5.7636, 5.746 } })
+        if (std::abs (sc::eqQ (x) / want - 1.0) > 0.001 || std::abs (sc::eqQ (x) / measured - 1.0) > 0.005)
+            wrong.add ("eqQ (" + juce::String (x) + ") = " + juce::String (sc::eqQ (x), 4));
+    check (wrong.isEmpty(), "calibration EQ: gain and Q curves give the values of the work order and of the measurement"
+                                + (wrong.isEmpty() ? juce::String() : ": " + wrong.joinIntoString (", ")));
+
+    // The ranges of the controls; defaults and the centre of Q stay the same.
+    {
+        DrumStaplerProcessor p;
+        bool ok = true;
+        for (int ch = 0; ch < numChannels; ++ch)
+            for (const auto& [gainId, qId] : { std::pair (ids::eq1Gain, ids::eq1Q), std::pair (ids::eq2Gain, ids::eq2Q) })
+            {
+                const auto gain = p.apvts.getParameterRange (channelId (ch, gainId));
+                const auto q = p.apvts.getParameterRange (channelId (ch, qId));
+                ok = ok && juce::approximatelyEqual (gain.start, -15.6f) && juce::approximatelyEqual (gain.end, 15.6f)
+                     && juce::approximatelyEqual (gain.interval, 0.01f) && juce::approximatelyEqual (q.start, 0.03f)
+                     && juce::approximatelyEqual (q.end, 8.0f) && std::abs (q.convertFrom0to1 (0.5f) - 1.0f) < 1.0e-4f
+                     && std::abs (p.apvts.getRawParameterValue (channelId (ch, gainId))->load()) < 1.0e-6f
+                     && std::abs (p.apvts.getRawParameterValue (channelId (ch, qId))->load() - 1.0f) < 1.0e-6f;
+            }
+        check (ok, "calibration EQ: gain +/-15.6 dB in steps of 0.01 dB, Q 0.03 to 8 with the centre 1; defaults 0 dB and Q 1");
+    }
+
+    // Old states load the same values (within float rounding of the new range): also values of the old
+    // 0.1 dB grid and Q at the old lower end 0.25.
+    {
+        DrumStaplerProcessor source;
+        const std::vector<std::pair<juce::String, float>> values {
+            { channelId (0, ids::eq1Gain), 8.0f }, { channelId (0, ids::eq2Gain), -6.0f }, { channelId (1, ids::eq1Gain), 10.0f },
+            { channelId (1, ids::eq2Gain), 7.3f }, { channelId (2, ids::eq1Gain), -11.9f }, { channelId (2, ids::eq2Gain), 12.0f },
+            { channelId (0, ids::eq1Q), 4.0f }, { channelId (0, ids::eq2Q), 0.25f }, { channelId (1, ids::eq1Q), 8.0f }, { channelId (1, ids::eq2Q), 0.7f } };
+        // An old state stores the values as text; build it here without the new ranges.
+        juce::MemoryBlock block;
+        source.getStateInformation (block);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (block.getData(), (int) block.getSize());
+        for (auto* child : xml->getChildIterator())
+            for (const auto& [id, v] : values)
+                if (child->getStringAttribute ("id") == id)
+                    child->setAttribute ("value", (double) v);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        DrumStaplerProcessor loaded;
+        loaded.setStateInformation (old.getData(), (int) old.getSize());
+        juce::StringArray moved;
+        for (const auto& [id, v] : values)
+            if (std::abs (loaded.apvts.getRawParameterValue (id)->load() - v) > 1.0e-5f)
+                moved.add (id + " " + juce::String (loaded.apvts.getRawParameterValue (id)->load(), 7));
+        check (moved.isEmpty(), "calibration EQ: old states load the same gain and Q values (within 0.00001)"
+                                    + (moved.isEmpty() ? juce::String() : ": " + moved.joinIntoString (", ")));
+    }
+
+    // Macros: an imported base value above 12 dB is not cut; base values within +/-12 dB behave as before.
+    {
+        ds::ModValues none, up, down;
+        up.v[0][(size_t) ModTarget::eq1Gain] = 0.25f;           // +6 dB
+        down.v[0][(size_t) ModTarget::eq1Gain] = -0.1f;
+        const bool ok = std::abs (none.gainDb (0, ModTarget::eq1Gain, 15.56f) - 15.56f) < 1.0e-5f
+                        && std::abs (up.gainDb (0, ModTarget::eq1Gain, 15.56f) - 15.56f) < 1.0e-5f
+                        && std::abs (down.gainDb (0, ModTarget::eq1Gain, 15.56f) - 13.16f) < 1.0e-4f
+                        && std::abs (up.gainDb (0, ModTarget::eq1Gain, 10.0f) - 12.0f) < 1.0e-5f
+                        && std::abs (up.gainDb (0, ModTarget::eq1Gain, -3.0f) - 3.0f) < 1.0e-5f
+                        && std::abs (down.gainDb (0, ModTarget::eq1Gain, -15.56f) + 15.56f) < 1.0e-5f;
+        check (ok, "calibration EQ: 15.56 dB without a macro reaches the sound; a macro stays within +/-12 dB or the base value");
+    }
+
+    // Frequency response of the peak at Q 0.174 (x = 0.5) and +10.88 dB, 1062 Hz: RBJ cookbook, at the
+    // centre the full gain, at the band edges (2.55 octaves away) half the gain in dB.
+    {
+        const double sr = 48000.0;
+        auto gainAt = [&] (double hz, float qx = 0.5f)
+        {
+            ds::EqBand band;
+            ds::EqBandSetup setup;
+            setup.mode = ds::EqMode::peak;
+            setup.freq = 1062.42f;
+            setup.gainDb = sc::eqGainDb (0.75f);
+            setup.q = sc::eqQ (qx);
+            band.set (setup, sr);
+            double in = 0.0, out = 0.0;
+            for (int i = 0; i < (int) sr; ++i)
+            {
+                const float x = (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr);
+                const float y = band.process (x, 0);
+                if (i > (int) sr / 2) { in += x * x; out += (double) y * y; }
+            }
+            return 10.0 * std::log10 (out / in);
+        };
+        const double centre = gainAt (1062.42), upper = gainAt (1062.42 * std::exp2 (2.55)), lower = gainAt (1062.42 / std::exp2 (2.55));
+        check (std::abs (centre - 10.881) < 0.1 && std::abs (upper - 10.881 / 2) < 0.5 && std::abs (lower - 10.881 / 2) < 0.5,
+               "calibration EQ: peak at Q 0.174 gives " + juce::String (centre, 2) + " dB at the centre and " + juce::String (lower, 2) + " / "
+                   + juce::String (upper, 2) + " dB at the band edges");
+
+        // The widest Q (0.031, 10 octaves) must reach the filter unclamped: half the gain 5 octaves below.
+        const double wideCentre = gainAt (1062.42, 0.0f), wideEdge = gainAt (1062.42 / 32.0, 0.0f);
+        check (std::abs (wideCentre - 10.881) < 0.1 && std::abs (wideEdge - 10.881 / 2) < 0.7,
+               "calibration EQ: peak at Q 0.031 gives " + juce::String (wideCentre, 2) + " dB at the centre and " + juce::String (wideEdge, 2)
+                   + " dB five octaves below");
+    }
+}
+
 // Renders presets in a repeatable way, to compare two versions of the plugin.
 // Usage: DrumStaplerTest --render <stacker folder> <list.txt> <output folder> [--no-wav]
 // The list has one preset path per line (.dspreset or .sk). Each render uses a new processor, 48 kHz,
@@ -4126,6 +4240,21 @@ int main (int argc, char* argv[])
         }
         return renderPresets (fileArg (2), fileArg (3), fileArg (4), writeWav, withVelocity);
     }
+    if (argc > 2 && juce::String (argv[1]) == "--dump-params")
+    {
+        // Loads presets and prints every parameter value with all digits (to compare versions).
+        for (int i = 2; i < argc; ++i)
+        {
+            DrumStaplerProcessor p;
+            const juce::File file (juce::String::fromUTF8 (argv[i]));
+            const bool ok = p.loadPresetFile (file);
+            std::cout << "# " << file.getFileName() << (ok ? "" : " (not loaded)") << std::endl;
+            for (auto* q : p.getParameters())
+                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q))
+                    std::cout << r->paramID << " " << juce::String (p.apvts.getRawParameterValue (r->paramID)->load(), 9) << std::endl;
+        }
+        return 0;
+    }
     if (argc > 2 && juce::String (argv[1]) == "--make-presets")
         return makeComparisonPresets (fileArg (2));
 
@@ -4379,11 +4508,12 @@ int main (int argc, char* argv[])
         }
         check (q.getPresetName() == "Test Kick", "Stacker preset name");
         check (value (channelId (1, ids::eqOn)) > 0.5f && value (channelId (0, ids::eqOn)) < 0.5f
-                   && std::abs (value (channelId (1, ids::eq1Gain)) - 6.0f) < 0.01f
-                   && std::abs (value (channelId (1, ids::eq2Gain)) + 6.0f) < 0.01f
+                   // measured curve of Stacker 1.0.1: 0.75 gives +10.88 dB, 0.25 gives -4.68 dB
+                   && std::abs (value (channelId (1, ids::eq1Gain)) - 10.881f) < 0.01f
+                   && std::abs (value (channelId (1, ids::eq2Gain)) + 4.682f) < 0.01f
                    && (int) value (channelId (1, ids::eq1Mode)) == 0
                    && std::abs (value (channelId (1, ids::eq1Freq)) - 1062.42f) < 2.0f,      // measured: 20 + 21980 S(0.5, 6)
-               "Stacker EQ of layer 2 (+6 dB low shelf at " + juce::String (value (channelId (1, ids::eq1Freq)), 0) + " Hz, -6 dB)");
+               "Stacker EQ of layer 2 (+10.88 dB low shelf at " + juce::String (value (channelId (1, ids::eq1Freq)), 0) + " Hz, -4.68 dB)");
         {
             const auto slots = q.getModSlots();
             const auto notes = q.getLastImportNotes().joinIntoString (" | ");
@@ -4913,6 +5043,9 @@ int main (int argc, char* argv[])
 
     // 9m. Calibration: measured conversions of the import
     testCalibrationImport (outDir);
+
+    // 9n. Calibration: EQ gain and Q
+    testCalibrationEq();
 
     // 10. Editor screenshot
     {

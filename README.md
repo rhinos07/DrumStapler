@@ -42,6 +42,9 @@ Other functions:
 - The sample library folder is kept for all instances.
   When a project is opened on another computer and a sample path does not exist,
   DrumStapler searches the library folder for a file with the same name.
+- The EQ of each layer has a gain of ±15.6 dB and a Q of 0.03 to 8 (before: ±12 dB, 0.25 to 8), as in Stacker.
+  Presets and projects keep their EQ values. Host automation of EQ gain or Q that was written with an older
+  version now gives other values, because the host stores the position within the range.
 - In the DAW, the parameters keep their former names, so that existing automation keeps working
   (for example *Scatter Time* is HUMANIZE Time, *Pump Duck* is Ducking).
 
