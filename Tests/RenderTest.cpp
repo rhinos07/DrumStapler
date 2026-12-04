@@ -1555,7 +1555,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
                              "S_nres", "S_ncolour", "S_nwidth", "S_pan", "S_tune", "S_keytrack", "S_vel", "S_senda", "S_sendb" });
         juce::StringArray list;
         for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine", "senda", "sendb", "normalise",
-                                  "ston", "stmode", "phl", "phr", "won", "width", "monof", "sdelay" })
+                                  "end", "loop", "loopend", "repeats", "ston", "stmode", "phl", "phr", "won", "width", "monof", "sdelay" })
             list.add ("L" + juce::String (ch + 1) + "_" + name);
         return sorted (list);
     };
@@ -2821,11 +2821,11 @@ void testAssignmentEditor (const juce::File& outDir, const juce::File& sample)
             const bool delay = target == ModTarget::delayTime || target == ModTarget::delayLength;
             for (int ch = 0; ch < 3; ++ch)
                 samplesOk = samplesOk && isChannelTarget (ch, target) == (! synthOnly && ! delay);
-            synthOk = synthOk && isChannelTarget (3, target) == (! delay && target != ModTarget::sampleStart);
+            synthOk = synthOk && isChannelTarget (3, target) == (! delay && target != ModTarget::sampleStart && target != ModTarget::sampleLoop);
             delayOk = delayOk && isChannelTarget (delayModChannel, target) == delay;
         }
         check (samplesOk && synthOk && delayOk && ! isChannelTarget (0, ModTarget::none) && ! isChannelTarget (5, ModTarget::tune),
-               "assignment targets: S1-S3 without the synth and delay targets, SY without Start, DL only Delay Time and Length");
+               "assignment targets: S1-S3 without the synth and delay targets, SY without Start and Loop End, DL only Delay Time and Length");
         int envelopeTargets = 0;
         for (const auto t : editorModTargets)
             envelopeTargets += isValidSlot (0, t, true) ? 1 : 0;
@@ -2911,7 +2911,7 @@ void testAssignmentEditor (const juce::File& outDir, const juce::File& sample)
                && slot().on && source->getText() == "PUNCH" && channel->getText() == "S1" && target->getText() == "Tune"
                && juce::roundToInt (depth->getValue()) == 25,
            "assignment editor: ADD creates PUNCH -> S1 Tune +25 % and opens its editor");
-    const juce::StringArray sampleTargets { "Tune", "Start", "Low Cut", "High Cut", "EQ 1 Freq", "EQ 1 Gain", "EQ 2 Freq", "EQ 2 Gain",
+    const juce::StringArray sampleTargets { "Tune", "Start", "Loop End", "Low Cut", "High Cut", "EQ 1 Freq", "EQ 1 Gain", "EQ 2 Freq", "EQ 2 Gain",
                                             "Clip Drive", "Clip Cutoff", "Clip Resonance", "Clip Mix", "Flanger Delay", "Flanger Depth",
                                             "Flanger Feedback", "Flanger Mix", "Digitize Bits", "Digitize Rate", "Digitize Mix" };
     check (items (*target) == sampleTargets && items (*source) == juce::StringArray { "PUNCH", "Macro 2", "Macro 3", "Macro 4", "Mod Env 1",
@@ -4983,6 +4983,152 @@ void testImportRest (const juce::File& outDir, const juce::File& sample)
         setParam (*p, ids::scSync, 0.0f);
         refresh();
         check (writeScreenshot (*editor, outDir.getChildFile ("importrest_scatter.png")), "import rest screenshot");
+    }
+}
+
+// End point and loop of the sample layers (ERGEBNIS-OFFEN-10 to -12). The measured cases are written here again
+// on purpose: a ramp file of 1 s shows where in the file each output sample comes from.
+void testSampleLoop (const juce::File& outDir)
+{
+    std::cout << "\n--- Sample end point and loop ---\n";
+    namespace sc = stacker;
+    bool macroOk = true;
+    for (const auto& [start, end, m, want] : { std::tuple (0.0, 0.5, 0.5f, 1.0), std::tuple (0.0, 0.5, 1.0f, 1.5), std::tuple (0.0, 0.5, -0.5f, 0.25),
+                                              std::tuple (0.0, 0.2, -0.5f, 0.1), std::tuple (0.0, 0.75, 0.5f, 1.25), std::tuple (0.25, 0.5, -0.5f, 0.375),
+                                              std::tuple (0.25, 0.5, 0.5f, 0.875) })
+        macroOk = macroOk && std::abs (sc::modulatedLoopEnd (end, start, m) - want) < 1e-9;
+    check (macroOk, "loop macro: the loop end moves by m (1 - start) upwards and m (end - start) downwards (LM1 to LM6, LX11, LX12)");
+
+    const double sr = 44100.0;
+    const auto folder = outDir.getChildFile ("sampleloop");
+    folder.createDirectory();
+    const int frames = (int) sr;
+    const auto ramp = folder.getChildFile ("ramp.wav");
+    {
+        juce::AudioBuffer<float> b (1, frames);
+        for (int i = 0; i < frames; ++i)
+            b.setSample (0, i, 0.1f + 0.8f * (float) i / (float) frames);
+        DrumStaplerProcessor::writeWavFile (b, sr, ramp);
+    }
+    struct Case { float startPct, endPct; bool loop; float loopEndPct; int repeats; float macro; bool reverse; };
+    // Returns the times (s) of the jumps back and the end of the sound.
+    auto run = [&] (const Case& c, double seconds, std::vector<double>& jumps)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, 512);
+        p->loadSampleIntoLayer (0, ramp);
+        for (const int ch : { 1, 2 })
+            setParam (*p, channelId (ch, ids::mute), 1.0f);
+        auto envs = p->getEnvelopes();
+        envs.amp[0].mode = ds::EnvelopeMode::off;
+        p->setEnvelopes (envs);
+        setParam (*p, layerId (0, ids::start), c.startPct * 10.0f);   // 1 s file: % -> ms x 10
+        setParam (*p, layerId (0, ids::end), c.endPct);
+        setParam (*p, layerId (0, ids::loopOn), c.loop ? 1.0f : 0.0f);
+        setParam (*p, layerId (0, ids::loopEnd), c.loopEndPct);
+        setParam (*p, layerId (0, ids::loopRepeats), (float) c.repeats);
+        setParam (*p, layerId (0, ids::reverse), c.reverse ? 1.0f : 0.0f);
+        if (c.macro != 0.0f)
+        {
+            ds::ModSlots slots;
+            slots.add ({ 0, 0, ModTarget::sampleLoop, c.macro, false });
+            p->setModSlots (slots);
+            setParam (*p, macroId (0), 1.0f);
+        }
+        p->prepareToPlay (sr, 512);
+        const auto out = renderNotes (*p, sr, 512, seconds, { 0.0 }, 127);
+        jumps.clear();
+        int last = -1;
+        for (int i = 1; i < out.getNumSamples(); ++i)
+        {
+            const float a = out.getSample (0, i - 1), b = out.getSample (0, i);
+            if (std::abs (b) > 1e-6f)
+                last = i;
+            if (std::abs (b) > 1e-6f && (std::abs (a) <= 1e-6f ? i > 1000 : (c.reverse ? b > a + 0.05f * std::abs (a) : b < a - 0.05f * std::abs (a))))
+                jumps.push_back (i / sr);   // a jump back, or the restart after silence
+        }
+        return (last + 1) / sr;
+    };
+    auto near = [] (double a, double b) { return std::abs (a - b) < 0.002; };
+    auto text = [] (const std::vector<double>& jumps, double end)
+    {
+        juce::String t;
+        for (const double j : jumps)
+            t << juce::String (j, 3) << " ";
+        return "jumps " + (jumps.empty() ? juce::String ("none ") : t) + "end " + juce::String (end, 3) + " s";
+    };
+    std::vector<double> j;
+    {
+        const double e = run ({ 0, 75, false, 50, 0, 0, false }, 1.5, j);
+        check (j.empty() && near (e, 0.75), "end point: without loop the sample ends at 75 % (LX8; " + text (j, e) + ")");
+    }
+    {
+        const double e = run ({ 0, 75, true, 50, 1, 0, false }, 2.0, j);
+        check (j.size() == 1 && near (j[0], 0.5) && near (e, 1.25), "loop: one jump at the loop end, then on to the end point (LR1; " + text (j, e) + ")");
+    }
+    {
+        const double e = run ({ 0, 25, true, 50, 1, 0, false }, 2.0, j);
+        check (j.size() == 1 && near (j[0], 0.5) && near (e, 0.75), "loop: the end point is passed over while the loop runs, then holds (LR2; " + text (j, e) + ")");
+    }
+    {
+        const double e = run ({ 0, 75, true, 50, 2, 0, false }, 2.5, j);
+        check (j.size() == 2 && near (j[0], 0.5) && near (j[1], 1.0) && near (e, 1.75), "loop: repeats count the jumps (LR3; " + text (j, e) + ")");
+    }
+    {
+        const double e = run ({ 25, 75, true, 50, 1, 0, false }, 2.0, j);
+        check (j.size() == 1 && near (j[0], 0.25) && near (e, 0.75), "loop: the jump goes back to the start (LR4; " + text (j, e) + ")");
+    }
+    {
+        const double e = run ({ 0, 100, true, 50, 0, 0, false }, 2.2, j);
+        check (j.size() == 4 && near (j[3], 2.0) && near (e, 2.2), "loop: 0 repeats loop endlessly (LB1; " + text (j, e) + ")");
+    }
+    {
+        const double eUp = run ({ 0, 100, true, 50, 0, 0.5f, false }, 2.2, j);
+        const bool up = j.size() == 2 && near (j[0], 1.0);
+        const double eDown = run ({ 0, 100, true, 50, 0, -0.5f, false }, 1.1, j);
+        const bool down = j.size() == 4 && near (j[0], 0.25);
+        check (up && down && near (eUp, 2.2) && near (eDown, 1.1), "loop macro: +50 % moves the loop end to 100 %, -50 % to 25 % (LM1, LM2)");
+    }
+    {
+        // Loop end 150 %: the file plays to its end, 0.5 s of silence, then the jump.
+        run ({ 0, 100, true, 50, 0, 1.0f, false }, 3.2, j);
+        const auto beyond = j;
+        const double e = run ({ 0, 100, false, 50, 0, 0, false }, 3.2, j);
+        check (near (e, 1.0) && beyond.size() == 2 && near (beyond[0], 1.5) && near (beyond[1], 3.0),
+               "loop macro: a loop end beyond the file is silent until the jump (LM3; " + text (beyond, e) + ", without loop the end of the file)");
+    }
+    {
+        const double e = run ({ 50, 100, true, 25, 0, 0, false }, 1.5, j);
+        check (j.empty() && near (e, 0.5), "loop: a loop end before the start plays as no loop (estimate; " + text (j, e) + ")");
+    }
+    {
+        const double e = run ({ 0, 75, true, 50, 1, 0, true }, 2.0, j);
+        check (j.size() == 1 && near (j[0], 0.5) && near (e, 1.25), "loop with reverse: the positions count in the playing direction (estimate; " + text (j, e) + ")");
+    }
+
+    // Import
+    {
+        const auto sk = folder.getChildFile ("loop.sk");
+        sk.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker SampleLayerPath1="C:\Nowhere\Missing Kick 01.wav" MixerFader1="0.76" SampleLoopMode1="1" SampleLoopEndPhase1="0.6"
+  SampleLoopRepeats1="0.02" SampleEndPhase1="0.8" SampleLoopStartPhase1="0.3"
+  Mod1Switch="1" Mod1Source="0.4" Mod1Layer="0" Mod1Target="0.111111" Mod1Depth="0.75"/>
+)");
+        DrumStaplerProcessor p;
+        std::vector<ds::ImportNote> notes;
+        const bool ok = p.importStackerPreset (sk, notes);
+        auto value = [&] (const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+        bool noted = false;
+        for (const auto& n : notes)
+            noted = noted || n.text.containsIgnoreCase ("loop") || n.text.containsIgnoreCase ("end point") || n.text.containsIgnoreCase ("target");
+        const auto slots = p.getModSlots();
+        const bool slotOk = slots.num >= 1 && slots.slots[0].target == ModTarget::sampleLoop && slots.slots[0].channel == 0;
+        auto* repeats = p.apvts.getParameter (layerId (0, ids::loopRepeats));
+        check (ok && value (layerId (0, ids::loopOn)) > 0.5f && std::abs (value (layerId (0, ids::loopEnd)) - 60.0f) < 1e-3f
+                   && value (layerId (1, ids::loopOn)) < 0.5f && value (layerId (0, ids::loopRepeats)) == 2.0f
+                   && std::abs (value (layerId (0, ids::end)) - 80.0f) < 1e-3f && slotOk && ! noted
+                   && repeats != nullptr && repeats->getText (0.0f, 20) == "Endless",
+               "import: loop mode, loop end, repeats (stored / 100), end point and the macro on the loop end, without a note");
     }
 }
 
@@ -9038,6 +9184,7 @@ int main (int argc, char* argv[])
     testDelay (outDir);
     testDelayModulation();
     testImportRest (outDir, kick);
+    testSampleLoop (outDir);
     testInsertOrder();
     testStereoTools (outDir);
     testFlanger (outDir);

@@ -91,6 +91,10 @@ namespace ids
     inline const juce::String hold      { "hold" };
     inline const juce::String decay     { "decay" };
     inline const juce::String reverse   { "reverse" };
+    inline const juce::String end       { "end" };        // end point in % of the whole file (Stacker: SampleEndPhase)
+    inline const juce::String loopOn    { "loop" };       // loop mode (Stacker: SampleLoopMode)
+    inline const juce::String loopEnd   { "loopend" };    // loop end in % of the whole file (SampleLoopEndPhase)
+    inline const juce::String loopRepeats { "repeats" };  // jumps back to the start, 0 = endless (SampleLoopRepeats)
     inline const juce::String velSens   { "vel" };
     // Stereo tools per sample layer (Stacker: Matrix, Phase, Width with mono limit, Sample Delay)
     inline const juce::String stereoOn    { "ston" };

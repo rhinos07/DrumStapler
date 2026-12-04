@@ -73,7 +73,7 @@ private:
     DrumStaplerProcessor& processor;
     int channel;
     // Stereo tools as in Stacker: STEREO (matrix, phase), WIDTH (with mono limit), DELAY (one side, no switch)
-    ControlSection sample, tuning, stereo, width, delay;
+    ControlSection sample, tuning, stereo, width, delay, loop;
     juce::Label fileLabel;
     IconButton menuButton, prevButton, nextButton, randomButton;
 };

@@ -54,6 +54,12 @@ struct SampleLayerSetup
     float sendDelay = 0.0f, sendRoom = 0.0f;   // gains of the sends (after the fader)
     double rate = 1.0;                  // file samples per host sample
     double startPos = 0.0;              // in file samples
+    double endPos = 1.0e300;            // end point in file samples (beyond the last frame: the end of the file)
+    // Loop, VERIFIED (ERGEBNIS-OFFEN-10 to -12): from the start to the loop end, then back to the start, 'loopRepeats'
+    // times (0 = endless); the end point is passed over while the loop runs and holds again after the last jump.
+    bool loopOn = false;
+    double loopEndPos = 0.0;            // in file samples; may lie beyond the file (silence until the jump)
+    int loopRepeats = 0;
     int delaySamples = 0;               // host samples before the layer starts
     int attackSamples = 0;
     int holdSamples = 0;
@@ -149,6 +155,7 @@ private:
     {
         SampleLayerSetup setup;
         double pos = 0.0;
+        int loopJumps = 0;             // jumps back to the start so far
         int t = 0;                     // host samples since layer start (after delay)
         int delay = 0;
         float env = 0.0f;
