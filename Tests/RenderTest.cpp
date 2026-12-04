@@ -9,12 +9,22 @@
 #include "EnvelopeEditor.h"
 #include "DrumVoice.h"
 #include <map>
+#include <complex>
 #include <iostream>
 
 using namespace ds;
 
 namespace
 {
+// Runs the master chain with the input of the buffer on both sends (delay and room), as before the sends.
+void processWithSends (FxChain& chain, juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& settings)
+{
+    juce::AudioBuffer<float> sends (4, numSamples);
+    for (int ch = 0; ch < 4; ++ch)
+        sends.copyFrom (ch, 0, buffer, ch % 2, 0, numSamples);
+    chain.process (buffer, sends, numSamples, settings);
+}
+
 int failures = 0;
 
 void check (bool condition, const juce::String& what)
@@ -484,20 +494,21 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
         expect (with (delay, { { attribute, value } }), "Delay", item, true, attribute + " = " + value);
         expect (delay, "Delay", item, false, attribute + " neutral");
     }
-    expect (impulse, "Impulse", "high pass", true, "impulse sounds");
-    expect ({}, "Impulse", "high pass", false, "no send");
-    expect (with (impulse, { { "MixerMute6", "1" } }), "Impulse", "high pass", false, "return muted");
+    // High pass, tune, start and end are converted (ERGEBNIS-OFFEN-64), the sends per channel too (RT30 to RT32).
     for (const auto& [attribute, value, item] : std::vector<std::array<juce::String, 3>> {
-             { "ReverbTune", "1", "tune" }, { "ReverbStartPhase", "0.07", "start and end" }, { "ReverbEndPhase", "0.8", "start and end" },
+             { "ReverbHiPass", "1", "high pass" }, { "ReverbTune", "1", "tune" },
+             { "ReverbStartPhase", "0.07", "start and end" }, { "ReverbEndPhase", "0.8", "start and end" } })
+        expect (with (impulse, { { attribute, value } }), "Impulse", item, false, attribute + " is converted");
+    expect ({ { "MixerSendA2", "0.3" } }, "Sends", "delay level per channel", false, "send per channel is converted");
+    expect ({ { "MixerSendB2", "0.3" } }, "Sends", "impulse level per channel", false, "send per channel is converted");
+    expect ({}, "Impulse", "reverse", false, "no send");
+    expect (with (impulse, { { "MixerMute6", "1" }, { "ReverbReverse", "1" } }), "Impulse", "reverse", false, "return muted");
+    for (const auto& [attribute, value, item] : std::vector<std::array<juce::String, 3>> {
              { "ReverbReverse", "1", "reverse" }, { "ReverbWidth", "0.2", "width" } })
     {
         expect (with (impulse, { { attribute, value } }), "Impulse", item, true, attribute + " = " + value);
         expect (impulse, "Impulse", item, false, attribute + " neutral");
     }
-    expect ({ { "MixerSendA2", "0.3" } }, "Sends", "delay level per channel", true, "only layer 2 sends");
-    expect (delay, "Sends", "delay level per channel", false, "equal sends");
-    expect ({ { "MixerSendB2", "0.3" } }, "Sends", "impulse level per channel", true, "only layer 2 sends");
-    expect (impulse, "Sends", "impulse level per channel", false, "equal sends");
 
     // The notes must not change the sound: the imported state is the same with and without all these settings.
     const auto base = with (with (with (noise, delay), impulse),
@@ -508,8 +519,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
                               { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
                               { "DelayShape", "0.9" },
                               { "DelayModDepth", "0.2" }, { "DelayTriplet", "0" },
-                              { "DelayDotted", "0" }, { "ReverbTune", "1" }, { "ReverbHiPass", "1" }, { "ReverbStartPhase", "0.1" },
-                              { "ReverbEndPhase", "0.8" }, { "ReverbReverse", "1" }, { "ReverbWidth", "0.2" } };
+                              { "DelayDotted", "0" }, { "ReverbReverse", "1" }, { "ReverbWidth", "0.2" } };
     juce::MemoryBlock stateWithout, stateWith;
     const bool loadedWithout = load (base);
     const int notesWithout = p.getLastImportNotes().joinIntoString (", ").length();
@@ -1527,9 +1537,9 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
     {
         if (ch == 3)
             return sorted ({ "S_on", "S_wavepos", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone",
-                             "S_nres", "S_ncolour", "S_nwidth", "S_pan", "S_tune", "S_keytrack", "S_vel" });
+                             "S_nres", "S_ncolour", "S_nwidth", "S_pan", "S_tune", "S_keytrack", "S_vel", "S_senda", "S_sendb" });
         juce::StringArray list;
-        for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine",
+        for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine", "senda", "sendb",
                                   "ston", "stmode", "phl", "phr", "won", "width", "monof", "sdelay" })
             list.add ("L" + juce::String (ch + 1) + "_" + name);
         return sorted (list);
@@ -2797,7 +2807,7 @@ void testMasterScatterGlobal (const juce::File& outDir, const juce::File& sample
                 for (int i = 0; i < b.getNumSamples(); ++i)
                     for (int ch = 0; ch < 2; ++ch)
                         b.setSample (ch, i, ((i / 40) % 2 == 0 ? 1.0f : -1.0f) * ((i / 400) % 2 == 0 ? 1.0f : 0.5f));
-                chain.process (b, b.getNumSamples(), settings);
+                processWithSends (chain, b, b.getNumSamples(), settings);
                 return b;
             };
             const auto a = run ({}), b = run (s);
@@ -3140,7 +3150,7 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
 <Stacker SampleLayerPath1="C:\Nowhere\Missing Kick 01.wav" MixerFader1="0.76" SampleLoopMode1="1"
   SynthActive="1" AmpEnv4EndPoint="0" MixerFader4="0.76" AmpEnv4Switch="0" GlobalGate="1"
   MixerSendA4="0.5" MixerFader5="0.76" EQSwitch5="1"
-  MixerSendB4="0.4" MixerFader6="0.76" ReverbImpulsePath="C:\Nowhere\Missing IR.wav"/>
+  MixerSendB4="0.4" MixerFader6="0.76" ReverbReverse="1" GlobalLength="0.4" ReverbImpulsePath="C:\Nowhere\Missing IR.wav"/>
 )");
     const auto emptySk = folder.getChildFile ("Nothing.sk");
     emptySk.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
@@ -4106,8 +4116,9 @@ void testCalibrationImport (const juce::File& outDir)
                    && std::abs (value (*p, channelId (0, ids::clipRes)) - sc::resonanceQ (0.3f)) < 0.01f
                    && std::abs (value (*p, ids::synNoiseTone) - sc::noiseFilterHz (0.7f)) < 1.0f
                    && std::abs (value (*p, ids::pDelayTone) - sc::frequencyHz (0.8f)) < 2.0f
-                   && std::abs (value (*p, ids::pDelayMix) - 0.5f * juce::Decibels::decibelsToGain (sc::faderDb (0.6f)) * sc::delayFeedback (0.5f) * sc::delayEchoLevel) < 0.01f,
-               "calibration: channel and master fader as measured, scatter range 60 ms, noise frequency as measured (step 10); Clip Filter, delay and returns as before");
+                   && std::abs (value (*p, ids::pDelayMix) - juce::Decibels::decibelsToGain (sc::faderDb (0.6f)) * sc::delayFeedback (0.5f) * sc::delayEchoLevel) < 0.01f
+                   && std::abs (value (*p, channelId (0, ids::sendDelay)) - 0.5f) < 0.001f,
+               "calibration: channel and master fader as measured, scatter range 60 ms, noise frequency as measured (step 10); Clip Filter, delay and returns; the send of S1 is its own parameter");
     }
 
     // Pump notes: 2 = delay, 3 = impulse; 1 is the noise envelope
@@ -4345,7 +4356,7 @@ void testDelay (const juce::File& outDir)
             buffer.clear();
             if (block == 0)
                 buffer.setSample (0, 0, 1.0f), buffer.setSample (1, 0, 1.0f);
-            chain.process (buffer, 512, settings);
+            processWithSends (chain, buffer, 512, settings);
             for (int i = 0; i < 512; ++i)
                 if (block * 512 + i > 0)
                     sum += buffer.getSample (0, i), moment += (double) (block * 512 + i) * buffer.getSample (0, i);
@@ -4379,7 +4390,7 @@ void testDelay (const juce::File& outDir)
             buffer.clear();
             if (block == 0)
                 buffer.setSample (0, 0, 1.0f), buffer.setSample (1, 0, 1.0f);
-            chain.process (buffer, 512, settings);
+            processWithSends (chain, buffer, 512, settings);
             for (int ch = 0; ch < 2; ++ch)
                 all.copyFrom (ch, block * 512, buffer, ch, 0, 512);
         }
@@ -4803,6 +4814,197 @@ void testDigitize (const juce::File& outDir)
     }
 }
 
+// Sends per channel and the impulse return as in Stacker (ERGEBNIS-OFFEN-63, -64).
+void testImpulseSends (const juce::File& outDir)
+{
+    std::cout << "\n--- Sends and impulse return ---\n";
+    namespace sc = stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+    auto db = [] (double g) { return juce::Decibels::gainToDecibels (g, -200.0); };
+    check (std::abs (db (sc::sendGain (0.5)) + 11.41) < 0.01 && std::abs (db (sc::sendGain (0.25)) + 19.87) < 0.01
+               && sc::sendGain (0.0) == 0.0 && std::abs (sc::sendGain (1.0) - 1.0) < 1e-12,
+           "sends: gain (e^2x - 1) / (e^2 - 1), 0.5 = -11.41 dB, 0.25 = -19.87 dB (RT30 to RT32)");
+    check (sc::impulseStep (0.0f) == 0 && sc::impulseStep (0.24f) == 0 && sc::impulseStep (0.25f) == 1 && sc::impulseStep (0.5f) == 1
+               && sc::impulseStep (0.74f) == 1 && sc::impulseStep (0.75f) == 2 && sc::impulseStep (1.0f) == 2
+               && sc::impulseSpeed (0) == 0.5 && sc::impulseSpeed (1) == 1.0 && sc::impulseSpeed (2) == 2.0
+               && sc::impulseHighPassHz (0) == 0.0 && sc::impulseHighPassHz (1) == 252.0 && sc::impulseHighPassHz (2) == 813.0,
+           "impulse: three steps floor (2x + 0.5) for Tune (half, normal, double) and HiPass (off, 252 Hz, 813 Hz) (RH)");
+
+    //--- The voice: each layer goes to the sends with its own gains.
+    {
+        auto d = std::make_shared<SampleData>();
+        d->sampleRate = sr;
+        d->buffer.setSize (1, 4800);
+        for (int i = 0; i < 4800; ++i)
+            d->buffer.setSample (0, i, std::sin ((float) i * 0.05f) * 0.5f);
+        DrumVoice v;
+        v.prepare (sr, blockSize);
+        VoiceSetup setup;
+        auto& L = setup.layers[0];
+        L.active = true;
+        L.data = d;
+        L.gainL = L.gainR = 1.0f;
+        L.ampEnv.mode = EnvelopeMode::off;
+        L.sendDelay = 0.25f;
+        L.sendRoom = 0.5f;
+        v.start (60, setup, 1);
+        juce::AudioBuffer<float> out (2, 4096), sends (4, 4096);
+        out.clear();
+        sends.clear();
+        float peaks[numChannels] {};
+        for (int pos = 0; pos < out.getNumSamples(); pos += blockSize)
+            v.render (out, sends, pos, juce::jmin (blockSize, out.getNumSamples() - pos), peaks);
+        double err = 0.0, level = 0.0;
+        for (int i = 0; i < out.getNumSamples(); ++i)
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const double o = out.getSample (ch, i);
+                level = std::max (level, std::abs (o));
+                err = std::max ({ err, std::abs (sends.getSample (ch, i) - 0.25 * o), std::abs (sends.getSample (2 + ch, i) - 0.5 * o) });
+            }
+        check (level > 0.1 && err < 1e-6, "sends: the voice adds each layer to the delay send (x 0.25) and the room send (x 0.5), max error "
+                                               + juce::String (err, 9));
+    }
+
+    //--- The impulse return: a 44.1 kHz file with 2000 samples, left 0.5 at sample 100, right 0.25 at sample 300.
+    const auto folder = outDir.getChildFile ("impulse-sends");
+    folder.createDirectory();
+    const auto irFile = folder.getChildFile ("clicks_44k.wav");
+    {
+        juce::AudioBuffer<float> ir (2, 2000);
+        ir.clear();
+        ir.setSample (0, 100, 0.5f);
+        ir.setSample (1, 300, 0.25f);
+        DrumStaplerProcessor::writeWavFile (ir, 44100.0, irFile);
+    }
+    // Send B gets a unit impulse at sample 0; the dry signal is silent. Returns the output.
+    auto runReturn = [&] (ImpulseShape shape, int highPass, int total)
+    {
+        FxChain chain;
+        chain.prepare (sr, blockSize);
+        chain.loadImpulse (irFile, shape);
+        FxSettings s;
+        s.roomMix = 1.0f;
+        s.duck = 0.0f;
+        s.delayMix = 0.0f;
+        s.impulseHighPass = highPass;
+        juce::AudioBuffer<float> buf (2, blockSize), sends (4, blockSize);
+        // Before the file is in use the convolution has an impulse of 1 sample; then it fades over 0.05 s.
+        for (int t = 0; t < 300 && chain.currentImpulseSize() <= 1; ++t)
+        {
+            buf.clear();
+            sends.clear();
+            chain.process (buf, sends, blockSize, s);
+            juce::Thread::sleep (5);
+        }
+        for (int t = 0; t < 10; ++t)
+        {
+            buf.clear();
+            sends.clear();
+            chain.process (buf, sends, blockSize, s);
+        }
+        chain.reset();
+        juce::AudioBuffer<float> out (2, total);
+        for (int pos = 0; pos < total; pos += blockSize)
+        {
+            const int n = juce::jmin (blockSize, total - pos);
+            buf.clear();
+            sends.clear();
+            if (pos == 0)
+            {
+                sends.setSample (2, 0, 1.0f);
+                sends.setSample (3, 0, 1.0f);
+            }
+            chain.process (buf, sends, n, s);
+            for (int ch = 0; ch < 2; ++ch)
+                out.copyFrom (ch, pos, buf, ch, 0, n);
+        }
+        return std::make_pair (out, chain.currentImpulseSize());
+    };
+    auto peakAt = [] (const juce::AudioBuffer<float>& b, int ch)
+    {
+        int at = 0;
+        for (int i = 1; i < b.getNumSamples(); ++i)
+            if (std::abs (b.getSample (ch, i)) > std::abs (b.getSample (ch, at)))
+                at = i;
+        return at;
+    };
+    const int lat = sc::impulseLatencySamples;
+    {
+        const auto [out, size] = runReturn ({}, 0, 8192);
+        // The right channel comes one sample earlier (RH, RT): its click at 300 is heard at 299.
+        check (size == 2000 && peakAt (out, 0) == lat + 100 && peakAt (out, 1) == lat + 299
+                   && std::abs (out.getSample (0, lat + 100) - 0.5f) < 1e-3f && std::abs (out.getSample (1, lat + 299) - 0.25f) < 1e-3f,
+               "impulse: the file sample by sample (44.1 kHz file at 48 kHz, no rate conversion), not normalised, "
+               + juce::String (lat) + " samples after the dry signal: left " + juce::String (out.getSample (0, lat + 100), 4) + " at "
+                   + juce::String (peakAt (out, 0) - lat) + ", right " + juce::String (out.getSample (1, lat + 299), 4) + " at "
+                   + juce::String (peakAt (out, 1) - lat) + " (RH)");
+    }
+    {
+        ImpulseShape start;
+        start.start = 0.05f;   // from sample 100
+        const auto [a, sizeA] = runReturn (start, 0, 8192);
+        ImpulseShape end;
+        end.end = 0.1f;        // up to sample 200: the right click is gone
+        const auto [b, sizeB] = runReturn (end, 0, 8192);
+        check (sizeA == 1900 && peakAt (a, 0) == lat && peakAt (a, 1) == lat + 199 && std::abs (a.getSample (0, lat) - 0.5f) < 1e-3f
+                   && sizeB == 200 && b.getMagnitude (1, 0, b.getNumSamples()) < 1e-4f && peakAt (b, 0) == lat + 100,
+               "impulse: Start and End cut the file at floor (Start N) and floor (End N), the return still starts after the same delay (RH6 to RH12)");
+    }
+    {
+        ImpulseShape half, twice;
+        half.tuneStep = 0;
+        twice.tuneStep = 2;
+        const auto [a, sizeA] = runReturn (half, 0, 8192);
+        const auto [b, sizeB] = runReturn (twice, 0, 8192);
+        // Half: every sample kept, 5-point interpolation between them, 4 samples later: the click (L 0.5 at 100)
+        // lands at 204, with 0.467 x 0.5 before and 0.703 x 0.5 after it. Double: the odd samples only, so the clicks at the even samples
+        // 100 and 300 are dropped.
+        check (sizeA == 4004 && peakAt (a, 0) == lat + 204 && std::abs (a.getSample (0, lat + 204) - 0.5f) < 1e-3f
+                   && std::abs (a.getSample (0, lat + 203) - 0.2335f) < 1e-3f && std::abs (a.getSample (0, lat + 205) - 0.3515f) < 1e-3f
+                   && sizeB == 1001 && b.getMagnitude (0, b.getNumSamples()) < 1e-4f,
+               "impulse: Tune half speed = 5-point interpolation (click at " + juce::String (peakAt (a, 0) - lat)
+                   + ", level " + juce::String (a.getSample (0, peakAt (a, 0)), 3) + "), double = odd samples, no level change (RH13, RH14)");
+    }
+    {
+        // High pass: the DC sum of the return goes to 0; at the corner frequency -3 dB.
+        auto gainAt = [&] (const juce::AudioBuffer<float>& b, double hz)
+        {
+            std::complex<double> sum;
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                sum += (double) b.getSample (0, i) * std::polar (1.0, -juce::MathConstants<double>::twoPi * hz * i / sr);
+            return std::abs (sum);
+        };
+        const auto [off, s0] = runReturn ({}, 0, 48000);
+        const auto [low, s1] = runReturn ({}, 1, 48000);
+        const auto [mid, s2] = runReturn ({}, 2, 48000);
+        const double c1 = db (gainAt (low, 252.0) / gainAt (off, 252.0)), c2 = db (gainAt (mid, 813.0) / gainAt (off, 813.0));
+        const double l1 = db (gainAt (low, 100.0) / gainAt (off, 100.0));
+        check (std::abs (c1 + 3.01) < 0.1 && std::abs (c2 + 3.01) < 0.1 && std::abs (l1 + 16.1) < 0.3 && gainAt (low, 0.0) < 1e-3,
+               "impulse: HiPass is a 2nd order Butterworth: -3 dB at 252 Hz (" + juce::String (c1, 2) + ") and 813 Hz ("
+                   + juce::String (c2, 2) + "), " + juce::String (l1, 1) + " dB at 100 Hz (RH: -15.8)");
+    }
+
+    //--- Import: sends per channel, return levels, impulse settings
+    {
+        const auto sk = folder.getChildFile ("sends.sk");
+        sk.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SynthActive=\"1\" MixerSendA1=\"0.5\" MixerSendB1=\"0.25\" "
+                            "MixerSendA4=\"0\" MixerSendB4=\"1\" MixerFader6=\"0.5\" ReverbHiPass=\"1\" ReverbTune=\"0.2\" "
+                            "ReverbStartPhase=\"0.1\" ReverbEndPhase=\"0.9\"/>\n");
+        DrumStaplerProcessor p;
+        std::vector<ds::ImportNote> notes;
+        const bool ok = p.importStackerPreset (sk, notes);
+        auto value = [&p] (const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+        check (ok && std::abs (value (channelId (0, ids::sendDelay)) - 0.5f) < 1e-4f && std::abs (value (channelId (0, ids::sendRoom)) - 0.25f) < 1e-4f
+                   && value (channelId (synthChannel, ids::sendDelay)) < 1e-4f && std::abs (value (channelId (synthChannel, ids::sendRoom)) - 1.0f) < 1e-4f
+                   && std::abs (value (ids::pRoomMix) - juce::Decibels::decibelsToGain (sc::faderDb (0.5f))) < 1e-4f
+                   && (int) value (ids::pRoomHiPass) == 2 && (int) value (ids::pRoomTune) == 0
+                   && std::abs (value (ids::pRoomStart) - 0.1f) < 1e-4f && std::abs (value (ids::pRoomEnd) - 0.9f) < 1e-4f,
+               "import: the sends of each channel, Room Mix = fader 6 (without the send), HiPass, Tune, Start and End");
+    }
+}
+
 void testGate (const juce::File& outDir)
 {
     std::cout << "\n--- Gate (note-off fades all voices) ---\n";
@@ -5159,12 +5361,12 @@ void testDelayEchoCount (const juce::File& outDir)
         // A lead-in, so that the delay time has finished its glide from 0 (50 ms).
         juce::AudioBuffer<float> lead (2, 4800);
         lead.clear();
-        chain.process (lead, lead.getNumSamples(), settings);
+        processWithSends (chain, lead, lead.getNumSamples(), settings);
         juce::AudioBuffer<float> b (2, length);
         b.clear();
         b.setSample (0, 0, 1.0f);
         b.setSample (1, 0, 1.0f);
-        chain.process (b, b.getNumSamples(), settings);
+        processWithSends (chain, b, b.getNumSamples(), settings);
         return b;
     };
     ds::FxSettings s;
@@ -6557,11 +6759,11 @@ void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stack
             L.ampEnv = ampEnv;
             L.pitchEnv = pitchEnv;
             v.start (60, setup, 1);
-            juce::AudioBuffer<float> out (2, (int) sr);
+            juce::AudioBuffer<float> out (2, (int) sr), sends (4, (int) sr);
             out.clear();
             float peaks[numChannels] {};
             for (int pos = 0; pos < out.getNumSamples(); pos += blockSize)
-                v.render (out, pos, juce::jmin (blockSize, out.getNumSamples() - pos), peaks);
+                v.render (out, sends, pos, juce::jmin (blockSize, out.getNumSamples() - pos), peaks);
             return out;
         };
         LayerEnvelope amp;
@@ -7754,6 +7956,7 @@ int main (int argc, char* argv[])
     testStartMacro (outDir);
     testSynthWave (outDir);
     testGate (outDir);
+    testImpulseSends (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

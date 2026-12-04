@@ -105,7 +105,8 @@ void DrumVoice::prepare (double newSampleRate, int maxBlockSize)
     synthLayer.fx.prepare (spec);
     synthLayer.noiseFilter.prepare (spec);
     synthLayer.filter.prepare (spec);
-    scratch.setSize (2, maxBlockSize);
+    scratch.setSize (6, maxBlockSize);
+    layerScratch.setSize (2, maxBlockSize);
     kill();
 }
 
@@ -228,15 +229,29 @@ void DrumVoice::kill()
     synthLayer.running = false;
 }
 
-void DrumVoice::render (juce::AudioBuffer<float>& out, int startSample, int numSamples, float* channelPeaks)
+void DrumVoice::render (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>& sends, int startSample, int numSamples,
+                        float* channelPeaks)
 {
     if (! active || numSamples <= 0)
         return;
 
     jassert (numSamples <= scratch.getNumSamples());
     scratch.clear (0, numSamples);
-    auto* left = scratch.getWritePointer (0);
-    auto* right = scratch.getWritePointer (1);
+    bool anySend = false;
+
+    // Each layer goes to the mix and, with its send gains, to the delay and room sends.
+    auto mixLayer = [&] (float sendDelay, float sendRoom)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            scratch.addFrom (ch, 0, layerScratch, ch, 0, numSamples);
+            if (sendDelay > 0.0f)
+                scratch.addFrom (2 + ch, 0, layerScratch, ch, 0, numSamples, sendDelay);
+            if (sendRoom > 0.0f)
+                scratch.addFrom (4 + ch, 0, layerScratch, ch, 0, numSamples, sendRoom);
+        }
+        anySend |= sendDelay > 0.0f || sendRoom > 0.0f;
+    };
 
     bool anyRunning = false;
     const float fadeNow = fading ? fadeGain : 1.0f;
@@ -246,7 +261,9 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, int startSample, int numS
         if (s.running)
         {
             float peak = 0.0f;
-            anyRunning |= renderSampleLayer (s, left, right, numSamples, peak);
+            layerScratch.clear (0, numSamples);
+            anyRunning |= renderSampleLayer (s, layerScratch.getWritePointer (0), layerScratch.getWritePointer (1), numSamples, peak);
+            mixLayer (s.setup.sendDelay, s.setup.sendRoom);
             channelPeaks[i] = juce::jmax (channelPeaks[i], peak * fadeNow);
         }
     }
@@ -254,18 +271,27 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, int startSample, int numS
     if (synthLayer.running)
     {
         float peak = 0.0f;
-        anyRunning |= renderSynthLayer (synthLayer, left, right, numSamples, peak);
+        layerScratch.clear (0, numSamples);
+        anyRunning |= renderSynthLayer (synthLayer, layerScratch.getWritePointer (0), layerScratch.getWritePointer (1), numSamples, peak);
+        mixLayer (synthLayer.setup.sendDelay, synthLayer.setup.sendRoom);
         channelPeaks[synthChannel] = juce::jmax (channelPeaks[synthChannel], peak * fadeNow);
     }
 
+    const int used = anySend ? 6 : 2;
     if (fading)
     {
-        for (int i = 0; i < numSamples; ++i)
+        float g = fadeGain;
+        for (int ch = 0; ch < used; ++ch)
         {
-            left[i] *= fadeGain;
-            right[i] *= fadeGain;
-            fadeGain = juce::jmax (0.0f, fadeGain - fadeStep);
+            auto* d = scratch.getWritePointer (ch);
+            g = fadeGain;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                d[i] *= g;
+                g = juce::jmax (0.0f, g - fadeStep);
+            }
         }
+        fadeGain = g;
         if (fadeGain <= 0.0f)
             anyRunning = false;
     }
@@ -281,6 +307,9 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, int startSample, int numS
         out.addFrom (0, startSample, scratch, 0, 0, numSamples, 0.5f);
         out.addFrom (0, startSample, scratch, 1, 0, numSamples, 0.5f);
     }
+    if (anySend && sends.getNumChannels() >= 4)
+        for (int ch = 0; ch < 4; ++ch)
+            sends.addFrom (ch, startSample, scratch, 2 + ch, 0, numSamples);
 
     if (! anyRunning)
         kill();

@@ -24,6 +24,8 @@ juce::StringArray modShiftSourceNames() { return { "Freq", "Note" }; }
 juce::StringArray flangerNoteNames()  { return { "1/128", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "3 bars", "4 bars" }; }
 
 juce::StringArray delayModeNames() { return { "Fade", "Count" }; }
+juce::StringArray impulseHighPassNames() { return { "Off", "252 Hz", "813 Hz" }; }
+juce::StringArray impulseTuneNames() { return { "Half", "Normal", "Double" }; }
 
 juce::StringArray delaySyncNames()
 {
@@ -53,6 +55,20 @@ namespace
             juce::AudioParameterFloatAttributes().withLabel (label)));
     }
 
+    // A send: the control position of Stacker, shown as its gain in dB.
+    void addSend (juce::AudioProcessorValueTreeState::ParameterLayout& layout,
+                  const juce::String& id, const juce::String& name)
+    {
+        auto toText = [] (float x, int)
+        {
+            const double g = stacker::sendGain ((double) x);
+            return g <= 1.0e-6 ? juce::String ("-inf dB") : juce::String (juce::Decibels::gainToDecibels (g), 1) + " dB";
+        };
+        layout.add (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { id, 1 }, name, Range (0.0f, 1.0f, 0.0f), 1.0f,
+            juce::AudioParameterFloatAttributes().withStringFromValueFunction (toText)));
+    }
+
     void addBool (juce::AudioProcessorValueTreeState::ParameterLayout& layout,
                   const juce::String& id, const juce::String& name, bool def)
     {
@@ -76,6 +92,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         const auto n = ch == synthChannel ? juce::String ("Synth ") : "Layer " + juce::String (ch + 1) + " ";
         addBool  (layout, channelId (ch, ids::mute),     n + "Mute", false);
         addBool  (layout, channelId (ch, ids::solo),     n + "Solo", false);
+        addSend  (layout, channelId (ch, ids::sendDelay), n + "Delay Send");
+        addSend  (layout, channelId (ch, ids::sendRoom),  n + "Room Send");
         addBool  (layout, channelId (ch, ids::filterOn), n + "Filter On", false);
         addFloat (layout, channelId (ch, ids::lowCut),   n + "Low Cut", skewed (20.0f, 20000.0f, 500.0f), 20.0f, "Hz");
         addFloat (layout, channelId (ch, ids::lowRes),   n + "Low Cut Res", skewed (0.3f, 10.0f, 1.0f), 0.707f);
@@ -220,7 +238,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat  (layout, ids::pDuckRel,   "Pump Release", skewed (10.0f, 1000.0f, 150.0f), 150.0f, "ms");
     addFloat  (layout, ids::pRoomSize,  "Room Size", Range (0.0f, 1.0f, 0.01f), 0.3f);
     addFloat  (layout, ids::pRoomDamp,  "Room Damping", Range (0.0f, 1.0f, 0.01f), 0.5f);
-    addFloat  (layout, ids::pRoomMix,   "Room Mix", Range (0.0f, 1.0f, 0.01f), 0.0f);
+    // Room Mix is the level of the return (Stacker: fader of channel 6; above 0 dB it is limited to 1).
+    addFloat  (layout, ids::pRoomMix,   "Room Mix", Range (0.0f, 1.0f, 0.0f), 0.0f);
+    addChoice (layout, ids::pRoomHiPass, "Room High Pass", impulseHighPassNames(), 0);
+    addChoice (layout, ids::pRoomTune,   "Room Tune", impulseTuneNames(), 1);
+    addFloat  (layout, ids::pRoomStart,  "Room Start", Range (0.0f, 1.0f, 0.0f), 0.0f);
+    addFloat  (layout, ids::pRoomEnd,    "Room End", Range (0.0f, 1.0f, 0.0f), 1.0f);
 
     for (int m = 0; m < 4; ++m)
         addFloat (layout, macroId (m), "Macro " + juce::String (m + 1), Range (0.0f, 1.0f, 0.001f), 0.0f);

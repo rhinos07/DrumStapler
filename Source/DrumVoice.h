@@ -40,6 +40,7 @@ struct SampleLayerSetup
     bool active = false;
     SampleDataPtr data;
     float gainL = 0.0f, gainR = 0.0f;   // includes level, velocity, pan and scatter
+    float sendDelay = 0.0f, sendRoom = 0.0f;   // gains of the sends (after the fader)
     double rate = 1.0;                  // file samples per host sample
     double startPos = 0.0;              // in file samples
     int delaySamples = 0;               // host samples before the layer starts
@@ -59,6 +60,7 @@ struct SynthLayerSetup
 {
     bool active = false;
     float gainL = 0.0f, gainR = 0.0f;
+    float sendDelay = 0.0f, sendRoom = 0.0f;   // gains of the sends (after the fader)
     float waveHarmonics = 1.0f;         // number of odd harmonics H (1 = sine); see stacker::synthWaveHarmonics
     bool waveSquare = false;            // square series 1/h, else triangle series (-1)^k/h^2
     float startFreq = 220.0f, endFreq = 50.0f;
@@ -106,7 +108,9 @@ public:
 
     // Adds the voice output to the buffer (stereo).
     // 'channelPeaks' receives the maximum absolute level of each channel (for the meters).
-    void render (juce::AudioBuffer<float>& out, int startSample, int numSamples, float* channelPeaks);
+    // Adds the voice to 'out' and its sends to 'sends' (channels 0, 1: delay; 2, 3: room).
+    void render (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>& sends, int startSample, int numSamples,
+                 float* channelPeaks);
 
 private:
     struct SampleLayerState
@@ -171,6 +175,7 @@ private:
 
     std::array<SampleLayerState, numSampleLayers> sampleLayers;
     SynthLayerState synthLayer;
-    juce::AudioBuffer<float> scratch;   // per-voice mix before fade
+    juce::AudioBuffer<float> scratch;   // per-voice mix before fade: 0, 1 = out; 2, 3 = delay send; 4, 5 = room send
+    juce::AudioBuffer<float> layerScratch;   // one layer before it goes to the mix and the sends
 };
 } // namespace ds

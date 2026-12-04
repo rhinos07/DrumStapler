@@ -680,4 +680,21 @@ inline int modShiftModeIndex (float x) { return std::clamp ((int) std::lround (2
 // control, 0 = this note. The small offset keeps 60 for the stored default 0.47244096 (127 x = 60.0000016).
 inline int modShiftNote (float x) { return std::clamp ((int) std::floor (127.0 * (double) clamp01 (x) + 1.0e-6), 0, 127); }
 
+// Sends of the channels to the delay (A) and impulse (B) returns. VERIFIED (RT30, RT31, RT32): gain
+// (e^(2x) - 1) / (e^2 - 1), the same for both sends and on every echo; 0.5 gives -11.41 dB.
+inline double sendGain (double x) { return std::expm1 (2.0 * std::clamp (x, 0.0, 1.0)) / std::expm1 (2.0); }
+
+// Impulse return. VERIFIED (ERGEBNIS-OFFEN-63, -64, RT, RH): the impulse response is the file played sample by
+// sample at the host rate, without sample rate conversion and without normalising; return = send x file.
+// 'ReverbTune' and 'ReverbHiPass' have three steps, step = floor (2x + 0.5).
+inline int impulseStep (float x) { return std::clamp ((int) std::floor (2.0 * (double) clamp01 (x) + 0.5), 0, 2); }
+// Tune: half, normal or double speed of the impulse response (RH13, RH14).
+inline double impulseSpeed (int step) { return step <= 0 ? 0.5 : (step >= 2 ? 2.0 : 1.0); }
+// High pass on the return (RH1 to RH5): off, or a 2nd order Butterworth at 252 or 813 Hz. 0 = off.
+inline double impulseHighPassHz (int step) { return step <= 0 ? 0.0 : (step == 1 ? 252.0 : 813.0); }
+// The return starts 256 samples after the dry signal (RT, RH, 48 kHz, block 512: the file starts 736 samples after
+// the note, the click of the test signal is at sample 480). ESTIMATE: the same number of samples at every rate and
+// block size.
+constexpr int impulseLatencySamples = 256;
+
 } // namespace ds::stacker

@@ -212,6 +212,8 @@ private:
     ds::FxChain fx;
     double currentSampleRate = 44100.0;
     int preparedBlockSize = 512;
+    juce::AudioBuffer<float> sendBuffer { 4, 512 };   // sends of all voices: 0, 1 = delay; 2, 3 = room
+    ds::ImpulseShape impulseShapeFromParams() const;
     std::atomic<double> currentBpm { 120.0 };   // tempo of the host; 120 without one
     std::atomic<int> pendingAudition { 0 };
 

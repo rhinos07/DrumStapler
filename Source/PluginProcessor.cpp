@@ -207,6 +207,7 @@ void DrumStaplerProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     sampleClock = 0;
     for (auto& v : voices)
         v.prepare (sampleRate, samplesPerBlock);
+    sendBuffer.setSize (4, preparedBlockSize);
     fx.prepare (sampleRate, samplesPerBlock);
     updateEchoHistory();
 }
@@ -273,9 +274,18 @@ SampleDataPtr DrumStaplerProcessor::getLayerSample (int layer) const
     return slots[(size_t) layer].data;
 }
 
+ImpulseShape DrumStaplerProcessor::impulseShapeFromParams() const
+{
+    ImpulseShape shape;
+    shape.tuneStep = (int) param (ids::pRoomTune);
+    shape.start = param (ids::pRoomStart);
+    shape.end = param (ids::pRoomEnd);
+    return shape;
+}
+
 bool DrumStaplerProcessor::loadImpulse (const juce::File& file)
 {
-    const bool ok = fx.loadImpulse (file);
+    const bool ok = fx.loadImpulse (file, impulseShapeFromParams());
     impulseFile = ok ? file : juce::File();
     sendChangeMessage();
     return ok;
@@ -352,6 +362,7 @@ void DrumStaplerProcessor::setStackerFolder (const juce::File& folder)
 void DrumStaplerProcessor::timerCallback()
 {
     updateEchoHistory();
+    fx.setImpulseShape (impulseShapeFromParams());
 
     // Release samples that no voice uses any more.
     const juce::ScopedLock gl (graveyardLock);
@@ -516,6 +527,8 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         const float gain = juce::Decibels::decibelsToGain (param (layerId (i, ids::gain)), -60.0f)
                            * velGain * scatterGain();
         panGains (param (layerId (i, ids::pan)), gain, L.gainL, L.gainR);
+        L.sendDelay = (float) stacker::sendGain (param (channelId (i, ids::sendDelay)));
+        L.sendRoom = (float) stacker::sendGain (param (channelId (i, ids::sendRoom)));
 
         const float semis = mod.semitones (i, param (layerId (i, ids::tune))) + (param (layerId (i, ids::fine)) + scatterCents()) / 100.0f + keySemis (i);
         L.rate = (L.data->sampleRate / sr) * std::pow (2.0, (double) semis / 12.0);
@@ -555,6 +568,8 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         const float velGain = 1.0f - velSens * (1.0f - velCurve);
         const float gain = juce::Decibels::decibelsToGain (param (ids::synGain), -60.0f) * velGain * scatterGain();
         panGains (param (ids::synPan), gain, S.gainL, S.gainR);
+        S.sendDelay = (float) stacker::sendGain (param (channelId (synthChannel, ids::sendDelay)));
+        S.sendRoom = (float) stacker::sendGain (param (channelId (synthChannel, ids::sendRoom)));
 
         const float pitchFactor = std::pow (2.0f, (mod.semitones (synthChannel, param (ids::synTune)) + keySemis (synthChannel) + scatterCents() / 100.0f) / 12.0f);
         S.waveHarmonics = (float) stacker::modulatedSynthWaveHarmonics (param (ids::synWave), mod.get (synthChannel, ModTarget::synthWave));
@@ -655,7 +670,7 @@ void DrumStaplerProcessor::renderVoices (juce::AudioBuffer<float>& buffer, int s
     {
         const int n = juce::jmin (num, preparedBlockSize);
         for (auto& v : voices)
-            v.render (buffer, start, n, blockPeaks.data());
+            v.render (buffer, sendBuffer, start, n, blockPeaks.data());
         start += n;
         num -= n;
     }
@@ -711,6 +726,7 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     s.roomSize = param (ids::pRoomSize);
     s.roomDamp = param (ids::pRoomDamp);
     s.roomMix = param (ids::pRoomMix);
+    s.impulseHighPass = (int) param (ids::pRoomHiPass);
     s.outputDb = param (ids::outGain);
     return s;
 }
@@ -720,6 +736,9 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
+    if (sendBuffer.getNumSamples() < numSamples)
+        sendBuffer.setSize (4, numSamples, false, false, true);
+    sendBuffer.clear (0, numSamples);
 
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
@@ -756,7 +775,7 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     if (cursor < numSamples)
         renderVoices (buffer, cursor, numSamples - cursor);
 
-    fx.process (buffer, numSamples, readFxSettings());
+    fx.process (buffer, sendBuffer, numSamples, readFxSettings());
     updateMetersAndScope (buffer, numSamples);
     midi.clear();
 }
@@ -1043,11 +1062,14 @@ juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::Mem
     // The convolution loads the impulse on a background thread. Wait until it is in use.
     if (proc.fx.hasImpulse())
     {
-        for (int tries = 0; tries < 200 && proc.fx.currentImpulseSize() == 0; ++tries)
+        // Until the file is in use the convolution has an impulse of 1 sample; then it fades over 0.05 s.
+        for (int tries = 0; tries < 200 && proc.fx.currentImpulseSize() <= 1; ++tries)
         {
             juce::Thread::sleep (10);
             proc.processBlock (block, midi);
         }
+        for (int fade = 0; fade < 10; ++fade)
+            proc.processBlock (block, midi);
         proc.fx.reset();
     }
 

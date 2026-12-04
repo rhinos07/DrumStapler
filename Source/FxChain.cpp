@@ -1,4 +1,6 @@
 #include "FxChain.h"
+#include <juce_audio_formats/juce_audio_formats.h>
+#include "StackerCalibration.h"
 
 namespace ds
 {
@@ -29,6 +31,12 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
 
     reverb.setSampleRate (sampleRate);
     convolution.prepare (spec);
+    impulseHighPass.prepare (spec);
+    impulseHighPassStep = -1;
+    impulseDelay.setSize (2, stacker::impulseLatencySamples);
+    // The impulse is played at the host rate: load it again for a new rate.
+    if (impulseLoaded.load() && ! juce::exactlyEqual (impulseRate, sampleRate))
+        loadImpulseShape();
 
     lastLow = lastMid = lastHigh = 1000.0f;   // forces coefficient update
     lastMidFreq = -1.0f;
@@ -51,23 +59,105 @@ void FxChain::reset()
     duckEnv = 0.0f;
     reverb.reset();
     convolution.reset();
+    impulseHighPass.reset();
+    impulseDelay.clear();
+    impulseDelayPos = 0;
     delayLineSilent = true;
 }
 
-bool FxChain::loadImpulse (const juce::File& file)
+bool FxChain::loadImpulse (const juce::File& file, ImpulseShape shape)
 {
+    impulseShape = shape;
     if (file == juce::File() || ! file.existsAsFile())
     {
         impulseLoaded = false;
+        impulseSource.setSize (0, 0);
         return false;
     }
 
-    // Size 0 means: use the full impulse length.
-    convolution.loadImpulseResponse (file, juce::dsp::Convolution::Stereo::yes,
-                                     juce::dsp::Convolution::Trim::yes, 0,
-                                     juce::dsp::Convolution::Normalise::yes);
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+    {
+        impulseLoaded = false;
+        impulseSource.setSize (0, 0);
+        return false;
+    }
+    const int channels = juce::jlimit (1, 2, (int) reader->numChannels);
+    const int length = (int) juce::jmin ((juce::int64) (60 * 192000), reader->lengthInSamples);
+    impulseSource.setSize (channels, length);
+    reader->read (&impulseSource, 0, length, 0, true, channels > 1);
+    loadImpulseShape();
     impulseLoaded = true;
     return true;
+}
+
+void FxChain::setImpulseShape (ImpulseShape shape)
+{
+    if (shape == impulseShape)
+        return;
+    impulseShape = shape;
+    if (impulseLoaded.load())
+        loadImpulseShape();
+}
+
+void FxChain::loadImpulseShape()
+{
+    // VERIFIED (RH6 to RH12): the part from floor (start N) to floor (end N) of the file (N = its samples), at full
+    // level from there on. The file is played sample by sample at the host rate, without rate conversion.
+    // Tune, fitted from RH13 and RH14 (single click, 48 kHz; rest -31 dB at half speed, -15 to -17 dB at double speed,
+    // about Stacker's own fluctuation): half speed keeps every sample and puts between h[i] and h[i+1] a 5-point
+    // interpolation (coefficients below, sum 1, measured, not a known formula) and starts 4 samples later, so the
+    // taps that reach ahead are heard before the first sample; double speed takes the odd samples
+    // h[2j - 1], so it starts one sample later. No level change. The right channel comes one sample earlier than the
+    // left in every measurement (RH, RT), so its first sample is dropped.
+    constexpr float halfTaps[5] { 0.025f, -0.155f, 0.703f, 0.467f, -0.040f };   // h[i-2] .. h[i+2]
+    const int n = impulseSource.getNumSamples();
+    const int first = juce::jlimit (0, n, (int) std::floor ((double) juce::jlimit (0.0f, 1.0f, impulseShape.start) * n));
+    const int last = juce::jlimit (first, n, (int) std::floor ((double) juce::jlimit (0.0f, 1.0f, impulseShape.end) * n));
+    const int length = last - first;
+    const int step = impulseShape.tuneStep;
+    const int outLength = step <= 0 ? 2 * length + 4 : (step >= 2 ? (length + 2) / 2 : length);
+    const int channels = juce::jmax (1, impulseSource.getNumChannels());
+    juce::AudioBuffer<float> part (channels, juce::jmax (1, outLength));
+    part.clear();
+    for (int ch = 0; ch < impulseSource.getNumChannels() && length > 0; ++ch)
+    {
+        const float* src = impulseSource.getReadPointer (ch, first);
+        auto at = [&] (int i) { return i >= 0 && i < length ? src[i] : 0.0f; };
+        float* dst = part.getWritePointer (ch);
+        if (step <= 0)
+        {
+            for (int i = -2; i < length; ++i)
+            {
+                dst[4 + 2 * i] = at (i);
+                float v = 0.0f;
+                for (int k = 0; k < 5; ++k)
+                    v += halfTaps[k] * at (i - 2 + k);
+                dst[5 + 2 * i] = v;
+            }
+        }
+        else if (step >= 2)
+        {
+            for (int j = 0; j < outLength; ++j)
+                dst[j] = at (2 * j - 1);
+        }
+        else
+        {
+            std::copy (src, src + length, dst);
+        }
+        if (ch == 1)
+        {
+            std::copy (dst + 1, dst + part.getNumSamples(), dst);
+            dst[part.getNumSamples() - 1] = 0.0f;
+        }
+    }
+
+    impulseRate = sampleRate;
+    const auto stereo = part.getNumChannels() > 1 ? juce::dsp::Convolution::Stereo::yes : juce::dsp::Convolution::Stereo::no;
+    convolution.loadImpulseResponse (std::move (part), sampleRate, stereo,
+                                     juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
 }
 
 void FxChain::updateEq (const FxSettings& s)
@@ -95,21 +185,26 @@ void FxChain::updateEq (const FxSettings& s)
     }
 }
 
-void FxChain::process (juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& s)
+void FxChain::process (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>& sends, int numSamples,
+                       const FxSettings& s)
 {
     if (buffer.getNumChannels() < 2 || numSamples <= 0)
         return;
+    jassert (sends.getNumChannels() >= 4 && sends.getNumSamples() >= numSamples);
 
     // Internal buffers have the prepared block size. Larger host blocks are split.
     for (int start = 0; start < numSamples; start += maxBlock)
     {
         const int n = juce::jmin (maxBlock, numSamples - start);
         juce::AudioBuffer<float> view (buffer.getArrayOfWritePointers(), 2, start, n);
-        processChunk (view, n, s);
+        const float* sendPtrs[4];
+        for (int ch = 0; ch < 4; ++ch)
+            sendPtrs[ch] = sends.getReadPointer (ch, start);
+        processChunk (view, sendPtrs, n, s);
     }
 }
 
-void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& s)
+void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const* sends, int numSamples, const FxSettings& s)
 {
     auto* left = buffer.getWritePointer (0);
     auto* right = buffer.getWritePointer (1);
@@ -195,14 +290,40 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
         float* dlR = delayLine.getWritePointer (1);
         float* dlW = delayLine.getWritePointer (2);
 
-        // Room input is the dry signal; the room runs in its own buffer.
+        // Room input is send B; the room runs in its own buffer.
         if (useRoom && impulseLoaded.load())
         {
+            // VERIFIED (RH): the return starts stacker::impulseLatencySamples after the dry signal.
+            const int latency = impulseDelay.getNumSamples();
             for (int ch = 0; ch < 2; ++ch)
-                dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+            {
+                const float* in = sends[2 + ch];
+                float* d = dryBuffer.getWritePointer (ch);
+                float* line = impulseDelay.getWritePointer (ch);
+                int pos = impulseDelayPos;
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    d[i] = line[pos];
+                    line[pos] = in[i];
+                    if (++pos == latency)
+                        pos = 0;
+                }
+            }
+            impulseDelayPos = (impulseDelayPos + numSamples) % juce::jmax (1, latency);
             juce::dsp::AudioBlock<float> roomBlock (dryBuffer.getArrayOfWritePointers(), 2, (size_t) numSamples);
             juce::dsp::ProcessContextReplacing<float> roomCtx (roomBlock);
             convolution.process (roomCtx);
+            // VERIFIED (RH1 to RH5): 'ReverbHiPass' is a 2nd order Butterworth high pass on the return.
+            if (s.impulseHighPass != impulseHighPassStep)
+            {
+                impulseHighPassStep = s.impulseHighPass;
+                const double hz = stacker::impulseHighPassHz (impulseHighPassStep);
+                if (hz > 0.0)
+                    *impulseHighPass.state = *juce::dsp::IIR::Coefficients<float>::makeHighPass (sampleRate, (float) hz, 0.70710678f);
+                impulseHighPass.reset();
+            }
+            if (stacker::impulseHighPassHz (impulseHighPassStep) > 0.0)
+                impulseHighPass.process (roomCtx);
         }
         else if (useRoom)
         {
@@ -214,16 +335,17 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, int numSamples, co
             rp.width = 1.0f;
             reverb.setParameters (rp);
             for (int ch = 0; ch < 2; ++ch)
-                dryBuffer.copyFrom (ch, 0, buffer, ch, 0, numSamples);
+                dryBuffer.copyFrom (ch, 0, sends[2 + ch], numSamples);
             reverb.processStereo (dryBuffer.getWritePointer (0), dryBuffer.getWritePointer (1), numSamples);
         }
 
         for (int i = 0; i < numSamples; ++i)
         {
-            const float inL = left[i], inR = right[i];
+            // The delay gets send A.
+            const float inL = sends[0][i], inR = sends[1][i];
 
-            // Envelope follower for ducking
-            const float level = juce::jmax (std::abs (inL), std::abs (inR));
+            // Envelope follower for ducking (the dry signal)
+            const float level = juce::jmax (std::abs (left[i]), std::abs (right[i]));
             const float coef = level > duckEnv ? duckAtkCoef : duckRelCoef;
             duckEnv = level + coef * (duckEnv - level);
             const float duckGain = 1.0f - s.duck * juce::jmin (1.0f, duckEnv * 2.0f);
