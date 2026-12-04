@@ -6,6 +6,13 @@
 
 namespace ds::ui
 {
+// Envelopes of MOD ENV: mod envelope 1..4, then the pumps of the delay and room return.
+constexpr int numEnvelopePageSlots = numModEnvelopes + numReturns;
+inline juce::String envelopeSlotName (int slot)
+{
+    return slot < numModEnvelopes ? juce::String (slot + 1) : slot == numModEnvelopes ? juce::String ("Delay Pump") : juce::String ("Room Pump");
+}
+
 // Graph of one multi-point envelope.
 //   Drag a point: level and position. The first point stays at the start.
 //   Drag a line: curve of that segment.
@@ -77,9 +84,10 @@ public:
     void resized() override;
     void refresh();
 
-    // modEnvelope 0..3: mod envelope 1..4 (the channel is then not used); -1: the envelope of the channel.
+    // modEnvelope 0..3: mod envelope 1..4, 4 and 5: pump of the delay and room return (the channel is then not
+    // used); -1: the envelope of the channel.
     void select (int channel, bool pitchEnvelope, bool noiseEnvelope = false, int modEnvelope = -1);
-    std::function<void (int)> onModEnvelopeChosen;      // a click on 1..4 (0..3)
+    std::function<void (int)> onModEnvelopeChosen;      // a click on 1..4 (0..3) or a pump (4, 5)
     int getChannel() const noexcept { return channel; }
     bool isPitch() const noexcept { return pitch; }
     bool isNoise() const noexcept { return noise; }
@@ -110,14 +118,21 @@ private:
     bool lengthIsDivision = false;
     // NOISE and MOD ENV: a length as note value, modes SHAPE and OFF, levels 0..1.
     bool isDivisionEnvelope() const noexcept { return noise || modEnvelope >= 0; }
-    NoiseEnvelope& divisionEnvelope (EnvelopeSet& set) const { return modEnvelope >= 0 ? set.mod[(size_t) modEnvelope] : set.noise; }
-    const NoiseEnvelope& divisionEnvelope (const EnvelopeSet& set) const { return modEnvelope >= 0 ? set.mod[(size_t) modEnvelope] : set.noise; }
+    bool isPump() const noexcept { return modEnvelope >= numModEnvelopes; }
+    NoiseEnvelope& divisionEnvelope (EnvelopeSet& set) const
+    {
+        return isPump() ? set.pump[(size_t) (modEnvelope - numModEnvelopes)] : modEnvelope >= 0 ? set.mod[(size_t) modEnvelope] : set.noise;
+    }
+    const NoiseEnvelope& divisionEnvelope (const EnvelopeSet& set) const
+    {
+        return isPump() ? set.pump[(size_t) (modEnvelope - numModEnvelopes)] : modEnvelope >= 0 ? set.mod[(size_t) modEnvelope] : set.noise;
+    }
     EnvelopeMode shownMode = EnvelopeMode::simple;
 
     std::vector<SimpleControl> simpleControls;
     juce::TextButton resetButton { "RESET" };
     juce::OwnedArray<juce::TextButton> modeButtons;     // in the order of EnvelopeMode
-    juce::OwnedArray<juce::TextButton> modEnvButtons;   // 1..4 in MOD ENV
+    juce::OwnedArray<juce::TextButton> modEnvButtons;   // 1..4, Delay Pump, Room Pump in MOD ENV
     juce::Slider lengthSlider { juce::Slider::LinearBar, juce::Slider::TextBoxAbove };
     juce::Label hintLabel, offLabel;
     EnvelopeGraph graph;

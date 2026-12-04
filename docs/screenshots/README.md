@@ -14,6 +14,7 @@ example import with a missing file, so the import status shows notes. They conta
 | Synth **NOISE** envelope | ![SY NOISE](synth-noise.png) |
 | **MOD ENV** 1 with its assignment (S3 High Cut) | ![MOD ENV](mod-env.png) |
 | **MASTER**: drive, EQ, compressor, delay and room | ![MASTER](master.png) |
+| **MASTER FX**: filter, EQ and pump of the returns, the room pump in **MOD ENV** | ![MASTER FX](master-returns.png) |
 | **SCATTER** and **HUMANIZE** | ![SCATTER](scatter.png) |
 | **GLOBAL**: filters of all channels, choke, key track | ![GLOBAL](global.png) |
 | The page *Coming from Stacker* (**?**) | ![Help](help.png) |

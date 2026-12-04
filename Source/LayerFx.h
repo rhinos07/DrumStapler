@@ -22,6 +22,12 @@ struct EqBandSetup
     float freq = 1000.0f;
     float gainDb = 0.0f;
     float q = 1.0f;
+
+    bool operator== (const EqBandSetup& o) const noexcept
+    {
+        return mode == o.mode && juce::exactlyEqual (freq, o.freq) && juce::exactlyEqual (gainDb, o.gainDb) && juce::exactlyEqual (q, o.q);
+    }
+    bool operator!= (const EqBandSetup& o) const noexcept { return ! (*this == o); }
 };
 
 // Settings of the insert effects, latched at note-on.

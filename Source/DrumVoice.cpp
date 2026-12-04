@@ -77,6 +77,27 @@ void ChannelFilter::start (const ChannelFilterSetup& setup, double sampleRate)
     }
 }
 
+void ChannelFilter::update (const ChannelFilterSetup& setup, double sampleRate)
+{
+    const int newStages = setup.stages == 4 ? 4 : setup.stages == 2 ? 2 : 1;
+    if (setup.on != active || newStages != stages)
+    {
+        start (setup, sampleRate);
+        return;
+    }
+    if (! active)
+        return;
+    const float limit = (float) (sampleRate * 0.45);
+    const float butterworth = 1.0f / juce::MathConstants<float>::sqrt2;
+    for (int i = 0; i < stages; ++i)
+    {
+        highPass[(size_t) i].setCutoffFrequency (juce::jlimit (20.0f, limit, setup.lowCut));
+        highPass[(size_t) i].setResonance (stages == 1 ? setup.lowRes : butterworth);
+        lowPass[(size_t) i].setCutoffFrequency (juce::jlimit (20.0f, limit, setup.highCut));
+        lowPass[(size_t) i].setResonance (stages == 1 ? setup.highRes : butterworth);
+    }
+}
+
 void ChannelFilter::setCutoffs (float lowCut, float highCut, double sampleRate) noexcept
 {
     if (! active)

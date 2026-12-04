@@ -594,6 +594,68 @@ void MasterPage::resized()
 }
 
 //==============================================================================
+ReturnsPage::Row::Row (DrumStaplerProcessor& p, int r)
+    : filter (p, returnName (r).toUpperCase() + " FILTER", masterColour, 5, returnId (r, ids::filterOn)),
+      eq (p, returnName (r).toUpperCase() + " EQ", masterColour, 4, returnId (r, ids::eqOn)),
+      pump (p, r == 0 ? "DELAY PUMP" : "ROOM PUMP", masterColour, 2)
+{
+    filter.addKnob (returnId (r, ids::lowCut), "Low Cut");
+    filter.addKnob (returnId (r, ids::lowRes), "Low Rez");
+    filter.addKnob (returnId (r, ids::highCut), "High Cut");
+    filter.addKnob (returnId (r, ids::highRes), "High Rez");
+    filter.addChoice (returnId (r, ids::filterSlope), "Slope", filterSlopeNames());
+
+    eq.addChoice (returnId (r, ids::eq1Mode), "Type", eqModeNames());
+    eq.addKnob (returnId (r, ids::eq1Freq), "Freq");
+    eq.addKnob (returnId (r, ids::eq1Gain), "Gain");
+    eq.addKnob (returnId (r, ids::eq1Q), "Q");
+
+    pump.addKnob (returnId (r, ids::pumpDepth), "Depth")
+        .setTooltip ("Pump: the return follows its envelope (MOD ENV). 0 = no pump, 1 = the full envelope");
+    pump.addToggle (returnId (r, ids::pumpLoop), "Loop");
+    shapeButton.setComponentID (r == 0 ? "returns-pump-delay" : "returns-pump-room");
+    shapeButton.setTooltip ("Show the envelope of this pump in MOD ENV");
+}
+
+ReturnsPage::ReturnsPage (DrumStaplerProcessor& p)
+{
+    for (int r = 0; r < 2; ++r)
+    {
+        rows[(size_t) r] = std::make_unique<Row> (p, r);
+        auto& row = *rows[(size_t) r];
+        for (auto* c : { (juce::Component*) &row.filter, (juce::Component*) &row.eq, (juce::Component*) &row.pump,
+                         (juce::Component*) &row.shapeButton })
+            addAndMakeVisible (c);
+        row.shapeButton.onClick = [this, r]
+        {
+            if (onEditPump != nullptr)
+                onEditPump (r);
+        };
+    }
+}
+
+void ReturnsPage::resized()
+{
+    auto area = getLocalBounds().reduced (10, 6);
+    const int rowHeight = (area.getHeight() - sectionGap) / 2;
+    for (auto& rowPtr : rows)
+    {
+        auto& row = *rowPtr;
+        auto line = area.removeFromTop (rowHeight);
+        area.removeFromTop (sectionGap);
+        // 5 + 4 + 2 columns
+        const int unit = (line.getWidth() - 2 * sectionGap) / 11;
+        row.filter.setBounds (line.removeFromLeft (5 * unit));
+        line.removeFromLeft (sectionGap);
+        row.eq.setBounds (line.removeFromLeft (4 * unit));
+        line.removeFromLeft (sectionGap);
+        row.pump.setBounds (line);
+        // In the title row, on the right
+        row.shapeButton.setBounds (row.pump.getRight() - 8 - 92, row.pump.getY() + 4, 92, 22);
+    }
+}
+
+//==============================================================================
 ScatterPage::ScatterPage (DrumStaplerProcessor& p)
     : offsets (p, "SCATTER", textColour, 4),
       humanize (p, "HUMANIZE", masterColour, 4)

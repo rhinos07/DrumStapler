@@ -9,6 +9,8 @@ juce::String layerId (int layerIndex, const juce::String& id) { return layerPref
 juce::String channelPrefix (int channel) { return channel == synthChannel ? juce::String ("S_") : layerPrefix (channel); }
 juce::String channelId (int channel, const juce::String& id) { return channelPrefix (channel) + id; }
 juce::String macroId (int macro) { return "MAC_" + juce::String (macro + 1); }
+juce::String returnId (int ret, const juce::String& id) { return (ret == 0 ? "DL_" : "RM_") + id; }
+juce::String returnName (int ret) { return ret == 0 ? "Delay Return" : "Room Return"; }
 juce::StringArray noiseModeNames()  { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
 juce::StringArray filterSlopeNames() { return { "12 dB", "24 dB", "48 dB" }; }
 juce::StringArray eqModeNames()     { return { "Low Shelf", "High Shelf", "Peak" }; }
@@ -258,6 +260,26 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     for (int ch = 0; ch < numChannels; ++ch)
         addBool (layout, channelId (ch, ids::channelKeyTrack),
                  (ch == synthChannel ? juce::String ("Synth ") : "Layer " + juce::String (ch + 1) + " ") + "Key Track", false);
+
+    // Return channels of the delay and the room (Stacker: channels 5 and 6): filter and EQ band 1 as on the layers,
+    // and the depth and loop of the pump (its envelope is part of the state, see EnvelopeSet::pump).
+    for (int r = 0; r < 2; ++r)
+    {
+        const auto n = returnName (r) + " ";
+        addBool   (layout, returnId (r, ids::filterOn), n + "Filter On", false);
+        addFloat  (layout, returnId (r, ids::lowCut),   n + "Low Cut", skewed (20.0f, 20000.0f, 500.0f), 20.0f, "Hz");
+        addFloat  (layout, returnId (r, ids::lowRes),   n + "Low Cut Res", skewed (0.3f, 10.0f, 1.0f), 0.707f);
+        addFloat  (layout, returnId (r, ids::highCut),  n + "High Cut", skewed (20.0f, 20000.0f, 2000.0f), 20000.0f, "Hz");
+        addFloat  (layout, returnId (r, ids::highRes),  n + "High Cut Res", skewed (0.3f, 10.0f, 1.0f), 0.707f);
+        addChoice (layout, returnId (r, ids::filterSlope), n + "Filter Slope", filterSlopeNames(), 0);
+        addBool   (layout, returnId (r, ids::eqOn),    n + "EQ On", false);
+        addChoice (layout, returnId (r, ids::eq1Mode), n + "EQ Type", eqModeNames(), 2);
+        addFloat  (layout, returnId (r, ids::eq1Freq), n + "EQ Freq", skewed (20.0f, 20000.0f, 640.0f), 1000.0f, "Hz");
+        addFloat  (layout, returnId (r, ids::eq1Gain), n + "EQ Gain", Range (-15.6f, 15.6f, 0.01f), 0.0f, "dB");
+        addFloat  (layout, returnId (r, ids::eq1Q),    n + "EQ Q", skewed (0.03f, 8.0f, 1.0f), 1.0f);
+        addFloat  (layout, returnId (r, ids::pumpDepth), n + "Pump Depth", Range (0.0f, 1.0f, 0.0f), 0.0f);
+        addBool   (layout, returnId (r, ids::pumpLoop),  n + "Pump Loop", false);
+    }
 
     return layout;
 }

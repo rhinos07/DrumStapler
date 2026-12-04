@@ -79,6 +79,7 @@ namespace
     }
 
     juce::Identifier modEnvelopeTag (int k) { return juce::Identifier ("Mod" + juce::String (k + 1)); }
+    juce::Identifier pumpEnvelopeTag (int r) { return juce::Identifier (r == 0 ? "PumpDelay" : "PumpRoom"); }
 
     juce::ValueTree noiseEnvelopeToTree (const NoiseEnvelope& n, const juce::Identifier& tag = noiseEnvTag)
     {
@@ -765,6 +766,30 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     s.roomDamp = param (ids::pRoomDamp);
     s.roomMix = param (ids::pRoomMix);
     s.impulseHighPass = (int) param (ids::pRoomHiPass);
+
+    std::array<PumpEnvelope, numReturns> pumps;
+    {
+        const juce::SpinLock::ScopedLockType sl (envelopeLock);
+        pumps = envelopes.pump;
+    }
+    for (int r = 0; r < numReturns; ++r)
+    {
+        auto& R = s.returns[(size_t) r];
+        auto id = [r] (const juce::String& base) { return returnId (r, base); };
+        R.filter.on = param (id (ids::filterOn)) > 0.5f;
+        R.filter.lowCut = param (id (ids::lowCut));
+        R.filter.lowRes = param (id (ids::lowRes));
+        R.filter.highCut = param (id (ids::highCut));
+        R.filter.highRes = param (id (ids::highRes));
+        R.filter.stages = 1 << juce::jlimit (0, 2, (int) param (id (ids::filterSlope)));
+        R.eqOn = param (id (ids::eqOn)) > 0.5f;
+        R.eq = { (EqMode) (int) param (id (ids::eq1Mode)), param (id (ids::eq1Freq)), param (id (ids::eq1Gain)), param (id (ids::eq1Q)) };
+        R.pump = pumps[(size_t) r];
+        R.pumpDepth = param (id (ids::pumpDepth));
+        R.pumpLoop = param (id (ids::pumpLoop)) > 0.5f;
+        // As the noise envelope: the length follows the host tempo.
+        R.pumpSamples = juce::jmax (1, (int) std::lround (stacker::noiseEnvelopeBeats (R.pump.division) * 60.0 / getTempo() * currentSampleRate));
+    }
     s.outputDb = param (ids::outGain);
     return s;
 }
@@ -784,7 +809,10 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 currentBpm = *bpm;
 
     if (const int auditionVel = pendingAudition.exchange (0); auditionVel > 0)
+    {
         handleNoteOn ((int) param (ids::rootNote), auditionVel);
+        fx.noteStarted (0);
+    }
 
     int cursor = 0;
     for (const auto meta : midi)
@@ -798,7 +826,10 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
 
         if (msg.isNoteOn())
+        {
             handleNoteOn (msg.getNoteNumber(), msg.getVelocity());
+            fx.noteStarted (pos);
+        }
         else if (msg.isNoteOff() && param (ids::gate) > 0.5f)
         {
             // VERIFIED (GT11, GQ1, GQ2): every note-off gates all voices that sound, also those of held notes.
@@ -902,6 +933,8 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     envTree.appendChild (noiseEnvelopeToTree (envs.noise), nullptr);
     for (int k = 0; k < numModEnvelopes; ++k)
         envTree.appendChild (noiseEnvelopeToTree (envs.mod[(size_t) k], modEnvelopeTag (k)), nullptr);
+    for (int r = 0; r < numReturns; ++r)
+        envTree.appendChild (noiseEnvelopeToTree (envs.pump[(size_t) r], pumpEnvelopeTag (r)), nullptr);
     if (envs.stackerSynthAmp < 1.0f)
         envTree.setProperty (stackerSynthAmpProp, envs.stackerSynthAmp, nullptr);
     state.appendChild (envTree, nullptr);
@@ -956,6 +989,8 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     envs.noise = noiseEnvelopeFromTree (envTree.getChildWithName (noiseEnvTag));
     for (int k = 0; k < numModEnvelopes; ++k)
         envs.mod[(size_t) k] = noiseEnvelopeFromTree (envTree.getChildWithName (modEnvelopeTag (k)));
+    for (int r = 0; r < numReturns; ++r)
+        envs.pump[(size_t) r] = noiseEnvelopeFromTree (envTree.getChildWithName (pumpEnvelopeTag (r)));
     envs.stackerSynthAmp = juce::jlimit (0.0f, 1.0f, (float) envTree.getProperty (stackerSynthAmpProp, 1.0f));
     setEnvelopes (envs);
 

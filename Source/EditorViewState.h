@@ -14,14 +14,15 @@ struct EditorViewState
     static constexpr int master = 4;
 
     enum class Page { edit = 0, fx, mod };
-    enum class Tab { scatter = 0, global, amp, pitch, noise, modEnv };   // NOISE: only for SY; MOD ENV: the four mod envelopes
+    enum class Tab { scatter = 0, global, amp, pitch, noise, modEnv };   // NOISE: only for SY; MOD ENV: mod envelopes and pumps
     enum class RightPanel { assignments = 0, presets };
 
     int selected = 0;                       // sound channel or master
     int lastSound = 0;                      // AMP, PITCH and NOISE belong to this channel
     Page page = Page::edit;                 // page of the last sound channel; it stays the same for MASTER
+    Page masterPage = Page::edit;           // MASTER: EDIT (master effects) or FX (return channels)
     Tab tab = Tab::amp;
-    int modEnvelope = 0;                    // MOD ENV shows mod envelope 1..4 (0..3)
+    int modEnvelope = 0;                    // MOD ENV shows mod envelope 1..4 (0..3) or the pump of the delay (4) or room (5)
     RightPanel right = RightPanel::presets;
     float scale = 1.0f;                     // size of the window: 0.75 to 2 times 1200 x 800
 
@@ -31,9 +32,9 @@ struct EditorViewState
     // True if the middle area shows this channel. In GLOBAL, no channel is selected.
     bool isSelected (int channel) const noexcept { return ! isGlobal() && selected == channel; }
 
-    // MASTER has only one page. It counts as EDIT. GLOBAL has no page.
-    bool isPageActive (Page p) const noexcept { return ! isGlobal() && p == (isMaster() ? Page::edit : page); }
-    bool isPageEnabled (Page p) const noexcept { return ! isGlobal() && (! isMaster() || p == Page::edit); }
+    // MASTER has EDIT and FX (the returns), no MOD. GLOBAL has no page.
+    bool isPageActive (Page p) const noexcept { return ! isGlobal() && p == (isMaster() ? masterPage : page); }
+    bool isPageEnabled (Page p) const noexcept { return ! isGlobal() && (! isMaster() || p != Page::mod); }
     bool isTabEnabled (Tab t) const noexcept
     {
         if (t == Tab::noise)
@@ -74,7 +75,11 @@ struct EditorViewState
 
     void clickPage (Page p) noexcept
     {
-        if (isPageEnabled (p) && ! isMaster())
+        if (! isPageEnabled (p))
+            return;
+        if (isMaster())
+            masterPage = p;
+        else
             page = p;
     }
 
