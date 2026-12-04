@@ -535,9 +535,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     {
         setParamValue (ids::synTune, (float) synthTune (sk));
         const float waveform = sk.f ("SynthWaveform", 0.5f);
-        setParamValue (ids::synWave, (float) stacker::synthWave (waveform));
-        if (oscOn && stacker::isSynthWaveMorph (waveform))
-            notes.add (synthChannel, Kind::approximated, "Synth: waveform morph is approximated");
+        setParamValue (ids::synWave, stacker::clamp01 (waveform));
         // ESTIMATE: the click belongs to the oscillator and is off with it.
         setParamValue (ids::synClick, oscOn ? sk.f ("SynthClick") : 0.0f);
         setParamValue (ids::synOsc, oscOn ? 1.0f : 0.0f);
@@ -663,6 +661,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         switch (target)
         {
             case 0:  return ModTarget::tune;
+            case 1:  return synth ? ModTarget::synthWave : ModTarget::none;   // VERIFIED (ERGEBNIS-19, -20, WS/WG/WM/WP)
             case 2:  return synth ? ModTarget::synthDrive : ModTarget::sampleStart;   // VERIFIED (ERGEBNIS-OFFEN-9, -10)
             case 3:  return synth ? ModTarget::synthClick : ModTarget::none;
             case 4:  return synth ? ModTarget::noiseColour : ModTarget::none;

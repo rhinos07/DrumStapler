@@ -75,7 +75,7 @@ original (Stacker 1.0.1), the rest are estimates:
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer; stereo tools (matrix, phase, width with mono limit and global width, sample delay); Digitize; flanger; Mod Shift | Sample end point, loop mode, normalise, gate mode |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
-| Synth: oscillator and noise on/off, transpose, nearest waveform, oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width, own noise envelope | Mixed waveforms |
+| Synth: oscillator and noise on/off, transpose, waveform (also the mixed positions), oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width, own noise envelope | |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
 | Scatter positions (as time offsets) | Scatter tempo sync; global length and tune |
 | Delay and impulse: the highest send level (used for all layers), delay time with and without Sync (measured), feedback from Length and the echo count mode (measured), width (measured), low pass, impulse size and damping (approximate) | Send levels per layer, modulation, the shape in the echo count mode and the triplet/dotted switches, macros on delay width, modulation and EQ, impulse high pass, tune, start, end, reverse and width |
@@ -86,9 +86,10 @@ form of the shelves), channel and
 master fader, scatter range, macro sources and the amount of tune macros, noise filter type, frequency and resonance (the tone control
 has the full range of Stacker, 20 Hz to 22 kHz), noise colour (sample and hold) and width, the noise envelope (length in beats of the host tempo; it replaces the amp
 envelope for the noise), envelope warp and
-curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
+curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve, the synth waveform (odd harmonics: a triangle series left of the centre, a square series
+right of it; the control sets their number, from 1 at the centre to 255 at the ends),
 macros on the low and high cut, EQ gain and frequency, synth drive and click, noise tone, colour and width, the Clip Filter,
-Digitize bits, rate and mix, the sample start (it moves along the rest of the way to the end or the beginning), flanger delay, depth, feedback and mix, and delay time and length
+Digitize bits, rate and mix, the sample start (it moves along the rest of the way to the end or the beginning), the synth waveform (it adds or removes harmonics), flanger delay, depth, feedback and mix, and delay time and length
 (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), the oscillator and noise levels of the synth, the order of noise colour, filter and width, and
 the order of the effects on a layer (amp envelope, Digitize, Clip Filter, EQ, low and high cut, then the stereo tools: matrix,

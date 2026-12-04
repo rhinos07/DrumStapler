@@ -257,7 +257,7 @@ SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
     noise.setUnit (unit);
 
     // Two columns, so that the names in the lists fit
-    osc.addChoice (ids::synWave, "Wave", waveNames());
+    osc.addKnob (ids::synWave, "Wave");
     osc.addKnob (ids::synOsc, "Osc");
     osc.addKnob (ids::synDrive, "Drive");
     osc.addKnob (ids::synClick, "Click");

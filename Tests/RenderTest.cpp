@@ -1487,7 +1487,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
     auto expectedEdit = [&] (int ch)
     {
         if (ch == 3)
-            return sorted ({ "S_on", "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone",
+            return sorted ({ "S_on", "S_wavepos", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone",
                              "S_nres", "S_ncolour", "S_nwidth", "S_pan", "S_tune", "S_keytrack", "S_vel" });
         juce::StringArray list;
         for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine",
@@ -1686,7 +1686,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
             const auto id = (fx ? "fx-" : "edit-") + shortName (ch);
             checkTexts (*findById (*editor, id), id);
         }
-    check (tooNarrow.isEmpty() && numBoxes == 2 + 4 * numChannels + numSampleLayers,
+    check (tooNarrow.isEmpty() && numBoxes == 1 + 4 * numChannels + numSampleLayers,
            "all entries of the drop-down lists are readable" + (tooNarrow.isEmpty() ? juce::String() : ": too narrow for " + tooNarrow.joinIntoString ("; ")));
     check (negativeZero.isEmpty(), "no value is shown as -0.00" + (negativeZero.isEmpty() ? juce::String() : ": " + negativeZero.joinIntoString ("; ")));
 
@@ -1800,7 +1800,7 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
         units.push_back ({ n + "eqon", "fx-" + name, ch, true, ids ({ "eq1mode", "eq1f", "eq1g", "eq1q", "eq2mode", "eq2f", "eq2g", "eq2q" }) });
         units.push_back ({ n + "clon", "fx-" + name, ch, true, ids ({ "cldrive", "clmodel", "clfmode", "clf", "clres", "clpost", "clmix" }) });
     }
-    units.push_back ({ "S_on", "edit-SY", 3, false, { "S_wave", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone", "S_nres", "S_ncolour", "S_nwidth" } });
+    units.push_back ({ "S_on", "edit-SY", 3, false, { "S_wavepos", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone", "S_nres", "S_ncolour", "S_nwidth" } });
 
     auto p = std::make_unique<DrumStaplerProcessor>();
     p->setPlayConfigDetails (0, 2, 44100.0, 512);
@@ -3099,7 +3099,7 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
     const auto skFile = folder.getChildFile ("Status Test.sk");
     skFile.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
 <Stacker SampleLayerPath1="C:\Nowhere\Missing Kick 01.wav" MixerFader1="0.76" SampleLoopMode1="1"
-  SynthActive="1" SynthWaveform="0.3" MixerFader4="0.76" AmpEnv4Switch="0" GlobalGate="1"
+  SynthActive="1" AmpEnv4EndPoint="0" MixerFader4="0.76" AmpEnv4Switch="0" GlobalGate="1"
   MixerSendA4="0.5" MixerFader5="0.76" EQSwitch5="1"
   MixerSendB4="0.4" MixerFader6="0.76" ReverbImpulsePath="C:\Nowhere\Missing IR.wav"/>
 )");
@@ -4764,6 +4764,105 @@ void testDigitize (const juce::File& outDir)
     }
 }
 
+void testSynthWave (const juce::File& outDir)
+{
+    std::cout << "\n--- Synth waveform (additive, macro) ---\n";
+    namespace sc = stacker;
+    auto near = [] (double a, double b, double tol) { return std::abs (a - b) <= tol; };
+    check (near (sc::synthWaveHarmonics (0.5f), 1.0, 1e-9) && near (sc::synthWaveHarmonics (0.0f), 255.0, 1e-9)
+               && near (sc::synthWaveHarmonics (1.0f), 255.0, 1e-9) && near (sc::synthWaveHarmonics (0.375f), 9.143, 0.01)
+               && near (sc::synthWaveHarmonics (0.25f), 31.28, 0.01) && near (sc::synthWaveHarmonics (0.875f), 91.45, 0.01),
+           "synth wave: harmonic count 1 at the centre, 255 at the ends, 9.14 / 31.28 / 91.45 at d = 0.125 / 0.25 / 0.375");
+    check (near (sc::modulatedSynthWaveHarmonics (0.5f, 0.05f), 13.7, 0.01) && near (sc::modulatedSynthWaveHarmonics (0.375f, 0.1f), 34.54, 0.01)
+               && near (sc::modulatedSynthWaveHarmonics (0.25f, -0.1f), 5.88, 0.01) && near (sc::modulatedSynthWaveHarmonics (0.875f, -0.25f), 27.95, 0.03)
+               && sc::modulatedSynthWaveHarmonics (0.625f, -0.05f) == 1.0 && sc::modulatedSynthWaveHarmonics (0.0f, 1.0f) == 255.0
+               && ! sc::synthWaveIsSquare (0.49f) && sc::synthWaveIsSquare (0.5f),
+           "synth wave macro: +254 S harmonics, limited to 1 to 255 (WS4_4, WS3_5, WS2_2, WG7_2, WS5_3, WG0_5)");
+
+    // Spectrum of one period: 480 Hz at 48 kHz = 100 samples; half the sample rate is harmonic 50.
+    constexpr double sr = 48000.0;
+    auto harmonic = [&] (double h, bool square, int k)
+    {
+        double re = 0.0, im = 0.0;
+        for (int n = 0; n < 100; ++n)
+        {
+            const double v = sc::synthWaveSample (n / 100.0, 480.0, h, square, sr);
+            re += v * std::cos (6.283185307179586 * k * n / 100.0);
+            im += v * std::sin (6.283185307179586 * k * n / 100.0);
+        }
+        return std::abs (im) > std::abs (re) ? im / 50.0 : re / 50.0;   // sine phase: the imaginary part
+    };
+    check (near (harmonic (255.0, false, 1), 1.0, 1e-6) && near (harmonic (255.0, false, 3), -1.0 / 9.0, 1e-6)
+               && near (harmonic (255.0, false, 5), 1.0 / 25.0, 1e-6) && near (harmonic (255.0, true, 3), 1.0 / 3.0, 1e-6)
+               && near (harmonic (255.0, true, 2), 0.0, 1e-6) && near (harmonic (1.0, true, 3), 0.0, 1e-6),
+           "synth wave: triangle (-1)^k / h^2, square 1 / h, fundamental 1, only odd harmonics");
+    check (near (harmonic (4.0, true, 3), 1.0 / 3.0, 1e-6) && near (harmonic (4.0, true, 5), 0.5 / 5.0, 1e-6)
+               && near (harmonic (4.0, true, 7), 0.0, 1e-6),
+           "synth wave: H = 4 gives harmonic 3 in full and harmonic 5 at half weight");
+    // In 100 samples harmonic 51 would fold onto bin 49 with the opposite sign: a clean 1/49 shows that it is left out.
+    check (near (harmonic (255.0, true, 49), 1.0 / 49.0, 1e-6) && near (harmonic (255.0, true, 47), 1.0 / 47.0, 1e-6),
+           "synth wave: harmonics at or above half the sample rate are left out (49 of 50 at 480 Hz)");
+
+    // Render: the macro on the knob position x = 0.375 with +10 % sounds like the knob at the same harmonic count.
+    constexpr int blockSize = 512;
+    auto render = [&] (float wave, float amount)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        setParam (*p, ids::synOn, 1.0f);
+        setParam (*p, ids::synWave, wave);
+        ModSlots slots;
+        if (amount != 0.0f)
+            slots.add ({ 0, synthChannel, ModTarget::synthWave, amount, false });
+        p->setModSlots (slots);
+        setParam (*p, macroId (0), 1.0f);
+        p->releaseResources();
+        p->prepareToPlay (sr, blockSize);
+        return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
+    };
+    auto difference = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+    {
+        double d = 0.0, e = 0.0;
+        for (int i = 0; i < a.getNumSamples(); ++i)
+        {
+            d += std::pow (a.getSample (0, i) - b.getSample (0, i), 2.0);
+            e += std::pow (a.getSample (0, i), 2.0);
+        }
+        return 10.0 * std::log10 (d / (e + 1.0e-30) + 1.0e-30);
+    };
+    // Knob position with H = 34.54 on the triangle side.
+    const double target = sc::modulatedSynthWaveHarmonics (0.375f, 0.1f);
+    const float x = (float) (0.5 - std::log1p ((target - 1.0) * std::expm1 (4.0) / 254.0) / 8.0);
+    const double same = difference (render (x, 0.0f), render (0.375f, 0.1f));
+    const double moved = difference (render (0.375f, 0.0f), render (0.375f, 0.1f));
+    const auto sine = render (0.625f, -0.05f);
+    const double toSine = difference (render (0.5f, 0.0f), sine);
+    check (same < -60.0 && moved > -50.0 && toSine < -100.0,
+           "synth wave macro: 0.375 with +10 % = knob at H 34.54 (" + juce::String (same, 1) + " dB, without macro "
+               + juce::String (moved, 1) + " dB), 0.625 with -5 % = sine (" + juce::String (toSine, 1) + " dB)");
+
+    // Import: target 1 on the synth is the waveform; on a sample layer it is not supported.
+    {
+        const auto folder = outDir.getChildFile ("wavemacro");
+        folder.createDirectory();
+        const auto file = folder.getChildFile ("wave.sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" SynthActive=\"1\" "
+                              "Mod1Switch=\"1\" Mod1Source=\"0.4\" Mod1Layer=\"0.6\" Mod1Target=\"" + juce::String (1.0 / 27.0, 9) + "\" Mod1Depth=\"0.6\" Mod1Polarity=\"0\" "
+                              "Mod2Switch=\"1\" Mod2Source=\"0.4\" Mod2Layer=\"0\" Mod2Target=\"" + juce::String (1.0 / 27.0, 9) + "\" Mod2Depth=\"0.6\" Mod2Polarity=\"0\"/>\n");
+        std::vector<ds::ImportNote> notes;
+        DrumStaplerProcessor p;
+        const bool ok = p.importStackerPreset (file, notes);
+        const auto slots = p.getModSlots();
+        bool note = false;
+        for (const auto& n : notes)
+            note = note || n.text.contains ("target that is not supported");
+        check (ok && slots.num == 1 && slots.slots[0].channel == synthChannel && slots.slots[0].target == ModTarget::synthWave
+                   && std::abs (slots.slots[0].amount - 0.2f) < 1e-6f && note,
+               "synth wave macro: import of target 1 on the synth; on a sample layer still not supported");
+    }
+}
+
 void testStartMacro (const juce::File& outDir)
 {
     namespace sc = ds::stacker;
@@ -5375,7 +5474,7 @@ int makeComparisonPresets (const juce::File& folder)
     save ("06 shape pitch only", three, synth, onlyPart (false, true));
     save ("07 shapes stored but off", three, synth, onlyPart (false, false));
     save ("08 synth sweep", none, synth, nullptr);
-    save ("09 synth triangle and shape", none, plus (synth, { { ids::synWave, 1.0f }, { ids::synTune, 5.0f } }), useShapes);
+    save ("09 synth triangle and shape", none, plus (synth, { { ids::synWave, 0.0f }, { ids::synTune, 5.0f } }), useShapes);
     save ("10 synth noise", none, plus (synth, { { ids::synOsc, 0.3f }, { ids::synNoise, 0.8f }, { ids::synNoiseDecay, 250.0f },
                                                   { ids::synNoiseMode, 3.0f }, { ids::synNoiseTone, 3000.0f } }), nullptr);
     save ("11 synth noise and shape", none, plus (synth, { { ids::synNoise, 0.8f }, { ids::synNoiseMode, 1.0f } }), useShapes);
@@ -6929,20 +7028,8 @@ int main (int argc, char* argv[])
         check (clipFilterModeNames() == juce::StringArray { "Off", "Low Pass", "Band Pass", "High Pass" },
                "Clip Filter choices keep their order (stored in presets and projects)");
 
-        check ((int) value (ids::synWave) == 1
-                   && ! q.getLastImportNotes().joinIntoString (" | ").contains ("waveform morph"),
-               "Stacker synth waveform 0 = triangle, without a note");
-        check (stacker::synthWave (0.0f) == 1 && stacker::synthWave (0.481f) == 0 && stacker::synthWave (0.5f) == 0
-                   && stacker::synthWave (1.0f) == 2,
-               "Stacker synth waveforms: triangle, sine, square");
-        check (! stacker::isSynthWaveMorph (0.0f) && ! stacker::isSynthWaveMorph (0.48f) && ! stacker::isSynthWaveMorph (0.5f)
-                   && ! stacker::isSynthWaveMorph (0.52f) && ! stacker::isSynthWaveMorph (1.0f)
-                   && stacker::isSynthWaveMorph (0.47f) && stacker::isSynthWaveMorph (0.525f) && stacker::isSynthWaveMorph (0.25f)
-                   && ! stacker::isSynthWaveMorph (0.1875f) && ! stacker::isSynthWaveMorph (0.1f) && ! stacker::isSynthWaveMorph (0.8125f)
-                   && stacker::isSynthWaveMorph (0.8f),
-               "Stacker synth waveform: only clear mixes count as a morph");
-        check (waveNames() == juce::StringArray { "Sine", "Triangle", "Soft Square" },
-               "synth waveform choices keep their order (stored in presets and projects)");
+        check (std::abs (value (ids::synWave)) < 1.0e-6f && ! q.getLastImportNotes().joinIntoString (" | ").contains ("waveform"),
+               "Stacker synth waveform 0 = triangle end of the control, without a note");
         {
             DrumStaplerProcessor w;
             w.setPlayConfigDetails (0, 2, sr, blockSize);
@@ -6954,18 +7041,13 @@ int main (int argc, char* argv[])
                 variantFile.replaceWithText (sk.replace ("SynthActive=\"1\"", synth).replace ("SynthWaveform=\"0\" ", ""));
                 return w.loadPresetFile (variantFile);
             };
-            auto wave = [&w] { return (int) w.apvts.getRawParameterValue (ids::synWave)->load(); };
-            auto hasNote = [&w] { return w.getLastImportNotes().joinIntoString (" | ").contains ("waveform morph is approximated"); };
+            auto wave = [&w] { return w.apvts.getRawParameterValue (ids::synWave)->load(); };
+            auto hasNote = [&w] { return w.getLastImportNotes().joinIntoString (" | ").contains ("waveform"); };
 
-            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"0.5\"") && wave() == 0 && ! hasNote(),
-                   "import Stacker synth waveform 0.5 = sine");
-            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"1\"") && wave() == 2 && ! hasNote(),
-                   "import Stacker synth waveform 1 = soft square");
-            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"0.4\"") && wave() == 0 && hasNote(),
-                   "a mixed Stacker waveform gives the nearest shape and a note");
-            check (importSynth ("SynthActive=\"0\" SynthNoiseActive=\"1\" SynthNoiseAmp=\"0.5\" SynthWaveform=\"0.4\"")
-                       && w.apvts.getRawParameterValue (ids::synOn)->load() > 0.5f && ! hasNote(),
-                   "no waveform note when only the noise of the Stacker synth is on");
+            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"0.4\"") && std::abs (wave() - 0.4f) < 1.0e-6f && ! hasNote(),
+                   "import Stacker synth waveform 0.4 as it is, without a note");
+            check (importSynth ("SynthActive=\"1\" SynthWaveform=\"1\"") && std::abs (wave() - 1.0f) < 1.0e-6f && ! hasNote(),
+                   "import Stacker synth waveform 1 = square");
         }
 
         {
@@ -7436,6 +7518,7 @@ int main (int argc, char* argv[])
     testDelayEchoCount (outDir);
     testDigitize (outDir);
     testStartMacro (outDir);
+    testSynthWave (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

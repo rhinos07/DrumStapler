@@ -244,27 +244,52 @@ inline int clipFilterMode (float x)
 // known. The range is split into three parts: tube, soft clip, fold.
 inline int clipModel (float x) { return std::clamp ((int) (clamp01 (x) * 2.999f), 0, 2); }
 
-// Waveform of the synth. The result is an index of waveNames() (sine, triangle, soft square).
-// VERIFIED for the three positions: triangle (left), sine (centre), square (right) (W1 to W5).
-// ESTIMATE. The stored value is the position of the control. Stacker morphs between the shapes;
-// the nearest one is used here, and the soft square only comes close to the square of Stacker.
-inline int synthWave (float x)
+// Waveform of the synth. VERIFIED (WF0 to WF48 at 440 Hz, W1 to W5 at 65 Hz): Stacker adds odd harmonics in
+// sine phase. Left of the centre (x < 0.5) a triangle series, (-1)^k / h^2 for h = 2k + 1; from the centre on a
+// square series, 1 / h. The fundamental has the same level for every position. The control sets the number of
+// harmonics H, counted in harmonics and not in Hz: H = 1 + 254 (e^(8d) - 1) / (e^4 - 1), d = |x - 0.5|, at most 255.
+// Harmonic h has the weight clamp ((H - h + 2) / 2, 0, 1), so the last one fades in. Harmonics at or above half
+// the sample rate are left out; this makes the ends flat (at 440 Hz: x <= 0.1875 and x >= 0.8125).
+inline double synthWaveHarmonics (float x)
 {
-    const int position = (int) std::lround (clamp01 (x) * 2.0f);
-    return position == 0 ? 1 : position == 1 ? 0 : 2;
+    const double d = std::abs ((double) clamp01 (x) - 0.5);
+    return 1.0 + 254.0 * std::expm1 (8.0 * d) / std::expm1 (4.0);
 }
 
-// ESTIMATE. True if the waveform is a mix of two shapes. Up to 0.02 next to a shape counts as the
-// shape (plus 0.0005 for rounding): this includes the two most common values next to the sine
-// (0.489 and 0.481). There is no clear gap in the values of the factory presets.
-// VERIFIED (package 29): the control is flat at both ends; 0 to 0.1875 and 0.8125 to 1 sound bit-identical
-// with 0 and 1, so they are no mix.
-inline bool isSynthWaveMorph (float x)
+// VERIFIED (WS, WG, WM, WP, 142 recordings): a macro adds 254 S harmonics, S = sum of the slots; limited to 1 to 255.
+// The side (triangle or square) stays the side of the control.
+inline double modulatedSynthWaveHarmonics (float x, float sum)
 {
-    if (x <= 0.1875f || x >= 0.8125f)
-        return false;
-    const float position = clamp01 (x) * 2.0f;
-    return std::abs (position - std::round (position)) * 0.5f > 0.0205f;
+    return std::clamp (synthWaveHarmonics (x) + 254.0 * (double) sum, 1.0, 255.0);
+}
+
+inline bool synthWaveIsSquare (float x) { return clamp01 (x) >= 0.5f; }
+
+// One sample of the synth waveform at 'phase' (0..1) for the fundamental 'freq' in Hz: the odd harmonics up to
+// H + 1 and below half the sample rate, by the recurrence sin ((h + 2) t) = 2 cos (2t) sin (h t) - sin ((h - 2) t).
+inline float synthWaveSample (double phase, double freq, double harmonics, bool square, double sampleRate)
+{
+    constexpr double twoPi = 6.283185307179586;
+    const double t = twoPi * phase;
+    const double s1 = std::sin (t);
+    if (harmonics < 1.0001)
+        return (float) s1;
+    // Highest odd harmonic: weight above 0 (h < H + 2) and h freq < sampleRate / 2.
+    int top = (int) std::ceil (harmonics + 2.0) - 1;
+    if (freq > 0.0)
+        top = std::min (top, (int) std::ceil (0.5 * sampleRate / freq) - 1);
+    const double c2 = 2.0 * std::cos (2.0 * t);
+    double previous = -s1, current = s1, sum = s1;
+    for (int h = 3; h <= top; h += 2)
+    {
+        const double next = c2 * current - previous;
+        previous = current;
+        current = next;
+        const double weight = std::min (1.0, 0.5 * (harmonics - (double) h + 2.0));
+        const double gain = square ? 1.0 / (double) h : (((h >> 1) & 1) != 0 ? -1.0 : 1.0) / ((double) h * (double) h);
+        sum += weight * gain * next;
+    }
+    return (float) sum;
 }
 
 // VERIFIED. Noise filter of the synth: the steps 0 to 3 are Off, LP, HP, BP (menu of Stacker 1.0.1

@@ -9,7 +9,6 @@ juce::String layerId (int layerIndex, const juce::String& id) { return layerPref
 juce::String channelPrefix (int channel) { return channel == synthChannel ? juce::String ("S_") : layerPrefix (channel); }
 juce::String channelId (int channel, const juce::String& id) { return channelPrefix (channel) + id; }
 juce::String macroId (int macro) { return "MAC_" + juce::String (macro + 1); }
-juce::StringArray waveNames()       { return { "Sine", "Triangle", "Soft Square" }; }
 juce::StringArray noiseModeNames()  { return { "Off", "Low Pass", "Band Pass", "High Pass" }; }
 juce::StringArray filterSlopeNames() { return { "12 dB", "24 dB", "48 dB" }; }
 juce::StringArray eqModeNames()     { return { "Low Shelf", "High Shelf", "Peak" }; }
@@ -169,7 +168,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat  (layout, ids::synGain,       "Synth Gain", Range (-60.0f, 12.0f, 0.1f), -6.0f, "dB");
     addFloat  (layout, ids::synPan,        "Synth Pan", Range (-1.0f, 1.0f, 0.01f), 0.0f);
     addFloat  (layout, ids::synTune,       "Synth Tune", Range (-24.0f, 24.0f, 1.0f), 0.0f, "st");
-    addChoice (layout, ids::synWave,       "Synth Wave", waveNames(), 0);
+    addFloat  (layout, ids::synWave,       "Synth Wave", Range (0.0f, 1.0f), 0.5f);   // 0 triangle, 0.5 sine, 1 square
     addFloat  (layout, ids::synStartFreq,  "Synth Start Freq", skewed (20.0f, 2000.0f, 200.0f), 220.0f, "Hz");
     addFloat  (layout, ids::synEndFreq,    "Synth End Freq", skewed (20.0f, 500.0f, 60.0f), 50.0f, "Hz");
     addFloat  (layout, ids::synPitchDecay, "Synth Pitch Decay", skewed (1.0f, 500.0f, 40.0f), 40.0f, "ms");
