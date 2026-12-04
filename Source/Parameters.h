@@ -101,7 +101,7 @@ namespace ids
     inline const juce::String synGain       { "S_gain" };
     inline const juce::String synPan        { "S_pan" };
     inline const juce::String synTune       { "S_tune" };
-    inline const juce::String synWave       { "S_wave" };
+    inline const juce::String synWave       { "S_wavepos" };   // 0..1; "S_wave" was the old choice of three shapes
     inline const juce::String synStartFreq  { "S_fstart" };
     inline const juce::String synEndFreq    { "S_fend" };
     inline const juce::String synPitchDecay { "S_pdecay" };
@@ -175,7 +175,6 @@ juce::String channelPrefix (int channel);                         // 0..2 -> "L1
 juce::String channelId (int channel, const juce::String& id);
 juce::String macroId (int macro);                                  // 0 -> "MAC_1"
 
-juce::StringArray waveNames();
 juce::StringArray filterSlopeNames();
 juce::StringArray eqModeNames();
 juce::StringArray noiseModeNames();

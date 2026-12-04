@@ -411,12 +411,7 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
             freq = p.endFreq * std::exp2 (p.pitchEnv.shape.stackerSemitonesAt (pitchPhase) / 12.0f);
         }
         y.pitchEnv *= y.pitchCoef;
-        const float sine = std::sin (juce::MathConstants<float>::twoPi * (float) y.phase);
-        float osc = sine;
-        if (p.wave == 1)
-            osc = (2.0f / juce::MathConstants<float>::pi) * std::asin (sine);
-        else if (p.wave == 2)
-            osc = std::tanh (4.0f * sine) / std::tanh (4.0f);
+        const float osc = stacker::synthWaveSample (y.phase, freq, p.waveHarmonics, p.waveSquare, sampleRate);
         y.phase += freq * invSr;
         y.phase -= std::floor (y.phase);
 

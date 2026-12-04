@@ -557,7 +557,8 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         panGains (param (ids::synPan), gain, S.gainL, S.gainR);
 
         const float pitchFactor = std::pow (2.0f, (mod.semitones (synthChannel, param (ids::synTune)) + keySemis (synthChannel) + scatterCents() / 100.0f) / 12.0f);
-        S.wave = (int) param (ids::synWave);
+        S.waveHarmonics = (float) stacker::modulatedSynthWaveHarmonics (param (ids::synWave), mod.get (synthChannel, ModTarget::synthWave));
+        S.waveSquare = stacker::synthWaveIsSquare (param (ids::synWave));
         S.startFreq = param (ids::synStartFreq) * pitchFactor;
         S.endFreq = param (ids::synEndFreq) * pitchFactor;
         S.pitchDecaySamples = (float) msToSamples (param (ids::synPitchDecay), sr);

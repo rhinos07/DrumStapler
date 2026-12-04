@@ -59,7 +59,8 @@ struct SynthLayerSetup
 {
     bool active = false;
     float gainL = 0.0f, gainR = 0.0f;
-    int wave = 0;
+    float waveHarmonics = 1.0f;         // number of odd harmonics H (1 = sine); see stacker::synthWaveHarmonics
+    bool waveSquare = false;            // square series 1/h, else triangle series (-1)^k/h^2
     float startFreq = 220.0f, endFreq = 50.0f;
     float pitchDecaySamples = 1000.0f;
     int attackSamples = 0;
