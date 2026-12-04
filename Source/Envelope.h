@@ -189,7 +189,19 @@ struct NoiseEnvelope
 
 // Mod envelope 1..4 of Stacker ('BPMEnv1..4'): the same kind as the noise envelope (VERIFIED, ERGEBNIS-OFFEN-62:
 // same curve formula, length in beats of the host tempo, the last level holds). SHAPE = on, OFF = value 0.
-using ModEnvelope = NoiseEnvelope;
+// LOOP: the envelope starts again after its length (VERIFIED, ERGEBNIS-OFFEN-45/47: period = length, e.g. 4/3 beats
+// at Division 0.6; every note starts it from the beginning; 'BPMEnvNTrigger' has no effect, host position neither).
+struct ModEnvelope : NoiseEnvelope
+{
+    bool loop = false;
+
+    // Position 0..1 in the envelope at the given sample since the note.
+    double phaseAt (double samples, double lengthSamples) const noexcept
+    {
+        const double u = samples / lengthSamples;
+        return loop ? u - std::floor (u) : u;
+    }
+};
 constexpr int numModEnvelopeSlots = 4;
 
 // Pump of the delay return (0, Stacker 'FXBPMEnv2') and of the room return (1, 'FXBPMEnv3'): the same kind as the

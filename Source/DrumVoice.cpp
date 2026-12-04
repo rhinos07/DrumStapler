@@ -390,17 +390,18 @@ void DrumVoice::computeModEnvelopes (int numSamples)
 {
     // VERIFIED (ERGEBNIS-OFFEN-62, HK1 to HK3, HK9): the value follows the noise envelope formula, tracked per
     // sample; after the last point the last level holds. Off: value 0 (ESTIMATE, no factory preset uses it).
+    // LOOP: see ModEnvelope; the jump back to the start goes through the same smoothing.
     for (int k = 0; k < numModEnvelopes; ++k)
     {
         if (! modEnvUsed[(size_t) k])
             continue;
         const auto& e = modEnv.envelopes[(size_t) k];
-        const double step = 1.0 / (double) modEnv.lengthSamples[(size_t) k];
+        const double length = (double) modEnv.lengthSamples[(size_t) k];
         float y = modEnvValue[(size_t) k];
         float* out = modEnvBuffer.getWritePointer (k);
         for (int i = 0; i < numSamples; ++i)
         {
-            const float x = e.usesShape() ? e.shape.stackerLinearAt ((float) ((double) (modEnvT + i) * step)) : 0.0f;
+            const float x = e.usesShape() ? e.shape.stackerLinearAt ((float) e.phaseAt ((double) (modEnvT + i), length)) : 0.0f;
             y += modEnvSmoothCoef * (x - y);
             out[i] = y;
         }

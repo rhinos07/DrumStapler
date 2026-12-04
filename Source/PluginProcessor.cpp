@@ -19,6 +19,7 @@ namespace
     const juce::Identifier envPointsProp ("points");
     const juce::Identifier noiseEnvTag ("Noise4");
     const juce::Identifier envDivisionProp ("division");
+    const juce::Identifier envLoopProp ("loop");        // mod envelopes, only written when on
     // Older states may still have the property 'stackerCurves'; it is ignored (the curves of Stacker always apply).
     const juce::Identifier stackerSynthAmpProp ("stackerSynthAmp"); // only written below 1
 
@@ -932,7 +933,12 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     }
     envTree.appendChild (noiseEnvelopeToTree (envs.noise), nullptr);
     for (int k = 0; k < numModEnvelopes; ++k)
-        envTree.appendChild (noiseEnvelopeToTree (envs.mod[(size_t) k], modEnvelopeTag (k)), nullptr);
+    {
+        auto t = noiseEnvelopeToTree (envs.mod[(size_t) k], modEnvelopeTag (k));
+        if (envs.mod[(size_t) k].loop)
+            t.setProperty (envLoopProp, true, nullptr);
+        envTree.appendChild (t, nullptr);
+    }
     for (int r = 0; r < numReturns; ++r)
         envTree.appendChild (noiseEnvelopeToTree (envs.pump[(size_t) r], pumpEnvelopeTag (r)), nullptr);
     if (envs.stackerSynthAmp < 1.0f)
@@ -988,7 +994,12 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     }
     envs.noise = noiseEnvelopeFromTree (envTree.getChildWithName (noiseEnvTag));
     for (int k = 0; k < numModEnvelopes; ++k)
-        envs.mod[(size_t) k] = noiseEnvelopeFromTree (envTree.getChildWithName (modEnvelopeTag (k)));
+    {
+        const auto t = envTree.getChildWithName (modEnvelopeTag (k));
+        auto& m = envs.mod[(size_t) k];
+        static_cast<NoiseEnvelope&> (m) = noiseEnvelopeFromTree (t);
+        m.loop = (bool) t.getProperty (envLoopProp, false);
+    }
     for (int r = 0; r < numReturns; ++r)
         envs.pump[(size_t) r] = noiseEnvelopeFromTree (envTree.getChildWithName (pumpEnvelopeTag (r)));
     envs.stackerSynthAmp = juce::jlimit (0.0f, 1.0f, (float) envTree.getProperty (stackerSynthAmpProp, 1.0f));

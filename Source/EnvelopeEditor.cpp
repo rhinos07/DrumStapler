@@ -415,6 +415,22 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
     };
     addChildComponent (resetButton);
 
+    loopButton.setClickingTogglesState (false);
+    loopButton.setTooltip ("Starts the envelope again after its length, as long as the note plays");
+    loopButton.setComponentID ("env-loop");
+    loopButton.onClick = [this]
+    {
+        if (modEnvelope < 0 || isPump())
+            return;
+        auto set = processor.getEnvelopes();
+        auto& m = set.mod[(size_t) modEnvelope];
+        m.loop = ! m.loop;
+        processor.setEnvelopes (set);
+        processor.updateHostDisplay (juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged (true));
+        refresh();
+    };
+    addChildComponent (loopButton);
+
     lengthSlider.setVelocityBasedMode (false);
     setLengthRange();
     lengthSlider.textFromValueFunction = [this] (double v)
@@ -564,6 +580,12 @@ void EnvelopePage::refresh()
                             && (shownMode == EnvelopeMode::simple || (shape && c.alsoInShape)));
     for (auto* c : std::initializer_list<juce::Component*> { &graph, &hintLabel, &lengthSlider, &resetButton })
         c->setVisible (shape);
+    loopButton.setVisible (showsLoop());
+    if (modEnvelope >= 0 && ! isPump())
+    {
+        loopButton.setColour (juce::TextButton::buttonOnColourId, colour);
+        loopButton.setToggleState (set.mod[(size_t) modEnvelope].loop, juce::dontSendNotification);
+    }
 
     const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
     offLabel.setText ("OFF" + dot + (isPump() ? "No pump: the return keeps its level"
@@ -597,9 +619,11 @@ void EnvelopePage::resized()
     area.removeFromLeft (10);
 
     auto modeRow = left.removeFromTop (28).reduced (0, 1);
-    int visible = 0;
+    int visible = showsLoop() ? 1 : 0;
     for (auto* b : modeButtons)
         visible += b->isVisible() ? 1 : 0;
+    if (showsLoop())
+        loopButton.setBounds (modeRow.removeFromRight (modeRow.getWidth() / visible--).reduced (1, 0));
     for (auto* b : modeButtons)
         if (b->isVisible())
             b->setBounds (modeRow.removeFromLeft (modeRow.getWidth() / visible--).reduced (1, 0));
