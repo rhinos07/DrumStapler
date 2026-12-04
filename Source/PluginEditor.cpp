@@ -62,6 +62,15 @@ namespace
             }
             const auto range = state.getParameterRange (paramId);
             slider.getProperties().set (bipolarProp, range.start < 0.0f && range.end > 0.0f);
+
+            // Sends store the control position of Stacker and show their gain in dB (the text of the parameter).
+            if (paramId.endsWith (ds::ids::sendDelay) || paramId.endsWith (ds::ids::sendRoom))
+            {
+                auto* param = dynamic_cast<juce::RangedAudioParameter*> (p);
+                slider.textFromValueFunction = [param, range] (double v) { return param->getText (range.convertTo0to1 ((float) v), 0); };
+                slider.updateText();
+                return;
+            }
         }
         slider.textFromValueFunction = [unit] (double v) { return formatValue (v, unit); };
         slider.updateText();
@@ -970,14 +979,14 @@ juce::String HelpPage::helpText()
         + "The places follow Stacker: the mixer at the top, the selected channel in the middle, the time-based editors at the bottom.\n\n"
         + "CHANNELS\nClick a channel name to open it, click again to change between EDIT and FX. Right-click or the menu button opens the channel menu (Load Sample..., Remove Sample).\n\n"
         + "MASTER\nClick MASTER to see the master effects: Drive, EQ and Compressor. Stacker has none of them. After a Stacker import they are off. FX ACTIVE below the preset name shows when they change the sound.\n\n"
-        + "SPACE\nDelay, ducking, room and the impulse response are on the MASTER page for now. In Stacker they are the return channels DL and RV with their own sends.\n\n"
+        + "SPACE\nDelay, ducking, room and the impulse response are on the MASTER page for now. In Stacker they are the return channels DL and RV. Each channel has its Delay Send and Room Send on its EDIT page, as in Stacker; Delay Mix and Room Mix are the faders of the returns.\n\n"
         + "SCATTER AND HUMANIZE\nSCATTER has the fixed start offset of each channel, as in Stacker. HUMANIZE is new: variation per hit, added to the fixed offsets. After a Stacker import it is off.\n\n"
         + "AMP AND PITCH: SIMPLE " + dot + " SHAPE " + dot + " OFF\nSIMPLE has a few knobs (attack, hold, decay or the pitch sweep of the synth). SHAPE is the multi-point envelope of Stacker. OFF: a sample plays to its end, or there is no pitch envelope. The synth has no OFF.\n\n"
         + "NOISE " + dot + " SY\nThe own envelope of the synth noise, as in Stacker. Its length is a note value of the host tempo (T = triplet). OFF: the noise uses DECAY, or follows the AMP shape of the synth.\n\n"
         + "MOVING A CONTROL SWITCHES ITS UNIT ON\nAs in Stacker, the filter, EQ, Clip Filter and the synth switch on when you move one of their controls. Automation and loading do not switch anything on.\n\n"
         + "STACKER IMPORT\nThe line below the preset name shows the import status. Click it to see the notes by channel: not converted, approximated or missing file. Click a note to open its channel. Every import is an approximation, also without notes. The notes are not saved with a project.\n\n"
         + "DIGITIZE\nOn the MOD page, first in the effects of each channel: fewer bits, a lower sample rate (Rate), noise that follows the level, and mix, as in Stacker.\n\n"
-        + "NOT THERE YET\nGate, loop and normalise, the waveform editor, the return channels DL and RV with sends and pump, MOD 1-4 and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
+        + "NOT THERE YET\nGate, loop and normalise, the waveform editor, filter, EQ and pump of the return channels DL and RV, MOD 1-4 and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
 }
 
 HelpPage::HelpPage()

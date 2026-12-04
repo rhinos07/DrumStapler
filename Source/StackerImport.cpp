@@ -187,25 +187,17 @@ namespace
         }
 
         //--- Delay (send A, return 5) and impulse (send B, return 6)
-        juce::StringArray sendItems;
-        auto returnSounds = [&] (const juce::String& send, const juce::String& channel, const juce::String& name)
+        // Each channel has its own send (VERIFIED, RT30 to RT32).
+        auto returnSounds = [&] (const juce::String& send, const juce::String& channel)
         {
-            float lowest = 1.0f, highest = 0.0f;
+            float highest = 0.0f;
             for (int ch = 0; ch < numChannels; ++ch)
                 if (sounds[(size_t) ch])
-                {
-                    const float level = sk.f ("MixerSend" + send + juce::String (ch + 1));
-                    lowest = juce::jmin (lowest, level);
-                    highest = juce::jmax (highest, level);
-                }
-            const bool heard = highest > 0.0f && ! sk.on ("MixerMute" + channel) && sk.f ("MixerFader" + channel, 0.76f) > 0.001f;
-            // The import uses the highest send for all channels.
-            if (heard && differs (highest, lowest))
-                sendItems.add (name + " level per channel");
-            return heard;
+                    highest = juce::jmax (highest, sk.f ("MixerSend" + send + juce::String (ch + 1)));
+            return highest > 0.0f && ! sk.on ("MixerMute" + channel) && sk.f ("MixerFader" + channel, 0.76f) > 0.001f;
         };
 
-        if (returnSounds ("A", "5", "delay"))
+        if (returnSounds ("A", "5"))
         {
             juce::StringArray items;
             if (sk.on ("DelayMode"))
@@ -218,20 +210,15 @@ namespace
             addNote (ImportNote::delay, "Delay", items);
         }
 
-        if (returnSounds ("B", "6", "impulse"))
+        if (returnSounds ("B", "6"))
         {
-            juce::StringArray items { "high pass" };    // SUB, LOW or MID; has no off position
-            if (differs (sk.f ("ReverbTune", 0.5f), 0.5f))
-                items.add ("tune");
-            if (differs (sk.f ("ReverbStartPhase"), 0.0f) || differs (sk.f ("ReverbEndPhase", 1.0f), 1.0f))
-                items.add ("start and end");
+            juce::StringArray items;
             if (sk.on ("ReverbReverse"))
                 items.add ("reverse");
             if (differs (sk.f ("ReverbWidth", 0.5f), 0.5f))
                 items.add ("width");
             addNote (ImportNote::impulse, "Impulse", items);
         }
-        addNote (ImportNote::general, "Sends", sendItems);
     }
 
     // Number of equal path parts at the end of two paths ('/' as separator, case ignored).
@@ -585,11 +572,16 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     }
 
     //--- Sends: delay (A, return channel 5) and impulse (B, return channel 6)
+    // VERIFIED (RT30 to RT32): each channel has its own send with the gain stacker::sendGain.
     float sendA = 0.0f, sendB = 0.0f;
     for (int ch = 0; ch < numChannels; ++ch)
     {
-        sendA = juce::jmax (sendA, sk.f ("MixerSendA" + idx (ch)));
-        sendB = juce::jmax (sendB, sk.f ("MixerSendB" + idx (ch)));
+        const float a = stacker::clamp01 (sk.f ("MixerSendA" + idx (ch)));
+        const float b = stacker::clamp01 (sk.f ("MixerSendB" + idx (ch)));
+        setParamValue (channelId (ch, ids::sendDelay), a);
+        setParamValue (channelId (ch, ids::sendRoom), b);
+        sendA = juce::jmax (sendA, a);
+        sendB = juce::jmax (sendB, b);
     }
     const float returnA = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader5", 0.76f)));
     const float returnB = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader6", 0.76f)));
@@ -601,7 +593,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     const float delayLength = sk.f ("DelayLength", 0.5f);
     const bool echoCount = sk.on ("DelayMode");
     const float feedback = stacker::delayFeedback (delayLength);
-    setParamValue (ids::pDelayMix, juce::jlimit (0.0f, 1.0f, sendA * returnA * (echoCount ? 1.0f : feedback) * stacker::delayEchoLevel));
+    setParamValue (ids::pDelayMix, juce::jlimit (0.0f, 1.0f, returnA * (echoCount ? 1.0f : feedback) * stacker::delayEchoLevel));
     setParamValue (ids::pDelayFb, feedback);
     setParamValue (ids::pDelayMode, echoCount ? 1.0f : 0.0f);
     setParamValue (ids::pDelayEchoes, (float) stacker::delayEchoCount (delayLength));
@@ -610,7 +602,12 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     setParamValue (ids::pDelaySync, (float) stacker::delaySyncStep (delayTime));
     setParamValue (ids::pDelayFree, (float) stacker::delayFreeMs (delayTime));
     setParamValue (ids::pDelayTone, stacker::frequencyHz (sk.f ("DelayLowPass", 1.0f)));
-    setParamValue (ids::pRoomMix, juce::jlimit (0.0f, 1.0f, sendB * returnB));
+    // VERIFIED (ERGEBNIS-OFFEN-64): the return is send x file at the level of fader 6.
+    setParamValue (ids::pRoomMix, juce::jlimit (0.0f, 1.0f, returnB));
+    setParamValue (ids::pRoomHiPass, (float) stacker::impulseStep (sk.f ("ReverbHiPass", 0.5f)));
+    setParamValue (ids::pRoomTune, (float) stacker::impulseStep (sk.f ("ReverbTune", 0.5f)));
+    setParamValue (ids::pRoomStart, stacker::clamp01 (sk.f ("ReverbStartPhase", 0.0f)));
+    setParamValue (ids::pRoomEnd, stacker::clamp01 (sk.f ("ReverbEndPhase", 1.0f)));
     setParamValue (ids::pRoomSize, sk.f ("ReverbSize", 0.5f));
     setParamValue (ids::pRoomDamp, sk.f ("ReverbDamping", 0.5f));
 

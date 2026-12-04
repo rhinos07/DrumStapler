@@ -155,7 +155,7 @@ void ControlSection::resized()
 SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     : processor (p), channel (ch),
       sample (p, "SAMPLE", channelColour (ch), 2),
-      tuning (p, "PAN AND TUNING", channelColour (ch), 3),
+      tuning (p, "MIX AND TUNING", channelColour (ch), 3),
       stereo (p, "STEREO", channelColour (ch), 3, layerId (ch, ids::stereoOn)),
       width (p, "WIDTH", channelColour (ch), 2, layerId (ch, ids::widthOn)),
       delay (p, "DELAY", channelColour (ch), 1),
@@ -173,6 +173,9 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     tuning.addKnob (layerId (ch, ids::pan), "Pan");
     tuning.addKnob (layerId (ch, ids::tune), "Tune");
     tuning.addKnob (layerId (ch, ids::fine), "Fine");
+    // Sends to the delay and the room of MASTER (Stacker: send A and B of the mixer)
+    tuning.addKnob (channelId (ch, ids::sendDelay), "Delay Send");
+    tuning.addKnob (channelId (ch, ids::sendRoom), "Room Send");
 
     stereo.addChoice (layerId (ch, ids::stereoMode), "Mode", stereoModeNames());
     stereo.addToggle (layerId (ch, ids::phaseLeft), "Phase L");
@@ -242,7 +245,7 @@ SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
       title (unit, "SYNTH", 13.0f, textColour, dimText),
       osc (p, "OSC", channelColour (synthChannel), 2),
       noise (p, "NOISE", channelColour (synthChannel), 3),
-      tuning (p, "PAN AND TUNING", channelColour (synthChannel), 2)
+      tuning (p, "MIX AND TUNING", channelColour (synthChannel), 3)
 {
     auto powerButton = std::make_unique<PowerButton> (p.apvts, ids::synOn, channelColour (synthChannel));
     powerButton->setComponentID (controlId (ids::synOn));
@@ -273,6 +276,8 @@ SynthEditPage::SynthEditPage (DrumStaplerProcessor& p)
     tuning.addKnob (ids::synPan, "Pan");
     tuning.addKnob (ids::synTune, "Tune");
     tuning.addKnob (ids::synVelSens, "Velocity");
+    tuning.addKnob (channelId (synthChannel, ids::sendDelay), "Delay Send");
+    tuning.addKnob (channelId (synthChannel, ids::sendRoom), "Room Send");
     tuning.addToggle (channelId (synthChannel, ids::channelKeyTrack), "Key Track");
 
     for (auto* s : { &osc, &noise, &tuning })
@@ -409,7 +414,7 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
       compressor (p, "COMPRESSOR", masterColour, 6),
       exportSection (p, "EXPORT", masterColour, 1),
       space (p, "SPACE", masterColour, 14),
-      impulse (p, "IMPULSE RESPONSE", masterColour, 1)
+      impulse (p, "IMPULSE RESPONSE", masterColour, 4)
 {
     drive.addKnob (ids::fxDrive, "Drive");
     drive.addKnob (ids::fxDriveMix, "Mix");
@@ -442,6 +447,12 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
     space.addKnob (ids::pRoomDamp, "Damp");
     space.addKnob (ids::pRoomMix, "Room Mix");
 
+    // How the impulse response is played (Stacker: Hi Pass, Tune, Start and End of the impulse)
+    impulse.addChoice (ids::pRoomHiPass, "High Pass", impulseHighPassNames());
+    impulse.addChoice (ids::pRoomTune, "Speed", impulseTuneNames());
+    impulse.addKnob (ids::pRoomStart, "Start");
+    impulse.addKnob (ids::pRoomEnd, "End");
+
     if (auto* syncParam = p.apvts.getParameter (ids::pDelaySyncOn))
     {
         syncWatcher = std::make_unique<juce::ParameterAttachment> (*syncParam, [this] (float value)
@@ -469,7 +480,7 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
         modeWatcher->sendInitialUpdate();
     }
 
-    impulse.setHeaderHeight (64);
+    impulse.setHeaderHeight (30);
     exportSection.setHeaderHeight (40);
     for (auto* s : { &drive, &eq, &compressor, &exportSection, &space, &impulse })
         addAndMakeVisible (s);
@@ -539,7 +550,7 @@ void MasterPage::resized()
     top.removeFromLeft (sectionGap);
     exportSection.setBounds (top);
 
-    impulse.setBounds (area.removeFromRight (220));
+    impulse.setBounds (area.removeFromRight (400));
     area.removeFromRight (sectionGap);
     space.setBounds (area);
 
@@ -573,13 +584,13 @@ void MasterPage::resized()
 
     exportButton.setBounds (exportSection.getHeaderArea().translated (exportSection.getX(), exportSection.getY())
                                 .withSizeKeepingCentre (exportSection.getWidth() - 24, 28));
-    auto header = impulse.getHeaderArea().translated (impulse.getX(), impulse.getY());
-    auto buttons = header.removeFromTop (28);
+    // One row: load, remove and the name of the file; the controls below.
+    auto buttons = impulse.getHeaderArea().translated (impulse.getX(), impulse.getY()).withHeight (28);
     loadImpulseButton.setBounds (buttons.removeFromLeft (96));
     buttons.removeFromLeft (6);
     removeImpulseButton.setBounds (buttons.removeFromLeft (80));
-    header.removeFromTop (6);
-    impulseLabel.setBounds (impulse.getBounds().withTrimmedTop (header.getY() - impulse.getY()).reduced (10, 4));
+    buttons.removeFromLeft (10);
+    impulseLabel.setBounds (buttons.withTrimmedTop (7));
 }
 
 //==============================================================================

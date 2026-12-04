@@ -22,6 +22,10 @@ namespace ids
     inline const juce::String highCut   { "lp" };
     inline const juce::String highRes   { "lpres" };
     inline const juce::String filterSlope { "fslope" };   // 12 / 24 / 48 dB per octave
+    // Sends to the delay (Stacker: send A) and the room (send B), the control position of Stacker
+    // (gain stacker::sendGain, 1 = 0 dB)
+    inline const juce::String sendDelay { "senda" };
+    inline const juce::String sendRoom  { "sendb" };
 
     // Insert effects per channel: 2-band EQ and Clip Filter
     inline const juce::String eqOn      { "eqon" };
@@ -155,6 +159,11 @@ namespace ids
     inline const juce::String pRoomSize  { "P_rsize" };
     inline const juce::String pRoomDamp  { "P_rdamp" };
     inline const juce::String pRoomMix   { "P_rmix" };
+    // Impulse response: high pass, speed, start and end (Stacker: ReverbHiPass, ReverbTune, Reverb Start/EndPhase)
+    inline const juce::String pRoomHiPass { "P_rhp" };
+    inline const juce::String pRoomTune   { "P_rtune" };
+    inline const juce::String pRoomStart  { "P_rstart" };
+    inline const juce::String pRoomEnd    { "P_rend" };
 
     // Macros (the assignments are part of the state, see Modulation.h)
     inline const juce::String macro1 { "MAC_1" };
@@ -183,6 +192,8 @@ juce::StringArray clipModelNames();
 juce::StringArray clipFilterModeNames();
 juce::StringArray delaySyncNames();
 juce::StringArray delayModeNames();
+juce::StringArray impulseHighPassNames();
+juce::StringArray impulseTuneNames();
 juce::StringArray stereoModeNames();
 juce::StringArray flangerModeNames();
 juce::StringArray flangerShapeNames();

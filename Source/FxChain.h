@@ -22,6 +22,7 @@ struct FxSettings
     float delayWidth = 0.0f;            // 0 = echos in the middle, 1 = each echo on one side only
     float duck = 0.5f, duckReleaseMs = 150.0f;
     float roomSize = 0.3f, roomDamp = 0.5f, roomMix = 0.0f;
+    int impulseHighPass = 0;            // 0 = off, 1 = 252 Hz, 2 = 813 Hz (stacker::impulseHighPassHz)
 
     float outputDb = 0.0f;
 };
@@ -39,7 +40,21 @@ inline bool masterFxChangesSound (const FxSettings& s) noexcept
            || (compressorRuns (s) && s.compMix > 0.0f);
 }
 
-// Master effect chain: Drive -> EQ -> Compressor -> Pump (ducked delay + room) -> Output.
+// How the impulse response is played: speed step (0 = half, 1 = normal, 2 = double) and the part of the file
+// from start to end (shares of its length).
+struct ImpulseShape
+{
+    int tuneStep = 1;
+    float start = 0.0f, end = 1.0f;
+    bool operator== (const ImpulseShape& o) const noexcept
+    {
+        return tuneStep == o.tuneStep && juce::exactlyEqual (start, o.start) && juce::exactlyEqual (end, o.end);
+    }
+    bool operator!= (const ImpulseShape& o) const noexcept { return ! (*this == o); }
+};
+
+// Master effect chain: Drive -> EQ -> Compressor on the dry mix, then the pump: the delay gets send A and the
+// room send B (channels 0, 1 = send A left, right; 2, 3 = send B), both ducked by the dry signal; -> Output.
 class FxChain
 {
 public:
@@ -50,11 +65,16 @@ public:
 
     void prepare (double sampleRate, int maxBlockSize);
     void reset();
-    void process (juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& settings);
+    // 'sends' has 4 channels and at least numSamples samples.
+    void process (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>& sends, int numSamples,
+                  const FxSettings& settings);
 
     // Impulse response for the room. Call from the message thread.
     // An empty file removes the impulse; the algorithmic room is then used.
-    bool loadImpulse (const juce::File& file);
+    // As in Stacker the file is played sample by sample at the host rate (no rate conversion, no normalising).
+    bool loadImpulse (const juce::File& file, ImpulseShape shape = {});
+    // Loads the impulse again when the shape changed. Call from the message thread.
+    void setImpulseShape (ImpulseShape shape);
     bool hasImpulse() const noexcept { return impulseLoaded.load(); }
 
     // Size of the impulse that the audio thread currently uses (0 = not loaded yet).
@@ -66,7 +86,8 @@ public:
 
 private:
     void updateEq (const FxSettings& s);
-    void processChunk (juce::AudioBuffer<float>& buffer, int numSamples, const FxSettings& settings);
+    void processChunk (juce::AudioBuffer<float>& buffer, const float* const* sends, int numSamples, const FxSettings& settings);
+    void loadImpulseShape();
 
     using StereoIIR = juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>>;
 
@@ -116,6 +137,14 @@ private:
     juce::Reverb reverb;
     juce::dsp::Convolution convolution;
     std::atomic<bool> impulseLoaded { false };
+    juce::AudioBuffer<float> impulseSource;         // the whole file (message thread)
+    ImpulseShape impulseShape;
+    double impulseRate = 0.0;                       // host rate of the loaded impulse
+    // Send B waits stacker::impulseLatencySamples before the convolution.
+    juce::AudioBuffer<float> impulseDelay;
+    int impulseDelayPos = 0;
+    StereoIIR impulseHighPass;
+    int impulseHighPassStep = -1;
     juce::SmoothedValue<float> outputGain;
     bool outputGainStarted = false;   // false until the first block after prepare
 };
