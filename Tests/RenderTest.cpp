@@ -5126,7 +5126,8 @@ void testReturns (const juce::File& outDir)
     std::vector<float> noise ((size_t) total);
     for (int i = 0; i < (int) (0.02 * sr); ++i)
         noise[(size_t) i] = rnd.nextFloat() * 2.0f - 1.0f;
-    const auto noiseIn = [&] (int i) { return noise[(size_t) i]; };
+    // Silence after the burst: some runs are longer than the vector (reading past its end gave random values).
+    const auto noiseIn = [&] (int i) { return i < (int) noise.size() ? noise[(size_t) i] : 0.0f; };
 
     // Filter and EQ sit behind the feedback: the return with them = the return without them, filtered once (RT11 to RT13).
     {
@@ -5264,8 +5265,11 @@ void testReturns (const juce::File& outDir)
         roomPlain.returns[0] = {};
         const auto roomB = runChain (roomPlain, noiseIn, n, { 0 });
         const auto roomC = runChain (roomPump, noiseIn, n, { 0 });
-        check (dryDiff < 1e-6f && distance (roomA, roomB) == 0.0f && distance (roomC, roomB) > 0.01f,
-               "pump: the delay pump does not act on the room, the room pump does; the dry signal stays (RU9, RU11)");
+        const float delayPumpOnRoomDiff = distance (roomA, roomB), roomPumpDiff = distance (roomC, roomB);
+        check (dryDiff < 1e-6f && delayPumpOnRoomDiff == 0.0f && roomPumpDiff > 0.01f,
+               "pump: the delay pump does not act on the room, the room pump does; the dry signal stays (RU9, RU11) (dry "
+                   + juce::String (dryDiff, 9) + ", delay pump on the room " + juce::String (delayPumpOnRoomDiff, 9) + ", room pump "
+                   + juce::String (roomPumpDiff, 4) + ")");
     }
 
     // Processor: the MIDI note starts the pump again; the length follows the tempo (120 BPM without host).
