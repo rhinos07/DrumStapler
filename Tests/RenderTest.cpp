@@ -5061,7 +5061,7 @@ void testModEnvelopes (const juce::File& outDir)
         p->prepareToPlay (sr, blockSize);
         return renderNotes (*p, sr, blockSize, seconds, { 0.0 });
     };
-    auto distanceDb = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, double from, double to)
+    auto distanceDb = [&] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, double from, double to)
     {
         double d = 0.0, e = 1e-30;
         for (int i = (int) (from * sr); i < (int) (to * sr); ++i)
