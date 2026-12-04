@@ -759,9 +759,13 @@ void FilterStrip::resized()
 //==============================================================================
 GlobalPage::GlobalPage (DrumStaplerProcessor& p)
     : chokeButton (p.apvts, ids::choke, "CHOKE", theme::text),
+      gateButton (p.apvts, ids::gate, "GATE", theme::text),
       keyTrackButton (p.apvts, ids::keyTrack, "ALL LAYERS", theme::text)
 {
     chokeButton.setComponentID ("ctl-" + ids::choke);
+    gateButton.setComponentID ("ctl-" + ids::gate);
+    gateButton.setTooltip ("Note-off fades all sounding voices out in 50 ms");
+    addAndMakeVisible (gateButton);
     keyTrackButton.setComponentID ("ctl-" + ids::keyTrack);
     addAndMakeVisible (chokeButton);
     addAndMakeVisible (keyTrackButton);
@@ -814,7 +818,12 @@ void GlobalPage::resized()
 {
     auto r = getLocalBounds().reduced (24, 20);
     auto left = r.removeFromLeft (190);
-    chokeButton.setBounds (left.removeFromTop (28).withWidth (110));
+    {
+        auto top = left.removeFromTop (28);
+        chokeButton.setBounds (top.removeFromLeft (84));
+        top.removeFromLeft (6);
+        gateButton.setBounds (top.removeFromLeft (84));
+    }
     left.removeFromTop (12);
     keyTrackLabel.setBounds (left.removeFromTop (16));
     keyTrackButton.setBounds (left.removeFromTop (28).withWidth (110));

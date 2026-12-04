@@ -198,7 +198,7 @@ public:
     void resized() override;
 private:
     void updateKeyTrackButtons();
-    ParamButton chokeButton, keyTrackButton;
+    ParamButton chokeButton, gateButton, keyTrackButton;
     juce::OwnedArray<ParamButton> channelKeyTrackButtons;
     juce::OwnedArray<Knob> velocityKnobs;
     juce::Slider rootSlider;

@@ -165,6 +165,7 @@ namespace ids
     // Master
     inline const juce::String outGain  { "M_out" };
     inline const juce::String choke    { "M_choke" };
+    inline const juce::String gate     { "M_gate" };
     inline const juce::String keyTrack { "M_keytrack" };
     inline const juce::String rootNote { "M_root" };
 }
