@@ -24,7 +24,7 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
         r.configured = false;
     }
 
-    delayLine.setSize (3, (int) (sampleRate * maxDelaySeconds) + 4);
+    delayLine.setSize (3, (int) (sampleRate * (maxDelaySeconds + maxDelayModSeconds)) + 4);
     // A history of another sample rate does not fit; ensureEchoHistory makes a new one when needed.
     if (echoHistoryStore != nullptr && echoHistoryStore->size != echoHistorySize())
     {
@@ -32,6 +32,7 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
         echoHistoryStore.reset();
     }
     delayTimeSmoothed.reset (sampleRate, 0.05);
+    delayModHubSmoothed.reset (sampleRate, 0.05);
     outputGain.reset (sampleRate, 0.02);
     outputGainStarted = false;
 
@@ -62,6 +63,11 @@ void FxChain::reset()
     historyValid = 0;
     countWasRunning = false;
     countTone.fill (0.0f);
+    cascadeWrite = 0;
+    cascadeValid = 0;
+    countWasModulated = false;
+    delayModPhase = 0.0;
+    delayModHubSmoothed.setCurrentAndTargetValue (0.0f);
     duckEnv = 0.0f;
     reverb.reset();
     convolution.reset();
@@ -368,12 +374,18 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
         EchoHistory* history = echoHistory.load (std::memory_order_acquire);
         const bool countMode = useDelay && s.delayEchoes > 0;
         const int echoes = juce::jlimit (1, maxDelayEchoes, s.delayEchoes);
-        if (countMode && ! countWasRunning)
+        delayModHubSmoothed.setTargetValue (juce::jlimit (0.0f, (float) maxDelayModSeconds, s.delayModHub));
+        const double modStep = juce::jmax (0.0, (double) s.delayModRateHz) / sampleRate;
+        // The cascade runs while the modulation moves; without it the kernels of one pass give the same echoes.
+        const bool countModulated = countMode && (delayModHubSmoothed.isSmoothing() || delayModHubSmoothed.getTargetValue() > 0.0f);
+        if (countMode && (! countWasRunning || countModulated != countWasModulated))
         {
             historyValid = 0;
+            cascadeValid = 0;
             countTone.fill (0.0f);
         }
         countWasRunning = countMode;
+        countWasModulated = countModulated;
 
         if (useDelay && ! countMode)
             delayLineSilent = false;
@@ -442,7 +454,75 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
             duckEnv = level + coef * (duckEnv - level);
             duckGains[(size_t) i] = 1.0f - s.duck * juce::jmin (1.0f, duckEnv * 2.0f);
 
-            if (countMode)
+            // Delay modulation in samples: hub / 2 (1 + sin), only upwards from the set time.
+            const float hub = delayModHubSmoothed.getNextValue();
+            const float modSamples = hub > 0.0f
+                ? (float) (0.5 * (double) hub * sampleRate * (1.0 + std::sin (juce::MathConstants<double>::twoPi * delayModPhase)))
+                : 0.0f;
+            delayModPhase += modStep;
+            delayModPhase -= std::floor (delayModPhase);
+
+            if (countModulated)
+            {
+                if (history != nullptr)
+                {
+                    // Each echo reads the line before it at the modulated delay (Catmull-Rom, as in the fade mode),
+                    // then passes the tone filter once.
+                    const float delaySamples = juce::jmin (delayTimeSmoothed.getNextValue() * (float) sampleRate + modSamples,
+                                                           (float) (cascadeLength() - 4));
+                    const int whole = (int) delaySamples;
+                    const float frac = 1.0f - (delaySamples - (float) whole);
+                    const float f2 = frac * frac, f3 = f2 * frac;
+                    const float w[4] = { 0.5f * (-f3 + 2.0f * f2 - frac), 0.5f * (3.0f * f3 - 5.0f * f2 + 2.0f),     // age whole + 2, + 1
+                                         0.5f * (-3.0f * f3 + 4.0f * f2 + frac), 0.5f * (f3 - f2) };          // age whole, whole - 1
+                    const int len = cascadeLength();
+                    float* hl = history->left.data();
+                    float* hr = history->right.data();
+                    float sumL = 0.0f, sumR = 0.0f;
+                    float prevL = inL, prevR = inR;
+                    for (int k = 1; k <= echoes; ++k)
+                    {
+                        // Line k - 1 gets the value of this sample (the input or echo k - 1) after it was read.
+                        const int base = (k - 1) * len;
+                        float eL = 0.0f, eR = 0.0f;
+                        for (int m = 0; m < 4; ++m)
+                        {
+                            const int age = whole + 2 - m;
+                            if (age < 1 || age > cascadeValid)
+                                continue;
+                            int pos = cascadeWrite - age;
+                            if (pos < 0)
+                                pos += len;
+                            eL += w[m] * hl[base + pos];
+                            eR += w[m] * hr[base + pos];
+                        }
+                        hl[base + cascadeWrite] = prevL;
+                        hr[base + cascadeWrite] = prevR;
+                        if (toneOn)
+                        {
+                            auto& sl = countTone[(size_t) (2 * (k - 1))];
+                            auto& sr = countTone[(size_t) (2 * (k - 1) + 1)];
+                            sl = eL + toneCoef * (sl - eL);
+                            sr = eR + toneCoef * (sr - eR);
+                            eL = sl;
+                            eR = sr;
+                        }
+                        prevL = eL;
+                        prevR = eR;
+                        if ((k & 1) != 0)
+                            eL *= 1.0f - s.delayWidth;
+                        else
+                            eR *= 1.0f - s.delayWidth;
+                        sumL += eL;
+                        sumR += eR;
+                    }
+                    cascadeWrite = (cascadeWrite + 1) % len;
+                    ++cascadeValid;
+                    wetL[i] += sumL * s.delayMix;
+                    wetR[i] += sumR * s.delayMix;
+                }
+            }
+            else if (countMode)
             {
                 // VERIFIED: as in the fade mode, each pass reads the exact delay with a 4-point Catmull-Rom
                 // interpolation, so echo k is that kernel k times (taps from the delay k (whole - 1) to k (whole + 2); taps
@@ -537,7 +617,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
                 // VERIFIED: Stacker reads the exact delay, not a whole sample, with a 4-point Catmull-Rom
                 // interpolation in each pass, so echo k is the kernel k times. The echoes match within -35 dB, mostly
                 // below -50 dB; the rest is the float precision of the delay time, which grows over many passes.
-                const float delaySamples = delayTimeSmoothed.getNextValue() * (float) sampleRate;
+                const float delaySamples = juce::jmin (delayTimeSmoothed.getNextValue() * (float) sampleRate + modSamples,
+                                                       (float) (delayLen - 4));
                 const int whole = (int) delaySamples;
                 const float frac = 1.0f - (delaySamples - (float) whole);     // read position (write - whole - 1) + frac
                 const int i0 = (delayWrite - whole - 1 + 2 * delayLen) % delayLen;
@@ -614,6 +695,11 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
         duckEnv = 0.0f;
         for (auto& r : returnStrips)
             advancePump (r, numSamples);
+        // The modulation runs on (free from prepare()).
+        delayModHubSmoothed.setTargetValue (juce::jlimit (0.0f, (float) maxDelayModSeconds, s.delayModHub));
+        delayModHubSmoothed.skip (numSamples);
+        delayModPhase += (double) numSamples * juce::jmax (0.0, (double) s.delayModRateHz) / sampleRate;
+        delayModPhase -= std::floor (delayModPhase);
     }
 
     // 5. Output gain

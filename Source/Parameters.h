@@ -152,6 +152,8 @@ namespace ids
     inline const juce::String pDelayMode { "P_dmode" };     // Fade (echoes fade with the feedback) / Count (N echoes at full level)
     inline const juce::String pDelayEchoes { "P_dechoes" }; // 1 to 20, for Count
     inline const juce::String pDelayWidth { "P_dwidth" };
+    inline const juce::String pDelayModDepth { "P_dmoddepth" };   // the control position of Stacker
+    inline const juce::String pDelayModRate { "P_dmodrate" };     // the control position of Stacker, shown in Hz
     inline const juce::String pDelayTone { "P_dtone" };
     inline const juce::String pDelayMix  { "P_dmix" };
     inline const juce::String pDuck      { "P_duck" };

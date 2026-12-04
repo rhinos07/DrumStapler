@@ -762,6 +762,8 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     }
     s.delayWidth = param (ids::pDelayWidth);
     s.delayTone = param (ids::pDelayTone);
+    s.delayModHub = (float) stacker::delayModHubSeconds (param (ids::pDelayModDepth), s.delayEchoes > 0);
+    s.delayModRateHz = (float) stacker::delayModRateHz (param (ids::pDelayModRate));
     s.duck = param (ids::pDuck);
     s.duckReleaseMs = param (ids::pDuckRel);
     s.roomSize = param (ids::pRoomSize);

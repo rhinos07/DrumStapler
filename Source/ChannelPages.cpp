@@ -413,7 +413,7 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
       eq (p, "EQ", masterColour, 4),
       compressor (p, "COMPRESSOR", masterColour, 6),
       exportSection (p, "EXPORT", masterColour, 1),
-      space (p, "SPACE", masterColour, 14),
+      space (p, "SPACE", masterColour, 16),
       impulse (p, "IMPULSE RESPONSE", masterColour, 4)
 {
     drive.addKnob (ids::fxDrive, "Drive");
@@ -440,6 +440,8 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
     delayEchoes = &space.addKnob (ids::pDelayEchoes, "Echoes");
     space.addKnob (ids::pDelayWidth, "Width");
     space.addKnob (ids::pDelayTone, "Tone");
+    space.addKnob (ids::pDelayModDepth, "Depth").setTooltip ("Delay modulation: depth (swing up to 62.5 ms in Fade, 25 ms in Count)");
+    space.addKnob (ids::pDelayModRate, "Rate").setTooltip ("Delay modulation: rate (0.01 to 10 Hz, free running)");
     space.addKnob (ids::pDelayMix, "Delay Mix");
     space.addKnob (ids::pDuck, "Ducking");
     space.addKnob (ids::pDuckRel, "Duck Release");
@@ -550,7 +552,7 @@ void MasterPage::resized()
     top.removeFromLeft (sectionGap);
     exportSection.setBounds (top);
 
-    impulse.setBounds (area.removeFromRight (400));
+    impulse.setBounds (area.removeFromRight (296));
     area.removeFromRight (sectionGap);
     space.setBounds (area);
 
@@ -582,14 +584,41 @@ void MasterPage::resized()
         }
     }
 
+    // IMPULSE RESPONSE: the two menus get 1.5 columns as well.
+    {
+        juce::Array<juce::Component*> cells;
+        for (auto* c : impulse.getChildren())
+            if (c->getComponentID().startsWith ("ctl-"))
+                cells.add (c);
+        const auto isMenu = [] (const juce::Component* c)
+        {
+            return c->getComponentID() == "ctl-" + ids::pRoomHiPass || c->getComponentID() == "ctl-" + ids::pRoomTune;
+        };
+        if (! cells.isEmpty())
+        {
+            float units = 0.0f;
+            for (auto* c : cells)
+                units += isMenu (c) ? 1.5f : 1.0f;
+            const int x0 = cells.getFirst()->getX();
+            const float unitWidth = (float) (cells.getLast()->getRight() - x0) / units;
+            float x = (float) x0;
+            for (auto* c : cells)
+            {
+                const float w = unitWidth * (isMenu (c) ? 1.5f : 1.0f);
+                c->setBounds (juce::roundToInt (x), c->getY(), juce::roundToInt (x + w) - juce::roundToInt (x), c->getHeight());
+                x += w;
+            }
+        }
+    }
+
     exportButton.setBounds (exportSection.getHeaderArea().translated (exportSection.getX(), exportSection.getY())
                                 .withSizeKeepingCentre (exportSection.getWidth() - 24, 28));
     // One row: load, remove and the name of the file; the controls below.
     auto buttons = impulse.getHeaderArea().translated (impulse.getX(), impulse.getY()).withHeight (28);
-    loadImpulseButton.setBounds (buttons.removeFromLeft (96));
+    loadImpulseButton.setBounds (buttons.removeFromLeft (84));
     buttons.removeFromLeft (6);
-    removeImpulseButton.setBounds (buttons.removeFromLeft (80));
-    buttons.removeFromLeft (10);
+    removeImpulseButton.setBounds (buttons.removeFromLeft (72));
+    buttons.removeFromLeft (8);
     impulseLabel.setBounds (buttons.withTrimmedTop (7));
 }
 

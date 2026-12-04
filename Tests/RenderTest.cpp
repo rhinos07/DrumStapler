@@ -10,6 +10,7 @@
 #include "DrumVoice.h"
 #include <map>
 #include <set>
+#include <tuple>
 #include <complex>
 #include <iostream>
 
@@ -475,22 +476,23 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     // Delay, impulse and sends
     const Attributes delay { { "MixerSendA2", "0.3" }, { "MixerSendA4", "0.3" } };
     const Attributes impulse { { "MixerSendB2", "0.3" }, { "MixerSendB4", "0.3" } };
-    // Time, Sync, Length (feedback) and Width are converted since the delay packages: the modulation marks a
-    // sounding delay.
-    const auto wide = with (delay, { { "DelayModDepth", "0.5" } });
-    expect (wide, "Delay", "modulation", true, "delay sounds");
-    expect ({ { "DelayModDepth", "0.5" } }, "Delay", "modulation", false, "no send");
-    expect (with (wide, { { "MixerMute5", "1" } }), "Delay", "modulation", false, "return muted");
-    expect (with (wide, { { "MixerFader5", "0" } }), "Delay", "modulation", false, "return fader down");
-    expect ({ { "MixerSendA1", "0.3" }, { "DelayModDepth", "0.5" } }, "Delay", "modulation", false, "send only from an empty layer");
+    // Time, Sync, Length (feedback), Width and the modulation are converted since the delay packages: the shape of
+    // the echo count mode marks a sounding delay.
+    const auto wide = with (delay, { { "DelayMode", "1" } });
+    expect (wide, "Delay", "shape", true, "delay sounds");
+    expect ({ { "DelayMode", "1" } }, "Delay", "shape", false, "no send");
+    expect (with (wide, { { "MixerMute5", "1" } }), "Delay", "shape", false, "return muted");
+    expect (with (wide, { { "MixerFader5", "0" } }), "Delay", "shape", false, "return fader down");
+    expect ({ { "MixerSendA1", "0.3" }, { "DelayMode", "1" } }, "Delay", "shape", false, "send only from an empty layer");
+    // ERGEBNIS-OFFEN-66: the modulation is converted, Triplet and Dotted have no effect.
+    expect (with (delay, { { "DelayModDepth", "0.5" }, { "DelayModRate", "0.3" } }), "Delay", "modulation", false, "modulation is converted");
+    expect (with (delay, { { "DelayTriplet", "0" }, { "DelayDotted", "0" } }), "Delay", "triplet", false, "Triplet and Dotted have no effect");
     expect (with (delay, { { "DelayWidth", "0.5" } }), "Delay", "width", false, "Width is converted");
     expect (with (delay, { { "DelaySync", "0" } }), "Delay", "time", false, "Sync off is converted");
     expect (with (delay, { { "DelayLength", "0.9" } }), "Delay", "length", false, "Length is converted");
     expect (with (delay, { { "DelaySync", "0" }, { "DelayTriplet", "0" } }), "Delay", "triplet", false, "Triplet without Sync");
     for (const auto& [attribute, value, item] : std::vector<std::array<juce::String, 3>> {
-             { "DelayMode", "1", "shape" },
-             { "DelayModDepth", "0.1", "modulation" },
-             { "DelayTriplet", "0", "triplet and dotted switches" }, { "DelayDotted", "0", "triplet and dotted switches" } })
+             { "DelayMode", "1", "shape" } })
     {
         expect (with (delay, { { attribute, value } }), "Delay", item, true, attribute + " = " + value);
         expect (delay, "Delay", item, false, attribute + " neutral");
@@ -519,7 +521,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
                               { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" },
                               { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
                               { "DelayShape", "0.9" },
-                              { "DelayModDepth", "0.2" }, { "DelayTriplet", "0" },
+                              { "DelayTriplet", "0" },
                               { "DelayDotted", "0" }, { "ReverbReverse", "1" }, { "ReverbWidth", "0.2" } };
     juce::MemoryBlock stateWithout, stateWith;
     const bool loadedWithout = load (base);
@@ -3379,7 +3381,7 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
     skFile.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
 <Stacker SampleLayerPath1="C:\Nowhere\Missing Kick 01.wav" MixerFader1="0.76" SampleLoopMode1="1"
   SynthActive="1" AmpEnv4EndPoint="0" MixerFader4="0.76" AmpEnv4Switch="0" GlobalGate="1"
-  MixerSendA4="0.5" MixerFader5="0.76" DelayModDepth="0.5"
+  MixerSendA4="0.5" MixerFader5="0.76" DelayMode="1"
   MixerSendB4="0.4" MixerFader6="0.76" ReverbReverse="1" GlobalLength="0.4" ReverbImpulsePath="C:\Nowhere\Missing IR.wav"/>
 )");
     const auto emptySk = folder.getChildFile ("Nothing.sk");
@@ -4670,6 +4672,118 @@ void testDelay (const juce::File& outDir)
     }
     check (widthWrong.isEmpty(), "delay width: echos alternate right / left by (1 + w) / (1 - w), the middle stays"
                                      + (widthWrong.isEmpty() ? juce::String() : ": " + widthWrong.joinIntoString (", ")));
+}
+
+// Modulation of the delay time (ERGEBNIS-OFFEN-66). The expected values are written here again on purpose.
+void testDelayModulation()
+{
+    std::cout << "\n--- Delay modulation ---\n";
+    namespace sc = stacker;
+    // The measured rates (MD2 to MD8) within 0.01 %.
+    bool ratesOk = true;
+    for (const auto& [r, hz] : { std::pair (0.0f, 0.0100), std::pair (0.055f, 0.10390), std::pair (0.25f, 0.59467), std::pair (0.323f, 0.86590),
+                                 std::pair (0.5f, 1.83237), std::pair (0.75f, 4.45254), std::pair (1.0f, 10.00046) })
+        ratesOk = ratesOk && std::abs (sc::delayModRateHz (r) / hz - 1.0) < 1e-4;
+    check (ratesOk, "delay modulation: the rate meets the 7 measured values within 0.01 % (0.01 to 10 Hz, MD2 to MD8)");
+    check (std::abs (sc::delayModHubSeconds (1.0f, true) - 0.025) < 1e-12 && std::abs (sc::delayModHubSeconds (0.25f, true) - 0.00625) < 1e-12
+               && std::abs (sc::delayModHubSeconds (0.25f, false) - 0.015625) < 1e-12 && sc::delayModHubSeconds (0.0f, false) == 0.0,
+           "delay modulation: swing 25 ms x depth in the echo count mode, 62.5 ms x depth in the fade mode (MD9 to MD12, MD19)");
+
+    // Impulses every 0.25 s; echo 1 comes at t1 with t1 - tau (t1) = n0, echo 2 at t2 with t2 - tau (t2) = t1, where
+    // tau (t) = tau0 + H / 2 (1 + sin (2 pi f t)) and t counts from prepare(). The delay is off for the first 0.3 s:
+    // the sine runs on.
+    const double sr = 48000.0, tau0 = 2400.0, rateHz = 1.8324;
+    auto run = [&] (int echoes, double hubSeconds)
+    {
+        ds::FxChain chain;
+        chain.prepare (sr, 512);
+        if (echoes > 0)
+            chain.ensureEchoHistory();
+        ds::FxSettings st;
+        st.delaySeconds = tau0 / sr;
+        st.delayFeedback = 0.0f;
+        st.delayEchoes = echoes;
+        st.delayTone = 20000.0f;
+        st.delayWidth = 0.0f;
+        st.duck = 0.0f;
+        st.delayModHub = (float) hubSeconds;
+        st.delayModRateHz = (float) rateHz;
+        const int total = (int) (3.0 * sr);
+        std::vector<float> out ((size_t) total, 0.0f);
+        juce::AudioBuffer<float> buffer (2, 512);
+        for (int pos = 0; pos < total; pos += 512)
+        {
+            st.delayMix = pos < (int) (0.3 * sr) ? 0.0f : 1.0f;
+            buffer.clear();
+            for (int i = 0; i < 512; ++i)
+                if (pos + i >= (int) (0.5 * sr) && (pos + i) % 12000 == 0)
+                    buffer.setSample (0, i, 1.0f), buffer.setSample (1, i, 1.0f);
+            processWithSends (chain, buffer, 512, st);
+            for (int i = 0; i < 512 && pos + i < total; ++i)
+                out[(size_t) (pos + i)] = buffer.getSample (0, i);
+        }
+        return out;
+    };
+    const auto tau = [&] (double t, double hub) { return tau0 + 0.5 * hub * sr * (1.0 + std::sin (juce::MathConstants<double>::twoPi * rateHz * t / sr)); };
+    auto arrival = [&] (double from, double hub)
+    {
+        double t = from + tau0;
+        for (int i = 0; i < 50; ++i)
+            t = from + tau (t, hub);
+        return t;
+    };
+    auto centroid = [] (const std::vector<float>& x, double a, double b)
+    {
+        double sum = 0.0, moment = 0.0;
+        for (int i = (int) a; i <= (int) b; ++i)
+            sum += x[(size_t) i], moment += (double) i * x[(size_t) i];
+        return std::abs (sum) > 1e-6 ? moment / sum : -1.0;
+    };
+    for (const auto& [echoes, hubSeconds, name] : { std::tuple (0, 0.0625 * 0.4, "fade mode"), std::tuple (2, 0.025, "echo count mode") })
+    {
+        const auto out = run (echoes, hubSeconds);
+        const double hub = hubSeconds;
+        double worst1 = 0.0, worst2 = 0.0, low = 1e9, high = 0.0;
+        for (int n0 = 24000; n0 + 12000 < (int) out.size(); n0 += 12000)
+        {
+            const double t1 = arrival (n0, hub);
+            const double c1 = centroid (out, n0 + tau0 - 8, n0 + tau0 + hub * sr + 8);
+            worst1 = std::max (worst1, std::abs (c1 - t1));
+            low = std::min (low, c1 - n0);
+            high = std::max (high, c1 - n0);
+            if (echoes == 2)
+            {
+                const double t2 = arrival (t1, hub);
+                worst2 = std::max (worst2, std::abs (centroid (out, n0 + 2 * tau0 - 8, n0 + 2 * tau0 + 2 * hub * sr + 8) - t2));
+            }
+        }
+        check (worst1 < 0.2 && worst2 < 0.3 && high - low > 0.7 * hub * sr,
+               juce::String ("delay modulation, ") + name + ": the echoes follow tau0 + H/2 (1 + sin) from the start of the plugin (echo 1 within "
+                   + juce::String (worst1, 3) + " samples" + (echoes == 2 ? ", echo 2 modulated again within " + juce::String (worst2, 3) : juce::String())
+                   + "; delay " + juce::String (low / sr * 1000.0, 2) + " to " + juce::String (high / sr * 1000.0, 2) + " ms)");
+    }
+
+    // Import: depth and rate as the controls of Stacker; the rate shows in Hz.
+    {
+        const auto sk = juce::File::createTempFile (".sk");
+        sk.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker SynthActive="1" MixerSendA4="0.5" MixerFader5="0.76" DelayModDepth="0.25" DelayModRate="0.5"/>
+)");
+        DrumStaplerProcessor p;
+        std::vector<ds::ImportNote> notes;
+        const bool ok = p.importStackerPreset (sk, notes);
+        auto* depth = p.apvts.getParameter (ids::pDelayModDepth);
+        auto* rate = p.apvts.getParameter (ids::pDelayModRate);
+        bool noted = false;
+        for (const auto& n : notes)
+            noted = noted || n.text.contains ("modulation");
+        check (ok && std::abs (p.apvts.getRawParameterValue (ids::pDelayModDepth)->load() - 0.25f) < 1e-6f
+                   && std::abs (p.apvts.getRawParameterValue (ids::pDelayModRate)->load() - 0.5f) < 1e-6f && ! noted
+                   && depth != nullptr && rate != nullptr && rate->getText (0.5f, 20) == "1.83 Hz" && rate->getText (0.0f, 20) == "0.01 Hz"
+                   && rate->getText (1.0f, 20) == "10.0 Hz",
+               "delay modulation: the import reads depth and rate without a note; the rate shows " + (rate != nullptr ? rate->getText (0.5f, 20) : juce::String()));
+        sk.deleteFile();
+    }
 }
 
 // Order of the insert effects (packages 41, 42, RF1/RF3): the EQ is behind the Clip Filter. A 1 kHz peak of
@@ -8722,6 +8836,7 @@ int main (int argc, char* argv[])
     testCalibrationEq();
     testFilterSlope();
     testDelay (outDir);
+    testDelayModulation();
     testInsertOrder();
     testStereoTools (outDir);
     testFlanger (outDir);
