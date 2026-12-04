@@ -983,11 +983,11 @@ juce::String HelpPage::helpText()
         + "SCATTER AND HUMANIZE\nSCATTER has the fixed start offset of each channel, as in Stacker. HUMANIZE is new: variation per hit, added to the fixed offsets. After a Stacker import it is off.\n\n"
         + "AMP AND PITCH: SIMPLE " + dot + " SHAPE " + dot + " OFF\nSIMPLE has a few knobs (attack, hold, decay or the pitch sweep of the synth). SHAPE is the multi-point envelope of Stacker. OFF: a sample plays to its end, or there is no pitch envelope. The synth has no OFF.\n\n"
         + "NOISE " + dot + " SY\nThe own envelope of the synth noise, as in Stacker. Its length is a note value of the host tempo (T = triplet). OFF: the noise uses DECAY, or follows the AMP shape of the synth.\n\n"
-        + "MOD ENV\nMod envelopes 1-4, as MOD 1-4 in Stacker: they restart with each note and move filters, Clip Filter and synth like a macro with their running value. The length is a note value of the host tempo. ASSIGNMENTS lists what they move. A Stacker import brings them along. Delay Pump and Room Pump are the envelopes of the return pumps.\n\n"
+        + "MOD ENV\nMod envelopes 1-4, as MOD 1-4 in Stacker: they restart with each note and move filters, Clip Filter and synth like a macro with their running value. The length is a note value of the host tempo; with LOOP an envelope starts again after its length. ASSIGNMENTS lists what they move. A Stacker import brings them along. Delay Pump and Room Pump are the envelopes of the return pumps.\n\n"
         + "MOVING A CONTROL SWITCHES ITS UNIT ON\nAs in Stacker, the filter, EQ, Clip Filter and the synth switch on when you move one of their controls. Automation and loading do not switch anything on.\n\n"
         + "STACKER IMPORT\nThe line below the preset name shows the import status. Click it to see the notes by channel: not converted, approximated or missing file. Click a note to open its channel. Every import is an approximation, also without notes. The notes are not saved with a project.\n\n"
         + "DIGITIZE\nOn the MOD page, first in the effects of each channel: fewer bits, a lower sample rate (Rate), noise that follows the level, and mix, as in Stacker.\n\n"
-        + "NOT THERE YET\nGate, loop and normalise, the waveform editor, looping mod envelopes and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
+        + "NOT THERE YET\nGate, loop and normalise, the waveform editor and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
 }
 
 HelpPage::HelpPage()

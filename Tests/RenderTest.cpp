@@ -881,6 +881,34 @@ void testEnvelopeModes (const juce::File& outDir, const juce::File& stackerFolde
     check (layoutOk, "ENV page: the mode buttons have enough space and do not overlap");
     check (clickOk, "ENV page: a click changes only the mode of the selected envelope");
 
+    // MOD ENV: LOOP sits in the row of SHAPE / OFF for mod envelopes 1..4 only, and switches only the shown one.
+    {
+        auto* loop = dynamic_cast<juce::TextButton*> (page.findChildWithID ("env-loop"));
+        bool loopVisible = loop != nullptr, loopClick = loop != nullptr, loopLayout = loop != nullptr;
+        for (int k = 0; loop != nullptr && k < ds::ui::numEnvelopePageSlots; ++k)
+        {
+            page.select (0, false, false, k);
+            const bool modEnv = k < numModEnvelopes;
+            loopVisible = loopVisible && loop->isVisible() == modEnv;
+            if (! modEnv)
+                continue;
+            for (const auto m : { Mode::shape, Mode::off })
+                loopLayout = loopLayout && button (m)->isVisible() && loop->getWidth() >= 40
+                             && ! loop->getBounds().intersects (button (m)->getBounds()) && page.getLocalBounds().contains (loop->getBounds());
+            loop->onClick();
+            const auto envs = u->getEnvelopes();
+            for (int j = 0; j < numModEnvelopes; ++j)
+                loopClick = loopClick && envs.mod[(size_t) j].loop == (j == k);
+            loopClick = loopClick && loop->getToggleState();
+            loop->onClick();
+            loopClick = loopClick && ! u->getEnvelopes().mod[(size_t) k].loop && ! loop->getToggleState();
+        }
+        page.select (0, false);
+        loopVisible = loopVisible && loop != nullptr && ! loop->isVisible();
+        check (loopVisible && loopLayout && loopClick,
+               "MOD ENV page: LOOP only for mod envelopes 1..4, next to SHAPE / OFF, switches only the shown envelope");
+    }
+
     // Screenshots of the three modes of a sample layer
     ds::ui::DrumLookAndFeel lookAndFeel;
     page.setLookAndFeel (&lookAndFeel);
@@ -5098,7 +5126,8 @@ void testReturns (const juce::File& outDir)
     std::vector<float> noise ((size_t) total);
     for (int i = 0; i < (int) (0.02 * sr); ++i)
         noise[(size_t) i] = rnd.nextFloat() * 2.0f - 1.0f;
-    const auto noiseIn = [&] (int i) { return noise[(size_t) i]; };
+    // Silence after the burst: some runs are longer than the vector (reading past its end gave random values).
+    const auto noiseIn = [&] (int i) { return i < (int) noise.size() ? noise[(size_t) i] : 0.0f; };
 
     // Filter and EQ sit behind the feedback: the return with them = the return without them, filtered once (RT11 to RT13).
     {
@@ -5236,8 +5265,11 @@ void testReturns (const juce::File& outDir)
         roomPlain.returns[0] = {};
         const auto roomB = runChain (roomPlain, noiseIn, n, { 0 });
         const auto roomC = runChain (roomPump, noiseIn, n, { 0 });
-        check (dryDiff < 1e-6f && distance (roomA, roomB) == 0.0f && distance (roomC, roomB) > 0.01f,
-               "pump: the delay pump does not act on the room, the room pump does; the dry signal stays (RU9, RU11)");
+        const float delayPumpOnRoomDiff = distance (roomA, roomB), roomPumpDiff = distance (roomC, roomB);
+        check (dryDiff < 1e-6f && delayPumpOnRoomDiff == 0.0f && roomPumpDiff > 0.01f,
+               "pump: the delay pump does not act on the room, the room pump does; the dry signal stays (RU9, RU11) (dry "
+                   + juce::String (dryDiff, 9) + ", delay pump on the room " + juce::String (delayPumpOnRoomDiff, 9) + ", room pump "
+                   + juce::String (roomPumpDiff, 4) + ")");
     }
 
     // Processor: the MIDI note starts the pump again; the length follows the tempo (120 BPM without host).
@@ -5449,11 +5481,41 @@ void testModEnvelopes (const juce::File& outDir)
                    + juce::String (early, 1) + " dB to no slot) (HK4, HK9)");
     }
     {
+        // LOOP: the position starts again after the length (ERGEBNIS-OFFEN-45/47, ML1, BT1).
+        ModEnvelope looped;
+        looped.loop = true;
+        const ModEnvelope once;
+        check (std::abs (looped.phaseAt (5000.0, 4000.0) - 0.25) < 1e-12 && std::abs (looped.phaseAt (12000.0, 4000.0)) < 1e-12
+                   && std::abs (once.phaseAt (5000.0, 4000.0) - 1.25) < 1e-12,
+               "mod envelope loop: position modulo the length, without loop it runs past the end (the last level holds)");
+
+        // A ramp 0 -> 1 over 1/6 beat (4000 samples at 120 BPM): with LOOP it is low again shortly after each
+        // length (e about 0.05, the high cut already moves with that), without LOOP it holds 1 there.
+        auto ramp = shape ({ 0.0f, 1.0f }, 3);
+        auto rampLoop = ramp;
+        rampLoop.loop = true;
+        const auto held = render (envSlots, ramp, 0.0f);
+        const auto loop = render (envSlots, rampLoop, 0.0f);
+        const auto off = render (none, ModEnvelope(), 0.0f);
+        const auto mac = render (macroSlots, ModEnvelope(), 1.0f);
+        const double T = 4000.0 / sr;
+        const double loopLow = distanceDb (loop, off, 2.0 * T + 0.004, 2.0 * T + 0.006);
+        const double heldLow = distanceDb (held, off, 2.0 * T + 0.004, 2.0 * T + 0.006);
+        const double loopHigh = distanceDb (loop, mac, 3.0 * T - 0.004, 3.0 * T - 0.001);
+        const double same = distanceDb (loop, held, 0.0, T - 0.001);
+        const double loopEarly = distanceDb (loop, off, 2.0 * T + 0.004, 2.0 * T + 0.0045);
+        check (loopLow < heldLow - 20.0 && loopEarly < loopLow && loopHigh < -20.0 && same < -100.0,
+               "mod envelope loop: the ramp starts again after each length (ML1, BT1) (" + juce::String (loopLow, 1) + " dB to no slot after the 2nd start, held "
+                   + juce::String (heldLow, 1) + " dB; " + juce::String (loopHigh, 1) + " dB to the macro at 1 before the 3rd start), the first run is the same ("
+                   + juce::String (same, 1) + " dB)");
+    }
+    {
         // The slots and envelopes are saved with the state.
         auto p = std::make_unique<DrumStaplerProcessor>();
         p->setModSlots (envSlots);
         auto envs = p->getEnvelopes();
         envs.mod[2] = shape ({ 0.2f, 0.9f, 0.4f }, 6);
+        envs.mod[2].loop = true;
         p->setEnvelopes (envs);
         juce::MemoryBlock state;
         p->getStateInformation (state);
@@ -5462,12 +5524,12 @@ void testModEnvelopes (const juce::File& outDir)
         const auto slots = q->getModSlots();
         const auto m = q->getEnvelopes().mod[2];
         check (slots.num == 1 && slots.slots[0].envelope == 0 && slots.slots[0].target == ModTarget::highCut && m.usesShape()
-                   && m.division == 6 && m.shape.numPoints == 3 && std::abs (m.shape.level[1] - 0.9f) < 1e-5f
-                   && ! q->getEnvelopes().mod[0].usesShape(),
-               "mod envelope: slots and envelopes are saved with the state");
+                   && m.division == 6 && m.shape.numPoints == 3 && std::abs (m.shape.level[1] - 0.9f) < 1e-5f && m.loop
+                   && ! q->getEnvelopes().mod[0].usesShape() && ! q->getEnvelopes().mod[0].loop,
+               "mod envelope: slots, envelopes and LOOP are saved with the state");
     }
     {
-        // Import: BPMEnv1..4, the source, a looping envelope and an unsupported target.
+        // Import: BPMEnv1..4, the source, a looping envelope (Mod 2, slot 4) and an unsupported target.
         const auto folder = outDir.getChildFile ("modenv");
         folder.createDirectory();
         const auto file = folder.getChildFile ("modenv.sk");
@@ -5483,7 +5545,7 @@ void testModEnvelopes (const juce::File& outDir)
                               "BPMEnv1Level2=\"1\" BPMEnv1Time1=\"1\" BPMEnv1Curve1=\"0.2\" "
                               "BPMEnv3Switch=\"1\" BPMEnv3Loop=\"0\" BPMEnv4Switch=\"1\" BPMEnv4Loop=\"0\" BPMEnv2Switch=\"1\" BPMEnv2Loop=\"1\" "
                               + slot (1, 0.0f, 0, 26, "1") + slot (2, 1.0f / 6.0f, 3, 1, "0.75") + slot (3, 1.0f / 3.0f, 0, 25, "0.25")
-                              + slot (4, 0.1f, 0, 11, "1") + slot (5, 0.0f, 0, 0, "1") + "/>\n");
+                              + slot (4, 0.1f, 0, 26, "1") + slot (5, 0.0f, 0, 0, "1") + "/>\n");
         auto p = std::make_unique<DrumStaplerProcessor>();
         std::vector<ds::ImportNote> notes;
         const bool ok = p->importStackerPreset (file, notes);
@@ -5493,15 +5555,18 @@ void testModEnvelopes (const juce::File& outDir)
         const auto all = texts.joinIntoString (" | ");
         const auto slots = p->getModSlots();
         const auto e1 = p->getEnvelopes().mod[0];
-        const bool slotsOk = slots.num == 3 && slots.slots[0].envelope == 0 && slots.slots[0].target == ModTarget::highCut
+        const bool slotsOk = slots.num == 4 && slots.slots[0].envelope == 0 && slots.slots[0].target == ModTarget::highCut
                              && slots.slots[1].envelope == 2 && slots.slots[1].channel == synthChannel && slots.slots[1].target == ModTarget::synthWave
                              && std::abs (slots.slots[1].amount - 0.5f) < 1e-5f && slots.slots[2].envelope == 3
-                             && slots.slots[2].target == ModTarget::lowCut && std::abs (slots.slots[2].amount + 0.5f) < 1e-5f;
+                             && slots.slots[2].target == ModTarget::lowCut && std::abs (slots.slots[2].amount + 0.5f) < 1e-5f
+                             && slots.slots[3].envelope == 1 && slots.slots[3].target == ModTarget::highCut;
+        const auto envs = p->getEnvelopes();
+        const bool loopOk = envs.mod[1].loop && ! envs.mod[0].loop && ! envs.mod[2].loop && ! envs.mod[3].loop;
         const bool envOk = e1.usesShape() && e1.division == 8 && e1.shape.numPoints == 2 && std::abs (e1.shape.level[1] - 1.0f) < 1e-6f
                            && std::abs (e1.shape.curve[0] - 0.2f) < 1e-6f;
-        check (ok && slotsOk && envOk && all.contains ("1 slot(s) with a source other than a macro")
+        check (ok && slotsOk && envOk && loopOk && ! all.contains ("source other than a macro")
                    && all.contains ("1 mod envelope slot(s) with a target") && ! all.contains ("Hz mode"),
-               "import: BPMEnv1..4 and their slots (Mod 3, Mod 4 by 1/6 and 1/3), a looping envelope and the Tune target are not "
+               "import: BPMEnv1..4 and their slots (Mod 3, Mod 4 by 1/6 and 1/3), Loop of Mod 2 read, the Tune target is not "
                "converted, no Hz mode note (ERGEBNIS-OFFEN-62, -65): " + all);
     }
 }

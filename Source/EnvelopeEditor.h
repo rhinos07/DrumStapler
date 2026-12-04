@@ -131,6 +131,8 @@ private:
 
     std::vector<SimpleControl> simpleControls;
     juce::TextButton resetButton { "RESET" };
+    juce::TextButton loopButton { "LOOP" };            // mod envelopes 1..4 (the pumps have Loop on MASTER FX)
+    bool showsLoop() const noexcept { return modEnvelope >= 0 && ! isPump(); }   // in the row of SHAPE / OFF
     juce::OwnedArray<juce::TextButton> modeButtons;     // in the order of EnvelopeMode
     juce::OwnedArray<juce::TextButton> modEnvButtons;   // 1..4, Delay Pump, Room Pump in MOD ENV
     juce::Slider lengthSlider { juce::Slider::LinearBar, juce::Slider::TextBoxAbove };

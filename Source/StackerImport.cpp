@@ -110,14 +110,14 @@ namespace
     }
 
     // Reads mod envelope k ('BPMEnv1..4'), the source of modulation slots: the same layout as the noise envelope.
-    // Missing attributes: Default.sk (0 -> 1 at the middle -> 0, Division 0.8). 'Loop' is not read here; the
-    // slots of a looping envelope are not converted.
+    // Missing attributes: Default.sk (0 -> 1 at the middle -> 0, Division 0.8, Loop off).
     ModEnvelope readModEnvelope (const Sk& sk, int k)
     {
         ModEnvelope e;
         const juce::String name ("BPMEnv" + juce::String (k + 1));
         e.mode = sk.on (name + "Switch") ? EnvelopeMode::shape : EnvelopeMode::off;
         e.division = stacker::noiseDivisionStep (sk.f (name + "Division", 0.8f));
+        e.loop = sk.on (name + "Loop");
         constexpr float defaultLevel[] { 0.0f, 1.0f, 0.0f };
         constexpr float defaultPos[] { 0.0f, 0.5f, 1.0f };
         e.shape.numPoints = stacker::envelopePoints (sk.f (name + "EndPoint", 2.0f / 7.0f));
@@ -765,11 +765,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         s.amount = stacker::modAmount (sk.f (m + "Depth", 0.5f));
         s.bipolar = sk.on (m + "Polarity");
         if (s.envelope >= 0)
-        {
-            // Only one run per note: a looping envelope (one factory preset) is not converted.
-            if (sk.on ("BPMEnv" + juce::String (s.envelope + 1) + "Loop")) { ++otherSource; continue; }
             s.macro = 0;
-        }
         else if (s.macro < 0)            { ++otherSource; continue; }
         if (s.channel > delayModChannel) { ++otherTarget; continue; }
         const int targetIndex = stacker::modTargetIndex (sk.f (m + "Target"));
