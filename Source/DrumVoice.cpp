@@ -94,6 +94,7 @@ void ChannelFilter::process (float& left, float& right) noexcept
 void DrumVoice::prepare (double newSampleRate, int maxBlockSize)
 {
     sampleRate = newSampleRate;
+    gateLength = stacker::gateSamples (sampleRate);
     juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) maxBlockSize, 2 };
     for (auto& layer : sampleLayers)
     {
@@ -148,6 +149,7 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
         s.stereo.start (s.setup.stereo, sampleRate);
         s.ending = false;
         s.tail = 0;
+        s.gateN = -1;
         active = true;
     }
 
@@ -158,6 +160,7 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
     {
         y.phase = 0.0;
         y.t = 0;
+        y.gateN = -1;
         y.delay = y.setup.delaySamples;
         y.ampEnv = 1.0f;
         y.ampDecayCoef = decayCoefFor ((float) y.setup.decaySamples);
@@ -197,6 +200,19 @@ void DrumVoice::choke()
         return;
     fading = true;
     fadeStep = 1.0f / (float) juce::jmax (1.0, 0.005 * sampleRate);  // 5 ms fade
+}
+
+void DrumVoice::gate()
+{
+    if (! active)
+        return;
+    // A layer that has not started yet (delay, scatter) fades from its own start (VERIFIED, GT16).
+    // ESTIMATE: a second note-off does not restart a gate that runs.
+    for (auto& s : sampleLayers)
+        if (s.running && ! s.ending && s.gateN < 0)
+            s.gateN = 0;
+    if (synthLayer.running && synthLayer.gateN < 0)
+        synthLayer.gateN = 0;
 }
 
 void DrumVoice::kill()
@@ -296,7 +312,7 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
             continue;
         }
 
-        if (! s.ending && (s.pos >= lastPos || s.t >= end))
+        if (! s.ending && (s.pos >= lastPos || s.t >= end || s.gateN >= gateLength))
         {
             s.ending = true;
             s.tail = s.fx.tailSamples() + s.stereo.tailSamples();
@@ -340,14 +356,29 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         else
             s.env *= s.decayCoef;
 
+        float level = s.env;
+        if (s.gateN >= 0)
+        {
+            // Gate: the envelope stops at its value and goes to 0 on the 60 dB curve; the output fades as well.
+            if (s.gateN == 0)
+            {
+                s.gateLevel = s.env;
+                s.gateE = stacker::gateEnvelopeValue ((double) s.env);
+            }
+            const double fade = stacker::gateOutputFade (s.gateN, gateLength);
+            level = ampOff ? (float) (s.env * fade)
+                           : (float) (s.gateLevel * stacker::gateEnvelopeFade (s.gateE, s.gateN, gateLength) * fade);
+            ++s.gateN;
+        }
+
         const double readPos = s.setup.reverse ? lastPos - s.pos : s.pos;
         float l = readHermite (srcL, frames, readPos);
         float r = readHermite (srcR, frames, readPos);
 
         // As in Stacker (calibration, packages 41, 45, 47, 48): envelope -> Clip Filter -> EQ -> Flanger -> Mod Shift -> layer filter ->
         // stereo tools -> pan and fader. The envelope acts before the insert effects (the distortion follows it).
-        l *= s.env;
-        r *= s.env;
+        l *= level;
+        r *= level;
         s.fx.process (l, r);
         s.filter.process (l, r);
         s.stereo.process (l, r);
@@ -397,7 +428,8 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
             continue;
         }
 
-        if (y.t >= end)
+        // Gate: the noise is not faded, it stops with the end of the gate (VERIFIED, GT9).
+        if (y.t >= end || y.gateN >= gateLength)
         {
             y.running = false;
             return false;
@@ -436,6 +468,21 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         {
             amp = y.ampEnv;
             y.ampEnv *= y.ampDecayCoef;
+        }
+
+        float gateClick = 1.0f;
+        if (y.gateN >= 0)
+        {
+            // Gate: the oscillator takes the stopped envelope squared, without an output fade (VERIFIED, GR, GK9, GE9).
+            if (y.gateN == 0)
+            {
+                y.gateLevel = amp;
+                y.gateE = stacker::gateEnvelopeValue (std::sqrt ((double) std::max (0.0f, amp)));
+            }
+            const double e = stacker::gateEnvelopeFade (y.gateE, y.gateN, gateLength);
+            amp = (float) (y.gateLevel * e * e);
+            gateClick = (float) (e * e);   // ESTIMATE: the click fades with the oscillator
+            ++y.gateN;
         }
 
         float body = osc * amp * p.oscLevel;
@@ -491,7 +538,7 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         float click = 0.0f;
         if (p.click > 0.0f)
         {
-            click = std::sin (juce::MathConstants<float>::twoPi * (float) y.clickPhase) * y.clickEnv * p.click;
+            click = std::sin (juce::MathConstants<float>::twoPi * (float) y.clickPhase) * y.clickEnv * p.click * gateClick;
             y.clickPhase += clickFreq * invSr;
             y.clickPhase -= std::floor (y.clickPhase);
             y.clickEnv *= y.clickCoef;

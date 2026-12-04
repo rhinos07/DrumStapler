@@ -648,8 +648,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     setParamValue (ids::keyTrack, 0.0f);
     for (int ch = 0; ch < numChannels; ++ch)
         setParamValue (channelId (ch, ids::channelKeyTrack), sk.f ("KeyTracking" + idx (ch), 1.0f) > 0.5f ? 1.0f : 0.0f);
-    if (sk.on ("GlobalGate"))
-        notes.add (ImportNote::general, Kind::notConverted, "Gate mode is not supported; the sound plays its full length");
+    setParamValue (ids::gate, sk.on ("GlobalGate") ? 1.0f : 0.0f);
 
     //--- Macros and modulation slots
     // The target numbers come from the macro names of the factory presets (for example the macros

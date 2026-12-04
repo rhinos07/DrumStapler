@@ -742,6 +742,13 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
         if (msg.isNoteOn())
             handleNoteOn (msg.getNoteNumber(), msg.getVelocity());
+        else if (msg.isNoteOff() && param (ids::gate) > 0.5f)
+        {
+            // VERIFIED (GT11, GQ1, GQ2): every note-off gates all voices that sound, also those of held notes.
+            // Stacker starts it at the beginning of the block; here it starts at the note-off.
+            for (auto& v : voices)
+                v.gate();
+        }
         else if (msg.isAllNotesOff() || msg.isAllSoundOff())
             for (auto& v : voices)
                 v.choke();

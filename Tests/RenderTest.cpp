@@ -80,9 +80,44 @@ Stats analyse (const juce::AudioBuffer<float>& b)
     return s;
 }
 
-// Renders 'seconds' of audio with notes at the given times (seconds).
+// A MIDI event for renderEvents: velocity 0 is a note-off.
+struct NoteEvent
+{
+    double time = 0.0;   // seconds
+    int note = 60;
+    int velocity = 0;
+};
+
+// Renders 'seconds' of audio with the given note-ons and note-offs (sample-accurate).
+juce::AudioBuffer<float> renderEvents (DrumStaplerProcessor& p, double sr, int blockSize, double seconds,
+                                       const std::vector<NoteEvent>& events)
+{
+    const int total = (int) (seconds * sr);
+    juce::AudioBuffer<float> out (2, total);
+    juce::AudioBuffer<float> block (2, blockSize);
+    for (int pos = 0; pos < total; pos += blockSize)
+    {
+        const int n = juce::jmin (blockSize, total - pos);
+        block.setSize (2, n, false, false, true);
+        juce::MidiBuffer midi;
+        for (const auto& e : events)
+        {
+            const int s = (int) std::lround (e.time * sr);
+            if (s >= pos && s < pos + n)
+                midi.addEvent (e.velocity > 0 ? juce::MidiMessage::noteOn (1, e.note, (juce::uint8) e.velocity)
+                                              : juce::MidiMessage::noteOff (1, e.note), s - pos);
+        }
+        p.processBlock (block, midi);
+        for (int ch = 0; ch < 2; ++ch)
+            out.copyFrom (ch, pos, block, ch, 0, n);
+    }
+    return out;
+}
+
+// Renders 'seconds' of audio with notes at the given times (seconds). With 'noteLength' > 0 each note gets a
+// note-off after that many seconds; else there is none.
 juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int blockSize, double seconds,
-                                      std::vector<double> noteTimes, int velocity = 110, int note = 60)
+                                      std::vector<double> noteTimes, int velocity = 110, int note = 60, double noteLength = -1.0)
 {
     const int total = (int) (seconds * sr);
     juce::AudioBuffer<float> out (2, total);
@@ -97,6 +132,9 @@ juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int bl
             const int s = (int) (t * sr);
             if (s >= pos && s < pos + n)
                 midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) velocity), s - pos);
+            const int off = (int) ((t + noteLength) * sr);
+            if (noteLength > 0.0 && off >= pos && off < pos + n)
+                midi.addEvent (juce::MidiMessage::noteOff (1, note), off - pos);
         }
         p.processBlock (block, midi);
         for (int ch = 0; ch < 2; ++ch)
@@ -526,7 +564,8 @@ int scanPresets (const juce::File& stackerFolder, const juce::File& csvFile)
                 ++layers;
 
         renderNotes (p, sr, blockSize, 0.3, {});                 // let the last preset die away
-        const auto out = renderNotes (p, sr, blockSize, 3.0, { 0.0 });
+        // Note-off after 0.1 s as in the recordings of the original (EINZEL); it acts only with the gate.
+        const auto out = renderNotes (p, sr, blockSize, 3.0, { 0.0 }, 110, 60, 0.1);
         const auto s = analyse (out);
         double sum = 0.0;
         int last = 0;
@@ -4764,6 +4803,175 @@ void testDigitize (const juce::File& outDir)
     }
 }
 
+void testGate (const juce::File& outDir)
+{
+    std::cout << "\n--- Gate (note-off fades all voices) ---\n";
+    namespace sc = stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+    const int N = sc::gateSamples (sr);
+    check (N == 2400 && sc::gateSamples (44100.0) == 2205 && std::abs (sc::gateOutputFade (N - 1, N) - 0.001) < 1e-12
+               && std::abs (sc::gateEnvelopeValue (0.239669) - 0.7935) < 1e-3 && std::abs (sc::gateEnvelopeFade (1.0, N, N)) < 1e-12
+               && std::abs (sc::gateEnvelopeFade (0.5, 0, N) - 1.0) < 1e-12,
+           "gate: 50 ms at every sample rate, output fade to -60 dB, E of level 0.5 = 0.7935 (GE3)");
+
+    const auto tone = writeTestSample (outDir, "gate_tone.wav", 300.0f, 100.0f, false);
+    // A flat envelope: two equal points, the third (last) at the end; 10 s long.
+    auto flat = [] (float gain)
+    {
+        LayerEnvelope e;
+        e.mode = EnvelopeMode::shape;
+        e.lengthMs = 10000.0f;
+        e.shape.numPoints = 3;
+        e.shape.level = { gain, gain, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        e.shape.pos = { 0.0f, 0.99f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        return e;
+    };
+    // kind 0: sample layer without amp envelope; 1: sample layer, flat envelope at level 0.5; 2: synth with a flat envelope 1;
+    // 3: synth noise alone.
+    auto make = [&] (int kind, bool gateOn)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        setParam (*p, ids::gate, gateOn ? 1.0f : 0.0f);
+        setParam (*p, ids::choke, 0.0f);
+        auto envs = p->getEnvelopes();
+        if (kind <= 1)
+        {
+            p->loadSampleIntoLayer (0, tone);
+            envs.amp[0] = kind == 0 ? LayerEnvelope { EnvelopeMode::off } : flat (0.239669f);
+        }
+        else
+        {
+            setParam (*p, ids::synOn, 1.0f);
+            setParam (*p, ids::synClick, 0.0f);
+            setParam (*p, ids::synDrive, 0.0f);
+            setParam (*p, ids::synOsc, kind == 2 ? 1.0f : 0.0f);
+            setParam (*p, ids::synNoise, kind == 3 ? 0.5f : 0.0f);
+            setParam (*p, ids::synStartFreq, 300.0f);
+            setParam (*p, ids::synEndFreq, 300.0f);
+            envs.amp[synthChannel] = flat (1.0f);
+        }
+        p->setEnvelopes (envs);
+        p->releaseResources();
+        p->prepareToPlay (sr, blockSize);
+        p->setTestSeed (99);
+        return p;
+    };
+    const std::vector<NoteEvent> hit { { 0.1, 60, 127 }, { 0.3, 60, 0 } };
+    const int off = (int) std::lround (0.3 * sr);
+    // Largest deviation in dB of gate / no gate from the model over the gate (only where the signal is large).
+    auto deviation = [&] (int kind, const std::function<double (int)>& model, bool& silentAfter)
+    {
+        auto a = make (kind, false);
+        auto b = make (kind, true);
+        const auto ref = renderEvents (*a, sr, blockSize, 0.5, hit);
+        const auto gated = renderEvents (*b, sr, blockSize, 0.5, hit);
+        const float peak = ref.getMagnitude (0, off - 2000, 2000);
+        double worst = 0.0;
+        for (int n = 20; n < N - 200; ++n)
+        {
+            const float r = ref.getSample (0, off + n);
+            if (std::abs (r) < 0.3f * peak)
+                continue;
+            worst = std::max (worst, std::abs (20.0 * std::log10 (std::abs (gated.getSample (0, off + n) / r) / model (n))));
+        }
+        silentAfter = gated.getMagnitude (0, off + N + 2, gated.getNumSamples() - off - N - 2) == 0.0f
+                      && gated.getMagnitude (0, off - 2000, 2000) > 0.0f;
+        bool same = true;
+        for (int i = 0; i < off; ++i)
+            same = same && gated.getSample (0, i) == ref.getSample (0, i);
+        return same ? worst : 99.0;
+    };
+
+    bool silent0 = false, silent1 = false, silent2 = false;
+    const double d0 = deviation (0, [&] (int n) { return sc::gateOutputFade (n, N); }, silent0);
+    const double e1 = sc::gateEnvelopeValue (0.239669);
+    const double d1 = deviation (1, [&] (int n) { return sc::gateOutputFade (n, N) * sc::gateEnvelopeFade (e1, n, N); }, silent1);
+    const double d2 = deviation (2, [&] (int n) { const double e = sc::gateEnvelopeFade (1.0, n, N); return e * e; }, silent2);
+    check (d0 < 0.01 && silent0, "gate: sample layer without envelope fades 1000^(-(n+1)/N), silent after 50 ms (GT1 to GT4), "
+                                     + juce::String (d0, 4) + " dB");
+    check (d1 < 0.05 && silent1, "gate: sample layer with a flat envelope at level 0.5: output fade times f(E (1 - n/N)) / f(E) (GE3), "
+                                     + juce::String (d1, 4) + " dB");
+    check (d2 < 0.01 && silent2, "gate: synth with the envelope at 1: f(1 - n/N)^2, no output fade (GE9, GT7), " + juce::String (d2, 4) + " dB");
+
+    // Synth noise: not faded, cut at the end of the gate (GT9).
+    {
+        auto a = make (3, false);
+        auto b = make (3, true);
+        const auto ref = renderEvents (*a, sr, blockSize, 0.5, hit);
+        const auto gated = renderEvents (*b, sr, blockSize, 0.5, hit);
+        double ea = 0.0, eb = 0.0;
+        for (int n = 0; n < N; ++n)
+        {
+            ea += std::pow (ref.getSample (0, off + n), 2.0);
+            eb += std::pow (gated.getSample (0, off + n), 2.0);
+        }
+        const double ratio = 10.0 * std::log10 (eb / ea);
+        check (std::abs (ratio) < 0.01 && gated.getMagnitude (0, off + N, 4000) == 0.0f,
+               "gate: the synth noise keeps its level and stops after 50 ms (" + juce::String (ratio, 3) + " dB)");
+    }
+
+    // Several notes: one note-off ends both (GT11, GQ1); a note after the note-off sounds in full (GQ3); gate off: no effect (GT5).
+    {
+        auto two = make (0, true);
+        const auto both = renderEvents (*two, sr, blockSize, 0.5, { { 0.1, 60, 127 }, { 0.2, 72, 127 }, { 0.3, 60, 0 } });
+        auto again = make (0, true);
+        const auto late = renderEvents (*again, sr, blockSize, 0.6, { { 0.1, 60, 127 }, { 0.3, 60, 0 }, { 0.31, 72, 127 } });
+        auto alone = make (0, true);
+        const auto only = renderEvents (*alone, sr, blockSize, 0.6, { { 0.31, 72, 127 } });
+        double d = 0.0, e = 0.0;
+        for (int i = off + N + 10; i < late.getNumSamples(); ++i)
+        {
+            d += std::pow (late.getSample (0, i) - only.getSample (0, i), 2.0);
+            e += std::pow (only.getSample (0, i), 2.0);
+        }
+        auto offOn = make (0, false);
+        auto offOff = make (0, false);
+        const auto withNoteOff = renderEvents (*offOn, sr, blockSize, 0.5, hit);
+        const auto withoutNoteOff = renderEvents (*offOff, sr, blockSize, 0.5, { { 0.1, 60, 127 } });
+        bool identical = true;
+        for (int i = 0; i < withNoteOff.getNumSamples(); ++i)
+            identical = identical && withNoteOff.getSample (0, i) == withoutNoteOff.getSample (0, i);
+        check (both.getMagnitude (0, off + N + 2, both.getNumSamples() - off - N - 2) == 0.0f
+                   && 10.0 * std::log10 (d / e + 1e-30) < -100.0 && e > 0.0 && identical,
+               "gate: one note-off ends all voices, a later note sounds in full, without the gate a note-off changes nothing");
+    }
+
+    // A layer that starts after the note-off (offset 60 ms, note-off after 10 ms) fades from its own start (GT16).
+    {
+        auto p = make (0, true);
+        setParam (*p, layerId (0, ids::offset), 60.0f);
+        const auto out = renderEvents (*p, sr, blockSize, 0.5, { { 0.1, 60, 127 }, { 0.11, 60, 0 } });
+        const int start = (int) std::lround (0.16 * sr);
+        check (out.getMagnitude (0, start - 200, 200) == 0.0f && out.getMagnitude (0, start, 200) > 0.0f
+                   && out.getMagnitude (0, start + N + 100, 4000) == 0.0f,
+               "gate: a layer that starts after the note-off sounds and fades out in 50 ms from its start");
+    }
+
+    // Import: 'GlobalGate' sets the switch; no note any more.
+    {
+        const auto folder = outDir.getChildFile ("gate");
+        folder.createDirectory();
+        auto import = [&] (const juce::String& gate, bool& note)
+        {
+            const auto file = folder.getChildFile ("gate.sk");
+            file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SynthActive=\"1\" GlobalGate=\"" + gate + "\"/>\n");
+            DrumStaplerProcessor p;
+            std::vector<ds::ImportNote> notes;
+            const bool ok = p.importStackerPreset (file, notes);
+            note = false;
+            for (const auto& n : notes)
+                note = note || n.text.containsIgnoreCase ("gate");
+            return ok ? p.apvts.getRawParameterValue (ids::gate)->load() : -1.0f;
+        };
+        bool note1 = true, note0 = true;
+        check (import ("1", note1) > 0.5f && import ("0", note0) < 0.5f && ! note1 && ! note0,
+               "gate: import of 'GlobalGate' 1 and 0, without a note");
+    }
+}
+
 void testSynthWave (const juce::File& outDir)
 {
     std::cout << "\n--- Synth waveform (additive, macro) ---\n";
@@ -6620,8 +6828,9 @@ void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stack
 }
 
 // Renders Stacker presets as the recordings of the original in stacker-messung/ (R1 to R7): 48 kHz, 120 BPM,
-// note 60 with velocity 127 at 1.0 s (the note-off at 1.1 s has no effect in DrumStapler), 10 s in all.
-// Usage: DrumStaplerTest --render-reference <stacker folder> <output folder> <preset>...
+// note 60 with velocity 127 at 1.0 s and its note-off at 1.1 s (EINZEL), 10 s in all.
+// Usage: DrumStaplerTest --render-reference <stacker folder> <output folder> [--midi=<file.mid>] <preset>...
+// '--midi=' takes the notes of a MIDI file (seconds as at 120 BPM) for the presets after it; '--midi=' alone goes back.
 // Writes <preset name>.wav (32-bit float) and prints the sample files that the import loaded.
 int renderReference (const juce::File& stackerFolder, const juce::File& outDir, const juce::StringArray& presets)
 {
@@ -6629,8 +6838,33 @@ int renderReference (const juce::File& stackerFolder, const juce::File& outDir, 
     const int blockSize = 512;
     outDir.createDirectory();
     int failed = 0;
+    std::vector<NoteEvent> events { { 1.0, 60, 127 }, { 1.1, 60, 0 } };
+    const auto standardEvents = events;
     for (const auto& entry : presets)
     {
+        if (entry.startsWith ("--midi="))
+        {
+            const auto path = entry.fromFirstOccurrenceOf ("=", false, false);
+            events = standardEvents;
+            if (path.isNotEmpty())
+            {
+                juce::MidiFile midiFile;
+                juce::FileInputStream in { juce::File (path) };
+                if (! in.openedOk() || ! midiFile.readFrom (in))
+                {
+                    std::cout << "FAILED (MIDI file) " << path << std::endl;
+                    return 1;
+                }
+                midiFile.convertTimestampTicksToSeconds();
+                events.clear();
+                for (int t = 0; t < midiFile.getNumTracks(); ++t)
+                    for (const auto* m : *midiFile.getTrack (t))
+                        if (m->message.isNoteOnOrOff())
+                            events.push_back ({ m->message.getTimeStamp(), m->message.getNoteNumber(),
+                                                m->message.isNoteOn() ? (int) m->message.getVelocity() : 0 });
+            }
+            continue;
+        }
         // "file.sk@90": render with the host tempo 90 BPM (default 120).
         const auto path = entry.containsChar ('@') ? entry.upToLastOccurrenceOf ("@", false, false) : entry;
         const double bpm = entry.containsChar ('@') ? entry.fromLastOccurrenceOf ("@", false, false).getDoubleValue() : 120.0;
@@ -6668,7 +6902,7 @@ int renderReference (const juce::File& stackerFolder, const juce::File& outDir, 
         p->releaseResources();
         p->prepareToPlay (sr, blockSize);
         p->setTestSeed (12345);
-        const auto out = renderNotes (*p, sr, blockSize, 10.0, { 1.0 }, 127, 60);
+        const auto out = renderEvents (*p, sr, blockSize, 10.0, events);
         juce::String files;
         for (int i = 0; i < numSampleLayers; ++i)
             if (auto data = p->getLayerSample (i))
@@ -7519,6 +7753,7 @@ int main (int argc, char* argv[])
     testDigitize (outDir);
     testStartMacro (outDir);
     testSynthWave (outDir);
+    testGate (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

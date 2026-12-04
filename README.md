@@ -25,7 +25,7 @@ presets at the right. The window can be scaled from 75 to 200 % (resize corner, 
 | **AMP / PITCH** | The envelopes of the last opened channel: **SIMPLE** (a few knobs), **SHAPE** (up to 8 points with curves and length) or **OFF** (a sample plays to its end; no pitch envelope). The synth has no OFF. |
 | **NOISE** | Only for SY: the own envelope of the synth noise, as in Stacker. **SHAPE**: up to 8 points with curves; the length is a note value of the host tempo (1/128T to 4/1T). **OFF**: the noise uses its decay, or follows the AMP shape. |
 | **SCATTER** | The fixed start offset of each channel, and **HUMANIZE**: variation per hit (time, spread, level, pitch), added to the fixed offsets. |
-| **GLOBAL** | The filters of all channels in the middle; below velocity of each channel, key track for all or single layers, choke, root note. |
+| **GLOBAL** | The filters of all channels in the middle; below velocity of each channel, key track for all or single layers, choke, gate (a note-off fades all sounding voices out in 50 ms), root note. |
 | **MASTER** | A click on MASTER shows the master effects: drive, 3-band EQ, compressor, and **SPACE** with the delay (**SYNC** on: 22 note values of the host tempo; off: free time in ms; **MODE** Feedback: the echos fade with the feedback, or Count: 1 to 20 echos at full level, then silence; **WIDTH**: the echos alternate between right and left; at most 4 s between echos), ducking, room and impulse response; Export WAV. **FX ACTIVE** below the preset name shows when drive, EQ or compressor change the sound. |
 | **Macros** | Four knobs, always visible. Rename with a double-click on the name, a right-click or the small menu. **ASSIGNMENTS** at the right lists what each macro moves (read only). |
 | **Presets** | Preset bar with a menu (**Save Preset...**, **Export WAV...**, **Show Preset List**), previous, next and the name. **PRESETS** at the right: source DrumStapler or Stacker, list (double-click to load), Save. |
@@ -73,7 +73,7 @@ original (Stacker 1.0.1), the rest are estimates:
 | Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | |
 | Filter on/off, low cut, high cut, resonance, slope (12, 24, 48 dB; Rez is 12 dB with resonance) | |
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
-| Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer; stereo tools (matrix, phase, width with mono limit and global width, sample delay); Digitize; flanger; Mod Shift | Sample end point, loop mode, normalise, gate mode |
+| Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer; stereo tools (matrix, phase, width with mono limit and global width, sample delay); Digitize; flanger; Mod Shift | Sample end point, loop mode, normalise |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
 | Synth: oscillator and noise on/off, transpose, waveform (also the mixed positions), oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width, own noise envelope | |
 | Macros: names, values and assignments to supported targets | Other modulation sources and targets |
@@ -86,7 +86,8 @@ form of the shelves), channel and
 master fader, scatter range, macro sources and the amount of tune macros, noise filter type, frequency and resonance (the tone control
 has the full range of Stacker, 20 Hz to 22 kHz), noise colour (sample and hold) and width, the noise envelope (length in beats of the host tempo; it replaces the amp
 envelope for the noise), envelope warp and
-curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve, the synth waveform (odd harmonics: a triangle series left of the centre, a square series
+curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve, the gate (every note-off fades all sounding voices out in 50 ms; the amp envelope stops and goes to 0;
+delay, impulse and flanger ring on), the synth waveform (odd harmonics: a triangle series left of the centre, a square series
 right of it; the control sets their number, from 1 at the centre to 255 at the ends),
 macros on the low and high cut, EQ gain and frequency, synth drive and click, noise tone, colour and width, the Clip Filter,
 Digitize bits, rate and mix, the sample start (it moves along the rest of the way to the end or the beginning), the synth waveform (it adds or removes harmonics), flanger delay, depth, feedback and mix, and delay time and length

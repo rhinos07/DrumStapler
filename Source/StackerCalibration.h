@@ -292,6 +292,22 @@ inline float synthWaveSample (double phase, double freq, double harmonics, bool 
     return (float) sum;
 }
 
+// Gate ('GlobalGate' 1). VERIFIED (ERGEBNIS-OFFEN-58 to -61, GT, GE, GK, GC, GR, GQ, GS): every note-off starts the gate
+// for all voices that sound. It lasts N = 50 ms at every sample rate; then the voice is silent.
+// The amp envelope stops: its value E_s on the 60 dB curve f(E) = (1000^E - 1) / 999 at the start of the gate goes
+// linearly to 0 over N. A sample layer also gets the output fade 1000^(-(n + 1) / N); without an amp envelope only
+// that fade. The synth oscillator takes the envelope squared and has no output fade: [f(E_s (1 - n/N)) / f(E_s)]^2.
+inline int gateSamples (double sampleRate) { return std::max (1, (int) std::lround (0.05 * sampleRate)); }
+inline double gateLevelCurve (double e) { return (std::pow (1000.0, e) - 1.0) / 999.0; }
+inline double gateEnvelopeValue (double gain) { return std::log10 (1.0 + 999.0 * std::clamp (gain, 0.0, 1.0)) / 3.0; }
+inline double gateOutputFade (int n, int length) { return std::pow (1000.0, -(double) (n + 1) / (double) length); }
+// f(E_s (1 - n/N)) / f(E_s): the envelope part of the gate, 1 at n = 0.
+inline double gateEnvelopeFade (double e, int n, int length)
+{
+    const double start = gateLevelCurve (e);
+    return start > 1.0e-12 ? gateLevelCurve (e * (1.0 - (double) n / (double) length)) / start : 0.0;
+}
+
 // VERIFIED. Noise filter of the synth: the steps 0 to 3 are Off, LP, HP, BP (menu of Stacker 1.0.1
 // and N2 to N4). Off is no filter (NF12).
 // VERIFIED (101 displayed values, NG2 to NG5 and NF1 to NF5): frequency 20 + 21980 S(x, 6) Hz; -3 dB there

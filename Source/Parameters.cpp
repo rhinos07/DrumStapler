@@ -227,6 +227,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
     addFloat (layout, ids::outGain,  "Output", Range (-36.0f, 12.0f, 0.1f), 0.0f, "dB");
     addBool  (layout, ids::choke,    "Choke", true);
+    addBool  (layout, ids::gate,     "Gate", false);   // note-off fades all voices out in 50 ms
     addBool  (layout, ids::keyTrack, "Key Track", false);
     layout.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { ids::rootNote, 1 }, "Root Note", 0, 127, 60));
 

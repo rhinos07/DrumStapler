@@ -97,6 +97,7 @@ public:
     void prepare (double sampleRate, int maxBlockSize);
     void start (int note, const VoiceSetup& setup, juce::uint32 seed);
     void choke();                      // short fade out
+    void gate();                       // note-off with the gate on: fades every layer out in 50 ms (stacker::gateSamples)
     void kill();                       // immediate stop
     bool isActive() const noexcept { return active; }
     int getNote() const noexcept { return note; }
@@ -121,6 +122,9 @@ private:
         bool running = false;
         bool ending = false;           // the source has ended; the delayed side of the stereo tools still sounds
         int tail = 0;
+        int gateN = -1;                // samples since the start of the gate, -1 = no gate
+        float gateLevel = 0.0f;        // envelope gain at the start of the gate
+        double gateE = 0.0;            // its value on the 60 dB curve
         ChannelFilter filter;
         LayerFx fx;
         StereoTools stereo;
@@ -140,6 +144,9 @@ private:
         double clickPhase = 0.0;
         int ampEnvSamples = 1;
         float pitchEnvStep = 0.0f;
+        int gateN = -1;                // samples since the start of the gate, -1 = no gate
+        float gateLevel = 0.0f;        // oscillator envelope (squared gain) at the start of the gate
+        double gateE = 0.0;
         juce::dsp::StateVariableTPTFilter<float> noiseFilter;   // channel 0: mid noise, channel 1: side noise
         juce::Random sideRandom;
         int holdLeft = 0;
@@ -157,6 +164,7 @@ private:
     int note = -1;
     juce::uint64 age = 0;
 
+    int gateLength = 2400;              // samples of the gate at the current sample rate
     float fadeGain = 1.0f;
     float fadeStep = 0.0f;
     bool fading = false;
