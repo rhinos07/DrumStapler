@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TubeCurveTable.h"
 #include "CurveShape.h"
 #include <algorithm>
 #include <array>
@@ -253,8 +254,31 @@ inline int clipFilterMode (float x)
 }
 
 // ESTIMATE. Distortion model: the presets use 11 values; the names of the Stacker models are not
-// known. The range is split into three parts: tube, soft clip, fold.
+// known. The range is split into three parts: tube, soft clip, fold. Only 'DistMode' 0 is measured as the tube
+// (tubeCurve); the other values keep the estimated curves.
 inline int clipModel (float x) { return std::clamp ((int) (clamp01 (x) * 2.999f), 0, 2); }
+
+// Clip Filter, model 0 (tube). VERIFIED (ramp recordings C8 to C12, 100 Hz from 0 to full scale, drive 0 to 1;
+// checked at 1 kHz on MW7, BG11, RF1: fundamental and level within 0.6 dB, H2 to H4 within 2 dB):
+// - a first-order high pass at 11.5 Hz before the curve and one at 36.5 Hz after it (the fundamental at 100 Hz
+//   leads by 26.6 degrees at every drive; with the two the curve has the least spread);
+// - a static, strongly asymmetric curve (positive half limited near +0.13 at drive 1, negative to about -1.3,
+//   slightly falling back at full scale). It also acts at drive 0 (about -2.6 dB, low even harmonics).
+// The curve is a table per measured drive (TubeCurveTable.h), straight between the drives.
+constexpr double tubePreHighPassHz = 11.5;
+constexpr double tubePostHighPassHz = 36.5;
+inline float tubeCurve (float drive, float x)
+{
+    const float d = clamp01 (drive) * (float) (tubeCurveDrives - 1);
+    const int i = std::min ((int) d, tubeCurveDrives - 2);
+    const float fd = d - (float) i;
+    const float p = (std::clamp (x, -1.0f, 1.0f) + 1.0f) * 0.5f * (float) (tubeCurvePoints - 1);
+    const int j = std::min ((int) p, tubeCurvePoints - 2);
+    const float fp = p - (float) j;
+    auto at = [j, fp] (const float* row) { return row[j] + (row[j + 1] - row[j]) * fp; };
+    const float a = at (tubeCurveTable[i]), b = at (tubeCurveTable[i + 1]);
+    return a + (b - a) * fd;
+}
 
 // Waveform of the synth. VERIFIED (WF0 to WF48 at 440 Hz, W1 to W5 at 65 Hz): Stacker adds odd harmonics in
 // sine phase. Left of the centre (x < 0.5) a triangle series, (-1)^k / h^2 for h = 2k + 1; from the centre on a

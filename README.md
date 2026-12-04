@@ -74,7 +74,7 @@ original (Stacker 1.0.1), the rest are estimates:
 | Samples and impulse response (also found by file name in the library and Stacker folders) | |
 | Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | |
 | Filter on/off, low cut, high cut, resonance, slope (12, 24, 48 dB; Rez is 12 dB with resonance) | |
-| 2-band EQ and Clip Filter of each layer | |
+| 2-band EQ and Clip Filter of each layer (the first model, Tube, measured: a high pass, a static asymmetric curve per drive and a second high pass; it also acts at drive 0) | The other Clip Filter models; transients at drive 0 (Stacker keeps more of the highs) |
 | Filter, EQ band 1 and pump of the delay and impulse returns (measured: the layer filter and EQ behind the delay feedback and the impulse; the pump with depth, loop and restart per note; band 2 has no effect in Stacker) | The pump with Switch off (read as off, not measured) |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer; stereo tools (matrix, phase, width with mono limit and global width, sample delay); Digitize; flanger; Mod Shift; normalise (measured: the peak of the whole file to 0 dB); end point and loop (measured: back to the start, repeats, the end point is passed over while the loop runs; the loop start has no effect in Stacker) | |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length (the Hz mode of the pitch envelope does not change the sound in Stacker) | |
@@ -103,7 +103,7 @@ running of the movement, the curves of delay and depth, feedback up to 1, linear
 shift modes, its phase network, linear mix, its place after the flanger), and Digitize (bit grid, hold lengths at 48 and 44.1 kHz,
 the noise and the level it follows, mix). The oscillator level is kept with
 the imported sound; it has no control. Still estimated: the phase of the Mod Shift carrier at the start of a note, the Digitize hold
-lengths at other sample rates and whether its noise is the same on both sides, the Clip Filter,
+lengths at other sample rates and whether its noise is the same on both sides, the Clip Filter models other than Tube,
 click, the delay return, the curve of the Clip Filter cutoff, macros on other targets, the order of filter and pump on a return, and
 the timing of a looping pump (Stacker repeats it about 5 samples later per period at 48 kHz). A preset without notes can also sound different
 from Stacker.

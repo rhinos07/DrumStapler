@@ -9009,12 +9009,51 @@ int main (int argc, char* argv[])
                 for (float x : { -4.0f, -1.0f, -0.1f, 0.0f, 0.1f, 1.0f, 4.0f })
                 {
                     const float y = LayerFx::shape (model, x, drive);
-                    curvesOk = curvesOk && std::isfinite (y) && std::abs (y) <= 1.01f && (x != 0.0f || y == 0.0f);
+                    curvesOk = curvesOk && std::isfinite (y) && std::abs (y) <= 1.35f && (x != 0.0f || y == 0.0f);
                 }
         check (curvesOk, "clip curves are finite, bounded and 0 at 0");
         check (std::abs (LayerFx::shape (ClipModel::softClip, 0.3f, 0.5f) + LayerFx::shape (ClipModel::softClip, -0.3f, 0.5f)) < 1.0e-6f
                    && std::abs (LayerFx::shape (ClipModel::tube, 0.3f, 0.5f) + LayerFx::shape (ClipModel::tube, -0.3f, 0.5f)) > 1.0e-3f,
                "soft clip is symmetric, tube is not");
+
+        // Tube (Stacker model 0): fundamental of a 100 Hz sine against the ramp recordings C8, C10, C12
+        // (gain at the amplitude, phase lead 26.6 degrees from the two high passes).
+        {
+            juce::StringArray wrongTube;
+            for (const auto& [amp, drive, gain, tol] : std::vector<std::array<float, 4>> {
+                     { 0.138f, 0.0f, 0.693f, 0.5f }, { 0.138f, 0.5f, 3.859f, 1.0f }, { 0.138f, 1.0f, 5.011f, 1.0f },
+                     { 0.513f, 0.0f, 0.652f, 0.3f }, { 0.513f, 0.5f, 1.561f, 0.3f }, { 0.513f, 1.0f, 1.621f, 0.3f } })
+            {
+                LayerFx fx;
+                juce::dsp::ProcessSpec spec { 48000.0, 512, 2 };
+                fx.prepare (spec);
+                LayerFxSetup setup;
+                setup.clipOn = true;
+                setup.model = ClipModel::tube;
+                setup.drive = drive;
+                fx.start (setup, 48000.0);
+                std::complex<double> in, out;
+                for (int i = 0; i < 48000; ++i)
+                {
+                    const double ph = juce::MathConstants<double>::twoPi * 100.0 * i / 48000.0;
+                    float l = amp * (float) std::sin (ph), r = l;
+                    const float x = l;
+                    fx.process (l, r);
+                    if (i >= 24000)
+                    {
+                        const std::complex<double> w (std::cos (ph), -std::sin (ph));
+                        in += (double) x * w;
+                        out += (double) l * w;
+                    }
+                }
+                const auto h = out / in;
+                const double db = 20.0 * std::log10 (std::abs (h) / gain), deg = std::arg (h) * 180.0 / juce::MathConstants<double>::pi;
+                if (std::abs (db) > tol || std::abs (deg - 26.6) > 0.5)
+                    wrongTube.add (juce::String (amp) + "/" + juce::String (drive) + ": " + juce::String (db, 2) + " dB, " + juce::String (deg, 1) + " deg");
+            }
+            check (wrongTube.isEmpty(), "tube: fundamental gain and phase at 100 Hz as recorded (drive 0, 0.5, 1)"
+                                            + (wrongTube.isEmpty() ? juce::String() : ": " + wrongTube.joinIntoString (", ")));
+        }
 
         // Synth as a clean 55 Hz sine
         DrumStaplerProcessor q;

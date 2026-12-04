@@ -73,7 +73,9 @@ void LayerFx::start (const LayerFxSetup& newSetup, double sampleRate)
         filter.setCutoffFrequency (juce::jlimit (20.0f, (float) (sampleRate * 0.45), setup.cutoff));
         filter.setResonance (juce::jlimit (0.3f, 10.0f, setup.resonance));
     }
-    clipActive = setup.clipOn && (filterActive || setup.drive > 0.001f) && setup.mix > 0.001f;
+    tubePre.set (stacker::tubePreHighPassHz, sampleRate);
+    tubePost.set (stacker::tubePostHighPassHz, sampleRate);
+    updateClipActive();
     digitize.start (setup.digitize, sampleRate);
     flanger.start (setup.flanger, sampleRate);
     modShift.start (setup.modShift, sampleRate);
@@ -85,13 +87,36 @@ void LayerFx::setClip (float drive, float cutoff, double sampleRate) noexcept
     setup.cutoff = cutoff;
     if (filterActive)
         filter.setCutoffFrequency (juce::jlimit (20.0f, (float) (sampleRate * 0.45), cutoff));
-    clipActive = setup.clipOn && (filterActive || setup.drive > 0.001f) && setup.mix > 0.001f;
+    updateClipActive();
 }
 
-// Drive 0..1 = 0..30 dB gain into the curve. The output is turned down by half of that gain (in dB),
-// so that the level stays in a useful range.
+// The tube acts also at drive 0 (VERIFIED, C8); the other models do nothing there.
+void LayerFx::updateClipActive() noexcept
+{
+    clipActive = setup.clipOn && (filterActive || setup.model == ClipModel::tube || setup.drive > 0.001f) && setup.mix > 0.001f;
+}
+
+void LayerFx::HighPass::set (double hz, double sampleRate) noexcept
+{
+    const double k = std::tan (juce::MathConstants<double>::pi * hz / sampleRate);
+    b0 = (float) (1.0 / (1.0 + k));
+    a1 = (float) ((k - 1.0) / (k + 1.0));
+    x1 = {};
+    y1 = {};
+}
+
+// Tube (Stacker model 0): high pass, measured curve, high pass (StackerCalibration.h, tubeCurve).
+float LayerFx::tube (float x, size_t channel) noexcept
+{
+    return tubePost.process (stacker::tubeCurve (setup.drive, tubePre.process (x, channel)), channel);
+}
+
+// Soft clip and fold (ESTIMATE): drive 0..1 = 0..30 dB gain into the curve. The output is turned down by half of
+// that gain (in dB), so that the level stays in a useful range. Tube: the measured static curve.
 float LayerFx::shape (ClipModel model, float x, float drive) noexcept
 {
+    if (model == ClipModel::tube)
+        return stacker::tubeCurve (drive, x);
     const float gain = std::pow (10.0f, drive * 30.0f / 20.0f);
     const float in = x * gain;
     float out;
@@ -108,8 +133,7 @@ float LayerFx::shape (ClipModel model, float x, float drive) noexcept
             break;
         case ClipModel::tube:
         default:
-            // Different curves for the two half waves give even harmonics.
-            out = in >= 0.0f ? std::tanh (in) : 0.8f * std::tanh (in * 1.25f);
+            out = in;
             break;
     }
     return out / std::sqrt (gain);
@@ -142,7 +166,12 @@ void LayerFx::processClip (float& left, float& right) noexcept
         l = filter.processSample (0, l);
         r = filter.processSample (1, r);
     }
-    if (setup.drive > 0.001f)
+    if (setup.model == ClipModel::tube)
+    {
+        l = tube (l, 0);
+        r = tube (r, 1);
+    }
+    else if (setup.drive > 0.001f)
     {
         l = shape (setup.model, l, setup.drive);
         r = shape (setup.model, r, setup.drive);
