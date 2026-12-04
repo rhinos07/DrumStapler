@@ -187,6 +187,11 @@ struct NoiseEnvelope
     }
 };
 
+// Mod envelope 1..4 of Stacker ('BPMEnv1..4'): the same kind as the noise envelope (VERIFIED, ERGEBNIS-OFFEN-62:
+// same curve formula, length in beats of the host tempo, the last level holds). SHAPE = on, OFF = value 0.
+using ModEnvelope = NoiseEnvelope;
+constexpr int numModEnvelopeSlots = 4;
+
 // All envelopes of a sound. Index: 0..2 = sample layers, 3 = synth.
 // Amp levels are gains (0..1). Pitch levels are semitones relative to the layer pitch.
 struct EnvelopeSet
@@ -195,6 +200,7 @@ struct EnvelopeSet
     std::array<LayerEnvelope, numEnvChannels> amp;
     std::array<LayerEnvelope, numEnvChannels> pitch;
     NoiseEnvelope noise;   // of the synth
+    std::array<ModEnvelope, numModEnvelopeSlots> mod;   // sources of the modulation slots
 
     // The envelopes always use the curves of Stacker (stackerGainAt, stackerSpeedAt, stackerSemitonesAt).
 
@@ -216,6 +222,8 @@ struct EnvelopeSet
                 p.mode = defaultEnvelopeMode (true, ch);
         }
         noise.sanitise();
+        for (auto& m : mod)
+            m.sanitise();
     }
 };
 } // namespace ds

@@ -983,10 +983,11 @@ juce::String HelpPage::helpText()
         + "SCATTER AND HUMANIZE\nSCATTER has the fixed start offset of each channel, as in Stacker. HUMANIZE is new: variation per hit, added to the fixed offsets. After a Stacker import it is off.\n\n"
         + "AMP AND PITCH: SIMPLE " + dot + " SHAPE " + dot + " OFF\nSIMPLE has a few knobs (attack, hold, decay or the pitch sweep of the synth). SHAPE is the multi-point envelope of Stacker. OFF: a sample plays to its end, or there is no pitch envelope. The synth has no OFF.\n\n"
         + "NOISE " + dot + " SY\nThe own envelope of the synth noise, as in Stacker. Its length is a note value of the host tempo (T = triplet). OFF: the noise uses DECAY, or follows the AMP shape of the synth.\n\n"
+        + "MOD ENV\nMod envelopes 1-4, as MOD 1-4 in Stacker: they restart with each note and move filters, Clip Filter and synth like a macro with their running value. The length is a note value of the host tempo. ASSIGNMENTS lists what they move. A Stacker import brings them along.\n\n"
         + "MOVING A CONTROL SWITCHES ITS UNIT ON\nAs in Stacker, the filter, EQ, Clip Filter and the synth switch on when you move one of their controls. Automation and loading do not switch anything on.\n\n"
         + "STACKER IMPORT\nThe line below the preset name shows the import status. Click it to see the notes by channel: not converted, approximated or missing file. Click a note to open its channel. Every import is an approximation, also without notes. The notes are not saved with a project.\n\n"
         + "DIGITIZE\nOn the MOD page, first in the effects of each channel: fewer bits, a lower sample rate (Rate), noise that follows the level, and mix, as in Stacker.\n\n"
-        + "NOT THERE YET\nGate, loop and normalise, the waveform editor, filter, EQ and pump of the return channels DL and RV, MOD 1-4 and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
+        + "NOT THERE YET\nGate, loop and normalise, the waveform editor, filter, EQ and pump of the return channels DL and RV, looping mod envelopes and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
 }
 
 HelpPage::HelpPage()
@@ -1406,6 +1407,7 @@ void DrumStaplerEditor::createNavigation()
     addButton (tabButtons, "tab-amp",     "AMP",     [] (View& v) { v.clickTab (View::Tab::amp); });
     addButton (tabButtons, "tab-pitch",   "PITCH",   [] (View& v) { v.clickTab (View::Tab::pitch); });
     addButton (tabButtons, "tab-noise",   "NOISE",   [] (View& v) { v.clickTab (View::Tab::noise); });
+    addButton (tabButtons, "tab-modenv",  "MOD ENV", [] (View& v) { v.clickTab (View::Tab::modEnv); });
     addButton (pageButtons, "page-edit",  "EDIT",    [] (View& v) { v.clickPage (View::Page::edit); });
     addButton (pageButtons, "page-fx",    "FX",      [] (View& v) { v.clickPage (View::Page::fx); });
     addButton (pageButtons, "page-mod",   "MOD",     [] (View& v) { v.clickPage (View::Page::mod); });
@@ -1418,6 +1420,7 @@ void DrumStaplerEditor::createNavigation()
     globalPage->setComponentID ("lower-global");
     envelopePage = std::make_unique<EnvelopePage> (processor);
     envelopePage->setComponentID ("lower-envelope");
+    envelopePage->onModEnvelopeChosen = [this] (int k) { changeView ([k] (View& v) { v.modEnvelope = juce::jlimit (0, numModEnvelopes - 1, k); }); };
     macroPanel = std::make_unique<MacroPanel> (processor);
     macroPanel->setComponentID ("macros");
     assignmentList = std::make_unique<AssignmentList> (processor);
@@ -1450,7 +1453,8 @@ void DrumStaplerEditor::applyView()
     const juce::String soundOnly ("Only for S1-S3 and SY. Click a channel name to go back.");
     const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
     const juce::StringArray tabNames { "SCATTER", "GLOBAL", "AMP" + dot + channelShortName (view.lastSound),
-                                       "PITCH" + dot + channelShortName (view.lastSound), "NOISE" + dot + "SY" };
+                                       "PITCH" + dot + channelShortName (view.lastSound), "NOISE" + dot + "SY",
+                                       "MOD ENV" + dot + juce::String (view.modEnvelope + 1) };
     for (int i = 0; i < tabButtons.size(); ++i)
     {
         auto* b = tabButtons[i];
@@ -1478,7 +1482,8 @@ void DrumStaplerEditor::applyView()
     globalPage->setVisible (view.isGlobal());
     envelopePage->setVisible (view.isEnvelopeTab());
     if (envelopePage->isVisible())
-        envelopePage->select (view.lastSound, isPitch, view.tab == View::Tab::noise);
+        envelopePage->select (view.lastSound, isPitch, view.tab == View::Tab::noise,
+                              view.tab == View::Tab::modEnv ? view.modEnvelope : -1);
     assignmentList->setVisible (view.right == View::RightPanel::assignments);
     updatePresetPanel();
 

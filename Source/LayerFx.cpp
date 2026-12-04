@@ -79,6 +79,15 @@ void LayerFx::start (const LayerFxSetup& newSetup, double sampleRate)
     modShift.start (setup.modShift, sampleRate);
 }
 
+void LayerFx::setClip (float drive, float cutoff, double sampleRate) noexcept
+{
+    setup.drive = drive;
+    setup.cutoff = cutoff;
+    if (filterActive)
+        filter.setCutoffFrequency (juce::jlimit (20.0f, (float) (sampleRate * 0.45), cutoff));
+    clipActive = setup.clipOn && (filterActive || setup.drive > 0.001f) && setup.mix > 0.001f;
+}
+
 // Drive 0..1 = 0..30 dB gain into the curve. The output is turned down by half of that gain (in dB),
 // so that the level stays in a useful range.
 float LayerFx::shape (ClipModel model, float x, float drive) noexcept

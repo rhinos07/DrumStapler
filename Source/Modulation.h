@@ -5,6 +5,8 @@
 #include <cmath>
 
 // Macros: four knobs that move several parameters of the layers at note-on (the master delay: all the time).
+// Mod envelopes: four envelopes that restart with each note and move their targets like a macro with the
+// running envelope value (ERGEBNIS-OFFEN-62).
 // This header has no JUCE dependency.
 namespace ds
 {
@@ -12,6 +14,7 @@ constexpr int numMacros = 4;
 constexpr int maxModSlots = 16;
 constexpr int numModChannels = 5;   // 0..2 = sample layers, 3 = synth, 4 = the master delay (Stacker: mod layer 4)
 constexpr int delayModChannel = 4;
+constexpr int numModEnvelopes = 4;
 
 // Parameter of a channel that a macro can move. The names are used in the state; do not rename.
 enum class ModTarget
@@ -67,8 +70,8 @@ inline const char* modTargetName (ModTarget t)
     return names[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
-// One assignment: macro -> parameter of a channel.
-// Unipolar: the parameter moves by amount * macro. Bipolar: by amount * (2 * macro - 1).
+// One assignment: macro or mod envelope -> parameter of a channel.
+// Unipolar: the parameter moves by amount * value. Bipolar: by amount * (2 * value - 1).
 struct ModSlot
 {
     int macro = 0;
@@ -76,6 +79,7 @@ struct ModSlot
     ModTarget target = ModTarget::none;
     float amount = 0.0f;     // -1..1
     bool bipolar = false;
+    int envelope = -1;       // 0..3: the source is mod envelope 1..4 (then 'macro' is not used); -1: a macro
 };
 
 struct ModSlots
@@ -109,13 +113,22 @@ struct ModValues
     float resonance (int ch, ModTarget t, float base) const noexcept { return std::clamp (base + get (ch, t) * 7.3f, 0.3f, 10.0f); }
 };
 
+// Targets that a mod envelope moves while the note plays (the targets of the factory presets). The voice
+// updates them every few samples; other targets are not supported for mod envelopes.
+inline bool isEnvelopeTarget (ModTarget t) noexcept
+{
+    return t == ModTarget::lowCut || t == ModTarget::highCut || t == ModTarget::clipCutoff || t == ModTarget::clipDrive
+           || t == ModTarget::synthWave || t == ModTarget::synthDrive || t == ModTarget::noiseColour
+           || t == ModTarget::noiseTone;
+}
+
 inline ModValues evaluateMacros (const ModSlots& slots, const std::array<float, numMacros>& macros) noexcept
 {
     ModValues out;
     for (int i = 0; i < slots.num; ++i)
     {
         const auto& s = slots.slots[(size_t) i];
-        if (s.target == ModTarget::none || s.target >= ModTarget::count
+        if (s.envelope >= 0 || s.target == ModTarget::none || s.target >= ModTarget::count
             || s.channel < 0 || s.channel >= numModChannels || s.macro < 0 || s.macro >= numMacros)
             continue;
         const float m = std::clamp (macros[(size_t) s.macro], 0.0f, 1.0f);

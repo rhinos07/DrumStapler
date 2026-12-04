@@ -109,6 +109,30 @@ namespace
         return e;
     }
 
+    // Reads mod envelope k ('BPMEnv1..4'), the source of modulation slots: the same layout as the noise envelope.
+    // Missing attributes: Default.sk (0 -> 1 at the middle -> 0, Division 0.8). 'Loop' is not read here; the
+    // slots of a looping envelope are not converted.
+    ModEnvelope readModEnvelope (const Sk& sk, int k)
+    {
+        ModEnvelope e;
+        const juce::String name ("BPMEnv" + juce::String (k + 1));
+        e.mode = sk.on (name + "Switch") ? EnvelopeMode::shape : EnvelopeMode::off;
+        e.division = stacker::noiseDivisionStep (sk.f (name + "Division", 0.8f));
+        constexpr float defaultLevel[] { 0.0f, 1.0f, 0.0f };
+        constexpr float defaultPos[] { 0.0f, 0.5f, 1.0f };
+        e.shape.numPoints = stacker::envelopePoints (sk.f (name + "EndPoint", 2.0f / 7.0f));
+        for (int i = 0; i < e.shape.numPoints; ++i)
+        {
+            const auto n = juce::String (i + 1);
+            e.shape.level[(size_t) i] = stacker::clamp01 (sk.f (name + "Level" + n, i < 3 ? defaultLevel[i] : 0.0f));
+            e.shape.curve[(size_t) i] = sk.f (name + "Curve" + n, 0.5f);
+            if (i > 0)
+                e.shape.pos[(size_t) i] = stacker::clamp01 (sk.f (name + "Time" + juce::String (i), i < 3 ? defaultPos[i] : 1.0f));
+        }
+        e.sanitise();
+        return e;
+    }
+
     // Differences up to this value count as neutral (many presets store 0.001 instead of 0).
     bool differs (float value, float neutral) { return std::abs (value - neutral) > 0.002f; }
 
@@ -435,8 +459,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         envs.pitch[(size_t) ch] = readEnvelope (sk, true, ch);
         if (ch == synthChannel)
             envs.noise = readNoiseEnvelope (sk);
-        if (envs.pitch[(size_t) ch].usesShape() && sk.on ("PitchEnv" + n + "HzMode"))
-            notes.add (ch, Kind::approximated, "Channel " + n + ": pitch envelope in Hz mode is read as semitones");
+        // VERIFIED (ERGEBNIS-OFFEN-65, HZ1 to HZ26): 'PitchEnvNHzMode' does not change the sound; it is ignored.
     }
 
     // The simple controls get values near the envelope. They sound when the user turns the
@@ -689,9 +712,14 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         setMacroName (m, sk.s ("MacroName" + juce::String (m + 1)));
     }
 
+    // VERIFIED (ERGEBNIS-OFFEN-62): source index round (10 x): 0..3 = mod envelope 1..4 ('BPMEnv1..4'),
+    // 4..7 = macro 1..4, 9 = random per note, 8 and 10 have no effect.
+    for (int k = 0; k < numModEnvelopes; ++k)
+        envs.mod[(size_t) k] = readModEnvelope (sk, k);
+
     // A slot acts when it is on and its depth is not the centre value 0.5.
     ModSlots slots;
-    int otherSource = 0, otherTarget = 0;
+    int otherSource = 0, otherTarget = 0, envelopeTarget = 0;
     for (int slot = 1; slot <= 9; ++slot)
     {
         const auto m = "Mod" + juce::String (slot);
@@ -700,12 +728,20 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
 
         ModSlot s;
         s.macro = stacker::modMacroIndex (sk.f (m + "Source"));
+        s.envelope = stacker::modEnvelopeIndex (sk.f (m + "Source"));
         s.channel = stacker::modChannel (sk.f (m + "Layer"));
         s.amount = stacker::modAmount (sk.f (m + "Depth", 0.5f));
         s.bipolar = sk.on (m + "Polarity");
-        if (s.macro < 0)                 { ++otherSource; continue; }
+        if (s.envelope >= 0)
+        {
+            // Only one run per note: a looping envelope (one factory preset) is not converted.
+            if (sk.on ("BPMEnv" + juce::String (s.envelope + 1) + "Loop")) { ++otherSource; continue; }
+            s.macro = 0;
+        }
+        else if (s.macro < 0)            { ++otherSource; continue; }
         if (s.channel > delayModChannel) { ++otherTarget; continue; }
         const int targetIndex = stacker::modTargetIndex (sk.f (m + "Target"));
+        if (s.channel == delayModChannel && s.envelope >= 0) { ++envelopeTarget; continue; }
         if (s.channel == delayModChannel)
         {
             // VERIFIED (ERGEBNIS-OFFEN-52/53): on the master delay target 0 is the time, 1 the length.
@@ -719,6 +755,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
             continue;   // VERIFIED (packages 22, 23): these targets have no effect in Stacker
         s.target = modTarget (targetIndex, s.channel == synthChannel);
         if (s.target == ModTarget::none) { ++otherTarget; continue; }
+        if (s.envelope >= 0 && ! isEnvelopeTarget (s.target)) { ++envelopeTarget; continue; }
         if (s.target == ModTarget::tune)
             s.amount *= stacker::modTuneAmountScale;
         slots.add (s);
@@ -728,6 +765,8 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         notes.add (ImportNote::general, Kind::notConverted, "Modulation: " + juce::String (otherSource) + " slot(s) with a source other than a macro are not converted");
     if (otherTarget > 0)
         notes.add (ImportNote::general, Kind::notConverted, "Modulation: " + juce::String (otherTarget) + " macro slot(s) with a target that is not supported yet");
+    if (envelopeTarget > 0)
+        notes.add (ImportNote::general, Kind::notConverted, "Modulation: " + juce::String (envelopeTarget) + " mod envelope slot(s) with a target that is not supported yet");
 
     addNotesForUnreadSettings (sk, notes);
 

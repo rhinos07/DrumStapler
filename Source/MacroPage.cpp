@@ -262,16 +262,19 @@ void AssignmentList::refresh()
     juce::StringArray titles;
 
     const auto slots = processor.getModSlots();
-    for (int m = 0; m < numMacros; ++m)
+    // The four macros, then the four mod envelopes (MOD ENV).
+    for (int source = 0; source < numMacros + numModEnvelopes; ++source)
     {
+        const bool envelope = source >= numMacros;
+        const int m = envelope ? source - numMacros : source;
         bool hasName = false;
         for (int i = 0; i < slots.num; ++i)
         {
             const auto& s = slots.slots[(size_t) i];
-            if (s.macro != m)
+            if (envelope ? s.envelope != m : (s.envelope >= 0 || s.macro != m))
                 continue;
             if (! hasName)
-                newRows.push_back ({ nullptr, processor.getMacroName (m) });
+                newRows.push_back ({ nullptr, envelope ? "Mod Env " + juce::String (m + 1) : processor.getMacroName (m) });
             hasName = true;
             newRows.push_back ({ &s, slotChannelName (juce::jlimit (0, numModChannels - 1, s.channel)) + " "
                                      + modTargetName (s.target) + " " + AssignmentRow::amountText (s) });

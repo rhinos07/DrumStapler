@@ -77,10 +77,13 @@ public:
     void resized() override;
     void refresh();
 
-    void select (int channel, bool pitchEnvelope, bool noiseEnvelope = false);
+    // modEnvelope 0..3: mod envelope 1..4 (the channel is then not used); -1: the envelope of the channel.
+    void select (int channel, bool pitchEnvelope, bool noiseEnvelope = false, int modEnvelope = -1);
+    std::function<void (int)> onModEnvelopeChosen;      // a click on 1..4 (0..3)
     int getChannel() const noexcept { return channel; }
     bool isPitch() const noexcept { return pitch; }
     bool isNoise() const noexcept { return noise; }
+    int getModEnvelope() const noexcept { return modEnvelope; }
     EnvelopeGraph& getGraph() noexcept { return graph; }
 
 private:
@@ -103,12 +106,18 @@ private:
     int channel = 0;
     bool pitch = false;
     bool noise = false;
+    int modEnvelope = -1;
     bool lengthIsDivision = false;
+    // NOISE and MOD ENV: a length as note value, modes SHAPE and OFF, levels 0..1.
+    bool isDivisionEnvelope() const noexcept { return noise || modEnvelope >= 0; }
+    NoiseEnvelope& divisionEnvelope (EnvelopeSet& set) const { return modEnvelope >= 0 ? set.mod[(size_t) modEnvelope] : set.noise; }
+    const NoiseEnvelope& divisionEnvelope (const EnvelopeSet& set) const { return modEnvelope >= 0 ? set.mod[(size_t) modEnvelope] : set.noise; }
     EnvelopeMode shownMode = EnvelopeMode::simple;
 
     std::vector<SimpleControl> simpleControls;
     juce::TextButton resetButton { "RESET" };
     juce::OwnedArray<juce::TextButton> modeButtons;     // in the order of EnvelopeMode
+    juce::OwnedArray<juce::TextButton> modEnvButtons;   // 1..4 in MOD ENV
     juce::Slider lengthSlider { juce::Slider::LinearBar, juce::Slider::TextBoxAbove };
     juce::Label hintLabel, offLabel;
     EnvelopeGraph graph;

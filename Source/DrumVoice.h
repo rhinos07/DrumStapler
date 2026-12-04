@@ -2,6 +2,7 @@
 
 #include "Envelope.h"
 #include "LayerFx.h"
+#include "Modulation.h"
 #include "StereoTools.h"
 #include "Parameters.h"
 #include "SampleData.h"
@@ -27,6 +28,7 @@ struct ChannelFilter
 
     void prepare (const juce::dsp::ProcessSpec& spec);
     void start (const ChannelFilterSetup& setup, double sampleRate);
+    void setCutoffs (float lowCut, float highCut, double sampleRate) noexcept;   // while the note plays (mod envelopes)
     void process (float& left, float& right) noexcept;
 
     bool active = false;
@@ -87,10 +89,31 @@ struct SynthLayerSetup
     LayerFxSetup fx;                    // insert effects: after the filter, before the fader
 };
 
+// Mod envelopes of a note: the envelopes, their slots and what the targets are without them.
+struct ModEnvelopeSetup
+{
+    std::array<ModEnvelope, numModEnvelopes> envelopes;
+    std::array<int, numModEnvelopes> lengthSamples { 1, 1, 1, 1 };   // from the host tempo
+    ModSlots slots;              // only slots with a mod envelope as source and an envelope target (isEnvelopeTarget)
+    ModValues macros;            // the macro sums at note-on; the envelopes add to them
+
+    // Control values of the envelope targets (the values before macros and envelopes).
+    struct Channel
+    {
+        float lowCutHz = 20.0f, highCutHz = 20000.0f;
+        float clipCutoffHz = 2000.0f, clipDrive = 0.0f;
+    };
+    std::array<Channel, numChannels> channels;
+    float synthWave = 0.5f, synthDrive = 0.0f, noiseColour = 0.0f, noiseToneHz = 4000.0f;
+
+    bool any() const noexcept { return slots.num > 0; }
+};
+
 struct VoiceSetup
 {
     std::array<SampleLayerSetup, numSampleLayers> layers;
     SynthLayerSetup synth;
+    ModEnvelopeSetup modEnv;
 };
 
 class DrumVoice
@@ -161,6 +184,10 @@ private:
     };
 
     bool renderSampleLayer (SampleLayerState& s, float* left, float* right, int numSamples, float& peak);
+    // Mod envelopes: the value of each envelope for the samples of this block, then the targets of a channel
+    // at sample 'index' of the block.
+    void computeModEnvelopes (int numSamples);
+    void applyModEnvelopes (int channel, int index);
     bool renderSynthLayer (SynthLayerState& s, float* left, float* right, int numSamples, float& peak);
 
     double sampleRate = 44100.0;
@@ -172,6 +199,13 @@ private:
     float fadeGain = 1.0f;
     float fadeStep = 0.0f;
     bool fading = false;
+
+    ModEnvelopeSetup modEnv;
+    int modEnvT = 0;                                    // samples since the note
+    std::array<float, numModEnvelopes> modEnvValue {};  // after the start smoothing
+    float modEnvSmoothCoef = 0.0f;
+    std::array<bool, numModEnvelopes> modEnvUsed {};
+    juce::AudioBuffer<float> modEnvBuffer;              // envelope k at sample i of the block
 
     std::array<SampleLayerState, numSampleLayers> sampleLayers;
     SynthLayerState synthLayer;

@@ -12,6 +12,7 @@ example import with a missing file, so the import status shows notes. They conta
 | S2 pitch envelope in **SHAPE** mode | ![S2 PITCH SHAPE](s2-pitch-shape.png) |
 | Synth **EDIT** | ![SY EDIT](synth-edit.png) |
 | Synth **NOISE** envelope | ![SY NOISE](synth-noise.png) |
+| **MOD ENV** 1 with its assignment (S3 High Cut) | ![MOD ENV](mod-env.png) |
 | **MASTER**: drive, EQ, compressor, delay and room | ![MASTER](master.png) |
 | **SCATTER** and **HUMANIZE** | ![SCATTER](scatter.png) |
 | **GLOBAL**: filters of all channels, choke, key track | ![GLOBAL](global.png) |

@@ -28,7 +28,8 @@ presets at the right. The window can be scaled from 75 to 200 % (resize corner, 
 | **SCATTER** | The fixed start offset of each channel, and **HUMANIZE**: variation per hit (time, spread, level, pitch), added to the fixed offsets. |
 | **GLOBAL** | The filters of all channels in the middle; below velocity of each channel, key track for all or single layers, choke, gate (a note-off fades all sounding voices out in 50 ms), root note. |
 | **MASTER** | A click on MASTER shows the master effects: drive, 3-band EQ, compressor, and **SPACE** with the delay (**SYNC** on: 22 note values of the host tempo; off: free time in ms; **MODE** Feedback: the echos fade with the feedback, or Count: 1 to 20 echos at full level, then silence; **WIDTH**: the echos alternate between right and left; at most 4 s between echos), ducking, room and **IMPULSE RESPONSE** (Load, Remove, **HIGH PASS** off / 252 Hz / 813 Hz, **SPEED** half / normal / double, **START** and **END** cut the file); Export WAV. **FX ACTIVE** below the preset name shows when drive, EQ or compressor change the sound. |
-| **Macros** | Four knobs, always visible. Rename with a double-click on the name, a right-click or the small menu. **ASSIGNMENTS** at the right lists what each macro moves (read only). |
+| **MOD ENV** | The four mod envelopes (MOD 1-4 of Stacker), chosen with **1** to **4**: **SHAPE** with up to 8 points and curves, the length a note value of the host tempo; **OFF**: their slots stay at 0. They restart with each note and move low cut, high cut, Clip Filter cutoff and drive, and the synth wave, drive, noise colour and tone like a macro with their running value. |
+| **Macros** | Four knobs, always visible. Rename with a double-click on the name, a right-click or the small menu. **ASSIGNMENTS** at the right lists what each macro and mod envelope moves (read only). |
 | **Presets** | Preset bar with a menu (**Save Preset...**, **Export WAV...**, **Show Preset List**), previous, next and the name. **PRESETS** at the right: source DrumStapler or Stacker, list (double-click to load), Save. |
 | **Gear menu** | Sample library and Stacker folder with their paths; window size. |
 | **?** | The page *Coming from Stacker* with the differences. |
@@ -75,9 +76,9 @@ original (Stacker 1.0.1), the rest are estimates:
 | Filter on/off, low cut, high cut, resonance, slope (12, 24, 48 dB; Rez is 12 dB with resonance) | |
 | 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer; stereo tools (matrix, phase, width with mono limit and global width, sample delay); Digitize; flanger; Mod Shift | Sample end point, loop mode, normalise |
-| Amp and pitch envelopes with up to 8 points, curves, warp and length | Hz mode of the pitch envelope (read as semitones) |
+| Amp and pitch envelopes with up to 8 points, curves, warp and length (the Hz mode of the pitch envelope does not change the sound in Stacker) | |
 | Synth: oscillator and noise on/off, transpose, waveform (also the mixed positions), oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width, own noise envelope | |
-| Macros: names, values and assignments to supported targets | Other modulation sources and targets |
+| Macros: names, values and assignments to supported targets; mod envelopes 1-4 (measured: curves, length, start, holding the last level, BI) on filters, Clip Filter and synth | Looping mod envelopes, random per note, other modulation targets |
 | Scatter positions (as time offsets) | Scatter tempo sync; global length and tune |
 | Send levels per channel (measured curve), the return faders as Delay Mix and Room Mix; delay time with and without Sync (measured), feedback from Length and the echo count mode (measured), width (measured), low pass, impulse size and damping (approximate); the impulse file sample by sample without rate conversion or normalising, its high pass, tune, start and end (measured) | Modulation, the shape in the echo count mode and the triplet/dotted switches, macros on delay width, modulation and EQ, impulse reverse and width |
 
