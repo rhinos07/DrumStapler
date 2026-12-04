@@ -181,12 +181,23 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
         if (! s.running)
             continue;
 
+        // An endless loop with its end at or before the start is silent. VERIFIED for the end at the start (LM4:
+        // loop end 0 with start 0, the original is silent). ESTIMATE for the end before the start (LX6: the original
+        // repeats about 23 samples from the start, a quiet buzz at about -30 dB; silence is nearer than the whole file).
+        // ESTIMATE: with a number of repeats it plays as no loop (not measured).
+        if (s.setup.loopOn && s.setup.loopEndPos <= s.setup.startPos)
+        {
+            if (s.setup.loopRepeats == 0)
+            {
+                s.running = false;
+                s.setup.data = nullptr;
+                continue;
+            }
+            s.setup.loopOn = false;
+        }
+
         s.pos = s.setup.startPos;
         s.loopJumps = 0;
-        // ESTIMATE: a loop end at or before the start plays as no loop (the original repeats about 23 samples
-        // from the start, a buzz; ERGEBNIS-OFFEN-11, LX6).
-        if (s.setup.loopEndPos <= s.setup.startPos)
-            s.setup.loopOn = false;
         s.t = 0;
         s.delay = s.setup.delaySamples;
         s.env = 0.0f;

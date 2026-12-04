@@ -351,7 +351,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
     }
 
     // 4. Pump: delay and room, both ducked by the dry signal
-    // A time of 0 gives no echo (Stacker: Sync off with the control at 0).
+    // The processor turns a time of 0 into 4000 ms (Stacker, DT0); a time of 0 here gives no echo.
     const bool useDelay = s.delayMix > 0.001f && s.delaySeconds > 0.0005;
     const bool useRoom = s.roomMix > 0.001f;
     if (useDelay || useRoom)
