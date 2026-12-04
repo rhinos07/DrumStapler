@@ -9,6 +9,7 @@
 #include "EnvelopeEditor.h"
 #include "DrumVoice.h"
 #include <map>
+#include <set>
 #include <complex>
 #include <iostream>
 
@@ -2825,6 +2826,199 @@ void testMacrosAndPresets (const juce::File& outDir, const juce::File& sample)
 
 // MASTER, SCATTER and GLOBAL (stage A, step 6). The expected places are written here again on purpose;
 // they do not come from the code of the editor.
+// Editable assignments: ADD, the editor of a slot and the targets it offers. The expected target lists are
+// written here again on purpose; they do not come from the code of the editor.
+void testAssignmentEditor (const juce::File& outDir, const juce::File& sample)
+{
+    std::cout << "\n--- Assignment editor ---\n";
+
+    //--- Targets per channel and source
+    {
+        bool samplesOk = true, synthOk = true, delayOk = true;
+        for (int t = 1; t < (int) ModTarget::count; ++t)
+        {
+            const auto target = (ModTarget) t;
+            const bool synthOnly = target == ModTarget::synthWave || target == ModTarget::synthDrive || target == ModTarget::synthClick
+                                   || target == ModTarget::noiseColour || target == ModTarget::noiseTone || target == ModTarget::noiseWidth;
+            const bool delay = target == ModTarget::delayTime || target == ModTarget::delayLength;
+            for (int ch = 0; ch < 3; ++ch)
+                samplesOk = samplesOk && isChannelTarget (ch, target) == (! synthOnly && ! delay);
+            synthOk = synthOk && isChannelTarget (3, target) == (! delay && target != ModTarget::sampleStart);
+            delayOk = delayOk && isChannelTarget (delayModChannel, target) == delay;
+        }
+        check (samplesOk && synthOk && delayOk && ! isChannelTarget (0, ModTarget::none) && ! isChannelTarget (5, ModTarget::tune),
+               "assignment targets: S1-S3 without the synth and delay targets, SY without Start, DL only Delay Time and Length");
+        int envelopeTargets = 0;
+        for (const auto t : editorModTargets)
+            envelopeTargets += isValidSlot (0, t, true) ? 1 : 0;
+        check (envelopeTargets == 4 && isValidSlot (0, ModTarget::clipDrive, true) && ! isValidSlot (0, ModTarget::tune, true)
+                   && isValidSlot (3, ModTarget::synthWave, true) && ! isValidSlot (delayModChannel, ModTarget::delayTime, true)
+                   && isValidSlot (delayModChannel, ModTarget::delayTime, false),
+               "assignment targets: a mod envelope only on Low/High Cut, Clip Drive/Cutoff (and the synth's Wave, Drive, Noise), never on DL");
+        std::set<int> listed;
+        for (const auto t : editorModTargets)
+            listed.insert ((int) t);
+        check (listed.size() == (size_t) ModTarget::count - 1 && listed.count (0) == 0, "assignment targets: the editor lists each target once");
+    }
+
+    //--- A slot that is off
+    {
+        ModSlots slots;
+        slots.add ({ 0, 0, ModTarget::tune, 0.5f, false });
+        slots.slots[0].on = false;
+        const auto off = evaluateMacros (slots, { 1.0f, 0.0f, 0.0f, 0.0f });
+        slots.slots[0].on = true;
+        const auto on = evaluateMacros (slots, { 1.0f, 0.0f, 0.0f, 0.0f });
+        check (off.get (0, ModTarget::tune) == 0.0f && on.get (0, ModTarget::tune) == 0.5f, "assignment off: the macro moves nothing");
+
+        slots.slots[0].on = false;
+        DrumStaplerProcessor a;
+        a.setModSlots (slots);
+        juce::MemoryBlock state;
+        a.getStateInformation (state);
+        DrumStaplerProcessor b;
+        b.setStateInformation (state.getData(), (int) state.getSize());
+        const auto loaded = b.getModSlots();
+        check (loaded.num == 1 && ! loaded.slots[0].on && loaded.slots[0].amount == 0.5f, "assignment off: kept in the state");
+    }
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, 44100.0, 512);
+    p->prepareToPlay (44100.0, 512);
+    p->loadSampleIntoLayer (0, sample);
+    p->setMacroName (0, "PUNCH");
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    clickButton (*editor, "right-assignments");
+    p->dispatchPendingMessages();
+    auto* list = dynamic_cast<ds::ui::AssignmentList*> (findById (*editor, "right-assignment-list"));
+    auto combo = [&] (const char* id) { return dynamic_cast<juce::ComboBox*> (findById (*editor, id)); };
+    auto* source = combo ("assignment-source");
+    auto* channel = combo ("assignment-channel");
+    auto* target = combo ("assignment-target");
+    auto* depth = dynamic_cast<juce::Slider*> (findById (*editor, "assignment-depth"));
+    auto* add = dynamic_cast<juce::Button*> (findById (*editor, "assignments-add"));
+    auto* editorPanel = findById (*editor, "assignment-editor");
+    check (list != nullptr && source != nullptr && channel != nullptr && target != nullptr && depth != nullptr && add != nullptr
+               && editorPanel != nullptr,
+           "assignment editor: the parts exist");
+    if (list == nullptr || source == nullptr || channel == nullptr || target == nullptr || depth == nullptr || add == nullptr
+        || editorPanel == nullptr)
+        return;
+    auto items = [] (juce::ComboBox& c, bool enabledOnly = false)
+    {
+        juce::StringArray texts;
+        for (juce::PopupMenu::MenuItemIterator it (*c.getRootMenu()); it.next();)
+            if (it.getItem().itemID != 0 && (! enabledOnly || it.getItem().isEnabled))
+                texts.add (it.getItem().text);
+        return texts;
+    };
+    auto choose = [] (juce::ComboBox& c, const juce::String& text)
+    {
+        for (int i = 0; i < c.getNumItems(); ++i)
+            if (c.getItemText (i) == text)
+            {
+                c.setSelectedItemIndex (i, juce::dontSendNotification);
+                if (c.onChange != nullptr)
+                    c.onChange();
+                return true;
+            }
+        return false;
+    };
+    auto slot = [&] { return p->getModSlots().slots[0]; };
+
+    //--- ADD
+    clickButton (*editor, "assignments-add");
+    check (p->getModSlots().num == 1 && list->getEditedSlot() == 0 && editorPanel->isVisible() && slot().macro == 0
+               && slot().envelope < 0 && slot().channel == 0 && slot().target == ModTarget::tune && slot().amount == 0.25f && ! slot().bipolar
+               && slot().on && source->getText() == "PUNCH" && channel->getText() == "S1" && target->getText() == "Tune"
+               && juce::roundToInt (depth->getValue()) == 25,
+           "assignment editor: ADD creates PUNCH -> S1 Tune +25 % and opens its editor");
+    const juce::StringArray sampleTargets { "Tune", "Start", "Low Cut", "High Cut", "EQ 1 Freq", "EQ 1 Gain", "EQ 2 Freq", "EQ 2 Gain",
+                                            "Clip Drive", "Clip Cutoff", "Clip Resonance", "Clip Mix", "Flanger Delay", "Flanger Depth",
+                                            "Flanger Feedback", "Flanger Mix", "Digitize Bits", "Digitize Rate", "Digitize Mix" };
+    check (items (*target) == sampleTargets && items (*source) == juce::StringArray { "PUNCH", "Macro 2", "Macro 3", "Macro 4", "Mod Env 1",
+                                                                                       "Mod Env 2", "Mod Env 3", "Mod Env 4" }
+               && items (*channel) == juce::StringArray { "S1", "S2", "S3", "SY", "DL" },
+           "assignment editor: sources, channels and the targets of a sample layer (" + items (*target).joinIntoString (", ") + ")");
+
+    //--- Channel: the target follows
+    const bool toSynth = choose (*channel, "SY");
+    const auto synthTargets = items (*target);
+    const bool wave = choose (*target, "Wave");
+    check (toSynth && wave && slot().channel == 3 && slot().target == ModTarget::synthWave && synthTargets.contains ("Noise Width")
+               && ! synthTargets.contains ("Start") && ! synthTargets.contains ("Delay Time"),
+           "assignment editor: SY offers the synth targets without Start");
+    choose (*channel, "S2");
+    check (slot().channel == 1 && slot().target == ModTarget::tune && target->getText() == "Tune",
+           "assignment editor: a target the new channel does not have becomes Tune");
+    choose (*channel, "DL");
+    check (slot().channel == delayModChannel && slot().target == ModTarget::delayTime
+               && items (*target) == juce::StringArray { "Delay Time", "Delay Length" }
+               && ! items (*source, true).contains ("Mod Env 1") && items (*source, true).contains ("Macro 3"),
+           "assignment editor: DL has Delay Time and Length; mod envelopes cannot move it");
+
+    //--- Source: a mod envelope
+    choose (*channel, "S3");
+    choose (*target, "Flanger Mix");
+    choose (*source, "Mod Env 2");
+    check (slot().envelope == 1 && slot().channel == 2 && slot().target == ModTarget::lowCut
+               && items (*target) == juce::StringArray { "Low Cut", "High Cut", "Clip Drive", "Clip Cutoff" }
+               && ! items (*channel, true).contains ("DL"),
+           "assignment editor: Mod Env 2 offers only its targets (" + items (*target).joinIntoString (", ") + ") and not DL");
+    choose (*source, "Macro 3");
+    check (slot().envelope < 0 && slot().macro == 2 && slot().target == ModTarget::lowCut, "assignment editor: back to a macro, the target stays");
+
+    //--- Depth, UNI/BI, on/off
+    depth->setValue (-60.0, juce::sendNotificationSync);
+    clickButton (*editor, "assignment-polarity");
+    clickButton (*editor, "assignment-on");
+    const auto s = slot();
+    check (std::abs (s.amount + 0.6f) < 1e-6f && s.bipolar && ! s.on
+               && dynamic_cast<juce::Button*> (findById (*editor, "assignment-polarity"))->getButtonText() == "BI",
+           "assignment editor: depth -60 %, BI and off are written to the slot");
+
+    //--- Back to the list: the row shows the slot; a click opens it again
+    clickButton (*editor, "assignment-back");
+    p->dispatchPendingMessages();
+    auto* rows = findById (*editor, "assignments-rows");
+    check (! editorPanel->isVisible() && rows != nullptr && rows->getNumChildComponents() == 2
+               && rows->getChildComponent (1)->getTitle() == "S3 Low Cut -60 %  (both directions)  (off)",
+           "assignment editor: LIST shows the row (" + (rows != nullptr && rows->getNumChildComponents() > 1 ? rows->getChildComponent (1)->getTitle() : juce::String()) + ")");
+    clickButton (*editor, "assignment-row-1");
+    check (list->getEditedSlot() == 0 && editorPanel->isVisible(), "assignment editor: a click on a row opens its editor");
+
+    //--- Another change (a preset) closes the editor
+    {
+        ModSlots other;
+        other.add ({ 1, 0, ModTarget::highCut, 0.3f, false });
+        p->setModSlots (other);
+        p->dispatchPendingMessages();
+        check (list->getEditedSlot() == -1 && ! editorPanel->isVisible() && p->getModSlots().slots[0].target == ModTarget::highCut,
+               "assignment editor: a preset closes the editor and keeps its slots");
+    }
+
+    //--- DELETE
+    clickButton (*editor, "assignment-row-1");
+    clickButton (*editor, "assignment-delete");
+    p->dispatchPendingMessages();
+    check (p->getModSlots().num == 0 && list->getEditedSlot() == -1 && findById (*editor, "assignments-empty")->isVisible(),
+           "assignment editor: DELETE removes the slot");
+
+    //--- At most 9
+    for (int i = 0; i < 12; ++i)
+    {
+        clickButton (*editor, "assignments-add");
+        clickButton (*editor, "assignment-back");
+    }
+    p->dispatchPendingMessages();
+    auto* count = dynamic_cast<juce::Label*> (findById (*editor, "assignments-count"));
+    check (p->getModSlots().num == maxEditableModSlots && ! add->isEnabled() && count != nullptr && count->getText() == "9 / 9",
+           "assignment editor: ADD stops at 9 assignments");
+    clickButton (*editor, "assignment-row-4");
+    const bool shot = writeScreenshot (*editor, outDir.getChildFile ("assignment_editor.png"));
+    check (shot && list->getEditedSlot() == 3, "assignment editor: screenshot");
+}
+
 void testMasterScatterGlobal (const juce::File& outDir, const juce::File& sample, const juce::File& ir)
 {
     using View = EditorViewState;
@@ -3883,6 +4077,7 @@ int writeDocsScreenshots (const juce::File& folder)
         { "master",         View::master, "tab-scatter", "page-edit", "right-assignments" },
         { "master-returns", View::master, "tab-scatter", "page-fx",   "right-assignments" },
         { "scatter",        0, "tab-scatter", "page-edit", "right-assignments" },
+        { "assignment-edit", 2, "tab-modenv", "page-edit", "right-assignments" },
         { "global",         0, "tab-global",  "page-edit", "right-presets" } };
     for (const auto& shot : shots)
     {
@@ -3894,10 +4089,13 @@ int writeDocsScreenshots (const juce::File& folder)
         clickButton (*editor, shot.panel);
         if (juce::String (shot.name) == "master-returns")
             clickButton (*editor, "returns-pump-room");     // the pump envelope in MOD ENV
+        if (juce::String (shot.name) == "assignment-edit")
+            clickButton (*editor, "assignment-row-6");      // the editor of the Mod Env 1 slot
         p->dispatchPendingMessages();
         const auto file = folder.getChildFile (juce::String (shot.name) + ".png");
         ok = ok && writeScreenshot (*editor, file);
         std::cout << (ok ? "wrote " : "FAILED ") << file.getFullPathName() << std::endl;
+        clickButton (*editor, "assignment-back");
     }
     clickButton (*editor, "help-button");
     ok = ok && writeScreenshot (*editor, folder.getChildFile ("help.png"));
@@ -5467,6 +5665,16 @@ void testModEnvelopes (const juce::File& outDir)
         bi.slots[0].bipolar = true;
         const double biDist = distanceDb (render (bi, shape ({ 0.5f, 0.5f, 0.5f }, 8), 0.0f), off, 0.02, 0.4);
         check (biDist < -80.0, "mod envelope: BI uses 2e - 1 (" + juce::String (biDist, 1) + " dB) (HK8)");
+
+        // A slot that is off plays like no slot (mod envelope and macro).
+        auto offEnv = envSlots, offMacro = macroSlots;
+        offEnv.slots[0].on = offMacro.slots[0].on = false;
+        const auto a = render (offEnv, shape ({ 0.0f, 1.0f }, 3), 0.0f);
+        const auto b = render (offMacro, ModEnvelope(), 1.0f);
+        float maxDiff = 0.0f;
+        for (int i = 0; i < off.getNumSamples(); ++i)
+            maxDiff = std::max ({ maxDiff, std::abs (a.getSample (0, i) - off.getSample (0, i)), std::abs (b.getSample (0, i) - off.getSample (0, i)) });
+        check (maxDiff == 0.0f, "mod envelope: a slot that is off moves nothing (" + juce::String (maxDiff) + ")");
     }
     {
         // A ramp 0 -> 1 over 1/6 beat (83 ms at 120 BPM) holds 1 after its end = the macro at 1 (HK4, HK9).
@@ -8493,6 +8701,7 @@ int main (int argc, char* argv[])
 
     // 9h. Macros, assignments and the preset area
     testMacrosAndPresets (outDir, kick);
+    testAssignmentEditor (outDir, kick);
 
     // 9i. MASTER, SCATTER and GLOBAL
     testMasterScatterGlobal (outDir, kick, ir);

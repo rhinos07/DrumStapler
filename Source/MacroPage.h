@@ -67,8 +67,10 @@ private:
     juce::OwnedArray<MacroControl> controls;
 };
 
-// List of the assignments of the macros (read only). Each row with an assignment has the short name
-// and the colour of its channel. The title of a row is its text for screen readers.
+// List of the assignments of the macros and mod envelopes. Each row has the short name and the colour of its
+// channel; the title of a row is its text for screen readers. A click on a row opens the editor of its slot,
+// ADD creates a slot (at most maxEditableModSlots). The editor offers only targets that the voice plays: per
+// channel, and for a mod envelope only the envelope targets.
 class AssignmentList : public juce::Component
 {
 public:
@@ -77,14 +79,31 @@ public:
     void resized() override;
     void refresh();
 
+    void addSlot();
+    void editSlot (int index);        // -1: back to the list
+    int getEditedSlot() const noexcept { return edited; }
+
 private:
     void layoutRows();
+    void updateEditor();
+    void changeSlot (const std::function<void (ModSlot&)>& change);
 
     DrumStaplerProcessor& processor;
     juce::StringArray shownRows;
     juce::OwnedArray<juce::Component> rows;
     juce::Component content;
     juce::Viewport viewport;
-    juce::Label emptyLabel;
+    juce::Label emptyLabel, countLabel;
+    juce::TextButton addButton { "ADD" };
+
+    // Editor of one slot. 'written' is the state it wrote last; any other change (a preset, an import)
+    // closes it.
+    int edited = -1;
+    ModSlots written;
+    juce::Component editor;
+    juce::Label editTitle, sourceLabel, channelLabel, targetLabel, depthLabel;
+    juce::ComboBox sourceBox, channelBox, targetBox;
+    juce::Slider depthSlider;
+    juce::TextButton backButton { "LIST" }, deleteButton { "DELETE" }, onButton { "ON" }, polarityButton { "UNI" };
 };
 } // namespace ds::ui

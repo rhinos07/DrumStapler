@@ -16,6 +16,7 @@ example import with a missing file, so the import status shows notes. They conta
 | **MASTER**: drive, EQ, compressor, delay and room | ![MASTER](master.png) |
 | **MASTER FX**: filter, EQ and pump of the returns, the room pump in **MOD ENV** | ![MASTER FX](master-returns.png) |
 | **SCATTER** and **HUMANIZE** | ![SCATTER](scatter.png) |
+| **ASSIGNMENTS**: editing the Mod Env 1 assignment | ![ASSIGNMENT](assignment-edit.png) |
 | **GLOBAL**: filters of all channels, choke, key track | ![GLOBAL](global.png) |
 | The page *Coming from Stacker* (**?**) | ![Help](help.png) |
 
