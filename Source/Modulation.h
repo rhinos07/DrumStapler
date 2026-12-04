@@ -49,6 +49,7 @@ enum class ModTarget
     sampleStart,     // sample layers; the sum moves the start point towards the end or the beginning of the sample
     synthWave,       // synth; the sum S adds 254 S harmonics (modulatedSynthWaveHarmonics)
     sampleLoop,      // sample layers, loop on; the sum moves the loop end (stacker::modulatedLoopEnd)
+    samplePan,       // sample layers; the sum S moves the pan (-1..1) by S (stacker::modulatedPan)
     count
 };
 
@@ -59,7 +60,7 @@ inline const char* modTargetId (ModTarget t)
                                  "noiseColour", "noiseWidth", "eq1Freq", "eq2Freq", "flangerDelay", "flangerDepth",
                                  "flangerMix", "flangerFeedback", "delayTime", "delayLength",
                                  "digitizeBits", "digitizeRate", "digitizeMix", "sampleStart", "synthWave",
-                                 "sampleLoop" };
+                                 "sampleLoop", "samplePan" };
     return ids[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
@@ -70,7 +71,7 @@ inline const char* modTargetName (ModTarget t)
                                    "Noise Colour", "Noise Width", "EQ 1 Freq", "EQ 2 Freq", "Flanger Delay", "Flanger Depth",
                                    "Flanger Mix", "Flanger Feedback", "Delay Time", "Delay Length",
                                    "Digitize Bits", "Digitize Rate", "Digitize Mix", "Start", "Wave",
-                                   "Loop End" };
+                                   "Loop End", "Pan" };
     return names[std::clamp ((int) t, 0, (int) ModTarget::count - 1)];
 }
 
@@ -151,7 +152,7 @@ inline bool isEnvelopeTarget (ModTarget t) noexcept
 {
     return t == ModTarget::lowCut || t == ModTarget::highCut || t == ModTarget::clipCutoff || t == ModTarget::clipDrive
            || t == ModTarget::synthWave || t == ModTarget::synthDrive || t == ModTarget::noiseColour
-           || t == ModTarget::noiseTone;
+           || t == ModTarget::noiseTone || t == ModTarget::samplePan;
 }
 
 // Targets that the voice or the master delay applies on a channel: the sample layers have Start, the synth
@@ -168,7 +169,7 @@ inline bool isChannelTarget (int channel, ModTarget t) noexcept
                            || t == ModTarget::noiseColour || t == ModTarget::noiseTone || t == ModTarget::noiseWidth;
     if (synthOnly)
         return synth;
-    return (t != ModTarget::sampleStart && t != ModTarget::sampleLoop) || ! synth;
+    return (t != ModTarget::sampleStart && t != ModTarget::sampleLoop && t != ModTarget::samplePan) || ! synth;
 }
 
 // A slot that the voice can play: a macro on any target of its channel, a mod envelope only on the envelope
@@ -179,8 +180,8 @@ inline bool isValidSlot (int channel, ModTarget target, bool envelope) noexcept
 }
 
 // The targets in the order of the assignment editor.
-inline constexpr std::array<ModTarget, 28> editorModTargets {
-    ModTarget::tune, ModTarget::sampleStart, ModTarget::sampleLoop, ModTarget::synthWave, ModTarget::synthDrive, ModTarget::synthClick,
+inline constexpr std::array<ModTarget, 29> editorModTargets {
+    ModTarget::tune, ModTarget::sampleStart, ModTarget::sampleLoop, ModTarget::samplePan, ModTarget::synthWave, ModTarget::synthDrive, ModTarget::synthClick,
     ModTarget::noiseColour, ModTarget::noiseTone, ModTarget::noiseWidth, ModTarget::lowCut, ModTarget::highCut,
     ModTarget::eq1Freq, ModTarget::eq1Gain, ModTarget::eq2Freq, ModTarget::eq2Gain, ModTarget::clipDrive,
     ModTarget::clipCutoff, ModTarget::clipResonance, ModTarget::clipMix, ModTarget::flangerDelay,

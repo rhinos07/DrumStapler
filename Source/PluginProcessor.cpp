@@ -542,7 +542,9 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         const float normalise = param (layerId (i, ids::normalise)) > 0.5f && L.data->peak > 0.0f ? 1.0f / L.data->peak : 1.0f;
         const float gain = juce::Decibels::decibelsToGain (param (layerId (i, ids::gain)), -60.0f)
                            * velGain * scatterGain() * normalise;
-        panGains (param (layerId (i, ids::pan)), gain, L.gainL, L.gainR);
+        L.pan = param (layerId (i, ids::pan));
+        L.level = gain;
+        panGains (stacker::modulatedPan (L.pan, mod.get (i, ModTarget::samplePan)), gain, L.gainL, L.gainR);
         L.sendDelay = (float) stacker::sendGain (param (channelId (i, ids::sendDelay)));
         L.sendRoom = (float) stacker::sendGain (param (channelId (i, ids::sendRoom)));
 

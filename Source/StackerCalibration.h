@@ -728,6 +728,10 @@ inline int sampleDelaySamples (float x)
 
 // VERIFIED (package 7, MP1 to MP6): pan is a linear balance. The centre is 0 dB on both sides; the other side
 // falls to 2 (1 - x) or 2 x of its level and is silent at the end. p = 2x - 1 (-1 = left).
+// Pan with a macro or mod envelope (target 1 on a sample layer): the sum S adds to the pan (-1..1, in Stacker
+// x + S/2 on 0..1), limited to the ends. VERIFIED (MP1 to MP3 with macros, HK5, HK11 to HK15 with mod envelopes:
+// left level on the pan law to 0.01 dB, the full end silent).
+inline float modulatedPan (float pan, float sum) { return std::clamp (pan + sum, -1.0f, 1.0f); }
 inline float panGainLeft (float p)  { return std::clamp (1.0f - p, 0.0f, 1.0f); }
 inline float panGainRight (float p) { return std::clamp (1.0f + p, 0.0f, 1.0f); }
 

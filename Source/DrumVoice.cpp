@@ -431,7 +431,7 @@ void DrumVoice::applyModEnvelopes (int channel, int index)
     // VERIFIED (ERGEBNIS-OFFEN-62, HK6 to HK11, HK21 to HK28): the envelope acts like a macro with its running
     // value e (BI: 2e - 1); it adds to the macros on the same target.
     ModValues m = modEnv.macros;
-    bool filterMoves = false, clipMoves = false, synthMoves = false;
+    bool filterMoves = false, clipMoves = false, synthMoves = false, panMoves = false;
     for (int k = 0; k < modEnv.slots.num; ++k)
     {
         const auto& slot = modEnv.slots.slots[(size_t) k];
@@ -441,6 +441,7 @@ void DrumVoice::applyModEnvelopes (int channel, int index)
         m.v[(size_t) channel][(size_t) slot.target] += slot.amount * (slot.bipolar ? 2.0f * e - 1.0f : e);
         filterMoves |= slot.target == ModTarget::lowCut || slot.target == ModTarget::highCut;
         clipMoves |= slot.target == ModTarget::clipCutoff || slot.target == ModTarget::clipDrive;
+        panMoves |= slot.target == ModTarget::samplePan;
         synthMoves |= slot.target == ModTarget::synthWave || slot.target == ModTarget::synthDrive
                       || slot.target == ModTarget::noiseColour || slot.target == ModTarget::noiseTone;
     }
@@ -453,6 +454,13 @@ void DrumVoice::applyModEnvelopes (int channel, int index)
     if (clipMoves)
         fx.setClip (m.unit (channel, ModTarget::clipDrive, base.clipDrive),
                     m.frequency (channel, ModTarget::clipCutoff, base.clipCutoffHz), sampleRate);
+    if (panMoves && channel != synthChannel)
+    {
+        auto& L = sampleLayers[(size_t) channel].setup;
+        const float pan = stacker::modulatedPan (L.pan, m.get (channel, ModTarget::samplePan));
+        L.gainL = stacker::panGainLeft (pan) * L.level;
+        L.gainR = stacker::panGainRight (pan) * L.level;
+    }
     if (synthMoves && channel == synthChannel)
     {
         auto& p = synthLayer.setup;

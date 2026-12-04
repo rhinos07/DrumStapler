@@ -743,7 +743,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         switch (target)
         {
             case 0:  return ModTarget::tune;
-            case 1:  return synth ? ModTarget::synthWave : ModTarget::none;   // VERIFIED (ERGEBNIS-19, -20, WS/WG/WM/WP)
+            case 1:  return synth ? ModTarget::synthWave : ModTarget::samplePan;   // VERIFIED (ERGEBNIS-19, -20, WS/WG/WM/WP; MP, HK)
             case 2:  return synth ? ModTarget::synthDrive : ModTarget::sampleStart;   // VERIFIED (ERGEBNIS-OFFEN-9, -10)
             case 3:  return synth ? ModTarget::synthClick : ModTarget::sampleLoop;   // VERIFIED (ERGEBNIS-OFFEN-10, -11)
             case 4:  return synth ? ModTarget::noiseColour : ModTarget::none;
