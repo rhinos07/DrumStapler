@@ -36,44 +36,62 @@ namespace
         juce::String name;
     };
 
-    class AssignmentRow : public juce::Component
+    // One assignment. A click opens its editor. A slot that is off is drawn faded.
+    class AssignmentRow : public juce::Button
     {
     public:
         AssignmentRow (const ModSlot& slot, const juce::String& rowTitle)
-            : channel (juce::jlimit (0, numModChannels - 1, slot.channel)), target (modTargetName (slot.target)),
-              amount (amountText (slot))
+            : juce::Button (rowTitle), channel (juce::jlimit (0, numModChannels - 1, slot.channel)),
+              target (modTargetName (slot.target)), amount (amountText (slot)), on (slot.on)
         {
             setTitle (rowTitle);
+            setTooltip ("Click to edit this assignment");
         }
 
         static juce::String amountText (const ModSlot& slot)
         {
             const int percent = juce::roundToInt (slot.amount * 100.0f);
             return juce::String (percent > 0 ? "+" : "") + juce::String (percent) + " %"
-                   + (slot.bipolar ? "  (both directions)" : "");
+                   + (slot.bipolar ? "  (both directions)" : "") + (slot.on ? "" : "  (off)");
         }
 
-        void paint (juce::Graphics& g) override
+        void paintButton (juce::Graphics& g, bool over, bool down) override
         {
+            if (over || down)
+            {
+                g.setColour (theme::section);
+                g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
+            }
+            const float alpha = on ? 1.0f : 0.4f;
             auto r = getLocalBounds().reduced (0, 2);
             const auto chip = r.removeFromLeft (26);
-            g.setColour (slotChannelColour (channel));
+            g.setColour (slotChannelColour (channel).withMultipliedAlpha (alpha));
             g.fillRoundedRectangle (chip.toFloat(), 3.0f);
             g.setColour (theme::darkText);
             g.setFont (uiFont (11.0f, true));
             g.drawText (slotChannelName (channel), chip, juce::Justification::centred);
 
             r.removeFromLeft (8);
-            g.setColour (textColour);
+            g.setColour (textColour.withMultipliedAlpha (alpha));
             g.setFont (uiFont (11.5f));
             g.drawText (target, r.removeFromLeft (104), juce::Justification::centredLeft);
-            g.drawText (amount, r, juce::Justification::centredRight);
+            g.drawText (amount, r.withTrimmedRight (4), juce::Justification::centredRight);
         }
 
     private:
         int channel;
         juce::String target, amount;
+        bool on;
     };
+
+    void styleLabel (juce::Label& l, const juce::String& text)
+    {
+        l.setText (text, juce::dontSendNotification);
+        l.setFont (uiFont (11.0f, true));
+        l.setColour (juce::Label::textColourId, dimText);
+    }
+
+    constexpr int envelopeSourceId = 11;      // item IDs of the source menu: 1..4 macros, 11..14 mod envelopes
 }
 
 //==============================================================================
@@ -241,7 +259,7 @@ void MacroPanel::resized()
 AssignmentList::AssignmentList (DrumStaplerProcessor& p) : processor (p)
 {
     emptyLabel.setComponentID ("assignments-empty");
-    emptyLabel.setText ("No assignments. Stacker presets bring their assignments with them.", juce::dontSendNotification);
+    emptyLabel.setText ("No assignments. ADD creates one; Stacker presets bring their own.", juce::dontSendNotification);
     emptyLabel.setFont (uiFont (11.5f));
     emptyLabel.setColour (juce::Label::textColourId, dimText);
     emptyLabel.setJustificationType (juce::Justification::topLeft);
@@ -252,16 +270,200 @@ AssignmentList::AssignmentList (DrumStaplerProcessor& p) : processor (p)
     viewport.setScrollBarsShown (true, false);
     viewport.setScrollBarThickness (10);
     addAndMakeVisible (viewport);
+
+    countLabel.setComponentID ("assignments-count");
+    countLabel.setFont (uiFont (11.0f));
+    countLabel.setColour (juce::Label::textColourId, dimText);
+    addAndMakeVisible (countLabel);
+    addButton.setComponentID ("assignments-add");
+    addButton.onClick = [this] { addSlot(); };
+    addAndMakeVisible (addButton);
+
+    //--- Editor of one slot
+    editor.setComponentID ("assignment-editor");
+    addChildComponent (editor);
+    editTitle.setComponentID ("assignment-title");
+    editTitle.setFont (uiFont (11.5f, true));
+    editTitle.setColour (juce::Label::textColourId, macroColour);
+    styleLabel (sourceLabel, "SOURCE");
+    styleLabel (channelLabel, "CHANNEL");
+    styleLabel (targetLabel, "TARGET");
+    styleLabel (depthLabel, "DEPTH");
+    for (auto* c : std::initializer_list<juce::Component*> { &editTitle, &sourceLabel, &channelLabel, &targetLabel, &depthLabel,
+                                                             &sourceBox, &channelBox, &targetBox, &depthSlider, &backButton,
+                                                             &deleteButton, &onButton, &polarityButton })
+        editor.addAndMakeVisible (c);
+
+    backButton.setComponentID ("assignment-back");
+    backButton.setTooltip ("Back to the list of assignments");
+    backButton.onClick = [this] { editSlot (-1); };
+    deleteButton.setComponentID ("assignment-delete");
+    deleteButton.setTooltip ("Delete this assignment");
+    deleteButton.onClick = [this]
+    {
+        auto slots = processor.getModSlots();
+        slots.remove (edited);
+        edited = -1;
+        processor.setModSlots (slots);
+        refresh();
+    };
+    onButton.setComponentID ("assignment-on");
+    onButton.setTooltip ("Switch the assignment on or off; off keeps its settings");
+    onButton.setColour (juce::TextButton::buttonOnColourId, macroColour);
+    onButton.onClick = [this] { changeSlot ([] (ModSlot& s) { s.on = ! s.on; }); };
+    polarityButton.setComponentID ("assignment-polarity");
+    polarityButton.setTooltip ("UNI: the source moves the target in one direction. BI: in both directions, around its middle");
+    polarityButton.onClick = [this] { changeSlot ([] (ModSlot& s) { s.bipolar = ! s.bipolar; }); };
+
+    sourceBox.setComponentID ("assignment-source");
+    sourceBox.setTitle ("Source");
+    sourceBox.onChange = [this]
+    {
+        const int id = sourceBox.getSelectedId();
+        changeSlot ([id] (ModSlot& s)
+        {
+            s.envelope = id >= envelopeSourceId ? id - envelopeSourceId : -1;
+            if (id >= 1 && id <= numMacros)
+                s.macro = id - 1;
+        });
+    };
+    channelBox.setComponentID ("assignment-channel");
+    channelBox.setTitle ("Channel");
+    channelBox.onChange = [this]
+    {
+        const int id = channelBox.getSelectedId();
+        changeSlot ([id] (ModSlot& s) { if (id >= 1) s.channel = id - 1; });
+    };
+    targetBox.setComponentID ("assignment-target");
+    targetBox.setTitle ("Target");
+    targetBox.onChange = [this]
+    {
+        const int id = targetBox.getSelectedId();
+        changeSlot ([id] (ModSlot& s) { if (id >= 1) s.target = (ModTarget) id; });
+    };
+    depthSlider.setComponentID ("assignment-depth");
+    depthSlider.setTitle ("Depth");
+    depthSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    depthSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 24);
+    depthSlider.setRange (-100.0, 100.0, 1.0);
+    depthSlider.setTextValueSuffix (" %");
+    depthSlider.setDoubleClickReturnValue (true, 0.0);
+    depthSlider.setColour (juce::Slider::thumbColourId, macroColour);
+    depthSlider.onValueChange = [this]
+    {
+        const float amount = (float) depthSlider.getValue() / 100.0f;
+        changeSlot ([amount] (ModSlot& s) { s.amount = amount; });
+    };
     refresh();
+}
+
+void AssignmentList::addSlot()
+{
+    auto slots = processor.getModSlots();
+    if (slots.num >= maxEditableModSlots)
+        return;
+    ModSlot s;
+    s.target = ModTarget::tune;
+    s.amount = 0.25f;
+    slots.add (s);
+    processor.setModSlots (slots);
+    written = slots;
+    edited = slots.num - 1;
+    refresh();
+}
+
+void AssignmentList::editSlot (int index)
+{
+    written = processor.getModSlots();
+    edited = index >= 0 && index < written.num ? index : -1;
+    refresh();
+}
+
+void AssignmentList::changeSlot (const std::function<void (ModSlot&)>& change)
+{
+    auto slots = processor.getModSlots();
+    if (edited < 0 || edited >= slots.num)
+        return;
+    auto& s = slots.slots[(size_t) edited];
+    change (s);
+    // A mod envelope does not move the master delay, and a channel has only its own targets.
+    const bool envelope = s.envelope >= 0;
+    if (envelope && s.channel == delayModChannel)
+        s.channel = 0;
+    if (! isValidSlot (s.channel, s.target, envelope))
+        for (const auto t : editorModTargets)
+            if (isValidSlot (s.channel, t, envelope))
+            {
+                s.target = t;
+                break;
+            }
+    if (slots == processor.getModSlots())
+        return updateEditor();
+    processor.setModSlots (slots);
+    written = slots;
+    refresh();
+}
+
+void AssignmentList::updateEditor()
+{
+    const auto slots = processor.getModSlots();
+    if (edited < 0 || edited >= slots.num)
+        return;
+    const auto& s = slots.slots[(size_t) edited];
+    const bool envelope = s.envelope >= 0;
+    editTitle.setText ("ASSIGNMENT " + juce::String (edited + 1), juce::dontSendNotification);
+
+    sourceBox.clear (juce::dontSendNotification);
+    for (int m = 0; m < numMacros; ++m)
+        sourceBox.addItem (processor.getMacroName (m), m + 1);
+    sourceBox.addSeparator();
+    for (int e = 0; e < numModEnvelopes; ++e)
+        sourceBox.addItem ("Mod Env " + juce::String (e + 1), envelopeSourceId + e);
+    for (int e = 0; e < numModEnvelopes; ++e)
+        sourceBox.setItemEnabled (envelopeSourceId + e, s.channel != delayModChannel);
+    sourceBox.setSelectedId (envelope ? envelopeSourceId + s.envelope : juce::jlimit (0, numMacros - 1, s.macro) + 1,
+                             juce::dontSendNotification);
+
+    channelBox.clear (juce::dontSendNotification);
+    for (int ch = 0; ch < numModChannels; ++ch)
+        channelBox.addItem (slotChannelName (ch), ch + 1);
+    channelBox.setItemEnabled (delayModChannel + 1, ! envelope);
+    channelBox.setSelectedId (juce::jlimit (0, numModChannels - 1, s.channel) + 1, juce::dontSendNotification);
+
+    targetBox.clear (juce::dontSendNotification);
+    for (const auto t : editorModTargets)
+        if (isValidSlot (s.channel, t, envelope))
+            targetBox.addItem (modTargetName (t), (int) t);
+    targetBox.setSelectedId ((int) s.target, juce::dontSendNotification);
+
+    depthSlider.setValue (juce::roundToInt (s.amount * 100.0f), juce::dontSendNotification);
+    polarityButton.setButtonText (s.bipolar ? "BI" : "UNI");
+    onButton.setToggleState (s.on, juce::dontSendNotification);
 }
 
 void AssignmentList::refresh()
 {
-    struct Row { const ModSlot* slot; juce::String title; };     // slot: nullptr for the name of a macro
-    std::vector<Row> newRows;
-    juce::StringArray titles;
-
     const auto slots = processor.getModSlots();
+    // The editor stays open only while the slots are the ones it wrote.
+    if (edited >= 0 && (edited >= slots.num || slots != written))
+        edited = -1;
+    const bool editing = edited >= 0;
+    editor.setVisible (editing);
+    viewport.setVisible (! editing);
+    addButton.setVisible (! editing);
+    countLabel.setVisible (! editing);
+    if (editing)
+        updateEditor();
+
+    addButton.setEnabled (slots.num < maxEditableModSlots);
+    addButton.setTooltip (slots.num < maxEditableModSlots ? "Add an assignment"
+                                                          : "At most " + juce::String (maxEditableModSlots) + " assignments");
+    countLabel.setText (juce::String (slots.num) + " / " + juce::String (maxEditableModSlots), juce::dontSendNotification);
+
+    struct Row { int slot; juce::String title; };     // slot: -1 for the name of a macro
+    std::vector<Row> newRows;
+    juce::StringArray keys;
+
     // The four macros, then the four mod envelopes (MOD ENV).
     for (int source = 0; source < numMacros + numModEnvelopes; ++source)
     {
@@ -274,31 +476,40 @@ void AssignmentList::refresh()
             if (envelope ? s.envelope != m : (s.envelope >= 0 || s.macro != m))
                 continue;
             if (! hasName)
-                newRows.push_back ({ nullptr, envelope ? "Mod Env " + juce::String (m + 1) : processor.getMacroName (m) });
+                newRows.push_back ({ -1, envelope ? "Mod Env " + juce::String (m + 1) : processor.getMacroName (m) });
             hasName = true;
-            newRows.push_back ({ &s, slotChannelName (juce::jlimit (0, numModChannels - 1, s.channel)) + " "
-                                     + modTargetName (s.target) + " " + AssignmentRow::amountText (s) });
+            newRows.push_back ({ i, slotChannelName (juce::jlimit (0, numModChannels - 1, s.channel)) + " "
+                                    + modTargetName (s.target) + " " + AssignmentRow::amountText (s) });
         }
     }
     for (const auto& row : newRows)
-        titles.add ((row.slot == nullptr ? "macro " : "row ") + row.title);
+        keys.add (row.slot < 0 ? "macro " + row.title : "row " + juce::String (row.slot) + " " + row.title);
 
-    emptyLabel.setVisible (newRows.empty());
-    if (titles == shownRows)
+    emptyLabel.setVisible (newRows.empty() && ! editing);
+    if (keys == shownRows)
         return;                     // keeps the scroll position
 
-    shownRows = titles;
+    shownRows = keys;
     rows.clear();
     for (const auto& row : newRows)
-        content.addAndMakeVisible (rows.add (row.slot == nullptr ? static_cast<juce::Component*> (new MacroRow (row.title))
-                                                                 : new AssignmentRow (*row.slot, row.title)));
+    {
+        if (row.slot < 0)
+        {
+            content.addAndMakeVisible (rows.add (new MacroRow (row.title)));
+            continue;
+        }
+        auto* r = new AssignmentRow (slots.slots[(size_t) row.slot], row.title);
+        r->setComponentID ("assignment-row-" + juce::String (row.slot + 1));
+        r->onClick = [this, index = row.slot] { editSlot (index); };
+        content.addAndMakeVisible (rows.add (r));
+    }
     viewport.setViewPosition (0, 0);
     layoutRows();
 }
 
 void AssignmentList::layoutRows()
 {
-    constexpr int rowHeight = 20;
+    constexpr int rowHeight = 24;     // rows are buttons: at least 24 px high
     content.setSize (juce::jmax (0, viewport.getWidth() - viewport.getScrollBarThickness() - 4), rows.size() * rowHeight);
     for (int i = 0; i < rows.size(); ++i)
         rows[i]->setBounds (0, i * rowHeight, content.getWidth(), rowHeight);
@@ -313,8 +524,44 @@ void AssignmentList::paint (juce::Graphics& g)
 
 void AssignmentList::resized()
 {
-    const auto area = getLocalBounds().reduced (16, 10);
+    auto area = getLocalBounds().reduced (16, 10);
+    editor.setBounds (area);
+
+    auto footer = area.removeFromBottom (24);
+    area.removeFromBottom (4);
+    addButton.setBounds (footer.removeFromRight (56));
+    countLabel.setBounds (footer);
     viewport.setBounds (area);
     emptyLabel.setBounds (area);
     layoutRows();
+
+    // Editor: title with LIST and DELETE, then source, channel, target and depth, one row each.
+    auto e = editor.getLocalBounds();
+    constexpr int rowH = 24, gap = 5, labelW = 62;
+    auto top = e.removeFromTop (rowH);
+    deleteButton.setBounds (top.removeFromRight (60));
+    top.removeFromRight (4);
+    backButton.setBounds (top.removeFromRight (48));
+    editTitle.setBounds (top);
+    auto row = [&]
+    {
+        e.removeFromTop (gap);
+        return e.removeFromTop (rowH);
+    };
+    auto r = row();
+    sourceLabel.setBounds (r.removeFromLeft (labelW));
+    onButton.setBounds (r.removeFromRight (44));
+    r.removeFromRight (4);
+    sourceBox.setBounds (r);
+    r = row();
+    channelLabel.setBounds (r.removeFromLeft (labelW));
+    channelBox.setBounds (r.removeFromLeft (72));
+    r = row();
+    targetLabel.setBounds (r.removeFromLeft (labelW));
+    targetBox.setBounds (r);
+    r = row();
+    depthLabel.setBounds (r.removeFromLeft (labelW));
+    polarityButton.setBounds (r.removeFromRight (44));
+    r.removeFromRight (4);
+    depthSlider.setBounds (r);
 }

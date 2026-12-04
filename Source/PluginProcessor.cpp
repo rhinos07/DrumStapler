@@ -31,6 +31,7 @@ namespace
     const juce::Identifier slotAmountProp ("amount");
     const juce::Identifier slotBipolarProp ("bipolar");
     const juce::Identifier slotEnvelopeProp ("envelope");   // 1..4: the source is a mod envelope (written only then)
+    const juce::Identifier slotOnProp ("on");               // false: the slot is off (written only then)
 
     juce::Identifier macroNameProp (int macro) { return juce::Identifier ("name" + juce::String (macro + 1)); }
 
@@ -615,7 +616,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     for (int i = 0; i < allSlots.num; ++i)
     {
         const auto& slot = allSlots.slots[(size_t) i];
-        if (slot.envelope >= 0 && slot.envelope < numModEnvelopes && slot.channel >= 0 && slot.channel < numChannels
+        if (slot.on && slot.envelope >= 0 && slot.envelope < numModEnvelopes && slot.channel >= 0 && slot.channel < numChannels
             && isEnvelopeTarget (slot.target))
             M.slots.add (slot);
     }
@@ -961,6 +962,8 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
         t.setProperty (slotBipolarProp, s.bipolar, nullptr);
         if (s.envelope >= 0)
             t.setProperty (slotEnvelopeProp, s.envelope + 1, nullptr);
+        if (! s.on)
+            t.setProperty (slotOnProp, false, nullptr);
         macroTree.appendChild (t, nullptr);
     }
     state.appendChild (macroTree, nullptr);
@@ -1023,6 +1026,7 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
         s.bipolar = (bool) t.getProperty (slotBipolarProp, false);
         const int envelope = (int) t.getProperty (slotEnvelopeProp, 0);
         s.envelope = envelope >= 1 && envelope <= numModEnvelopes ? envelope - 1 : -1;
+        s.on = (bool) t.getProperty (slotOnProp, true);
         slots.add (s);
     }
     setModSlots (slots);

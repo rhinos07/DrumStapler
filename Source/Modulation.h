@@ -15,6 +15,7 @@ constexpr int maxModSlots = 16;
 constexpr int numModChannels = 5;   // 0..2 = sample layers, 3 = synth, 4 = the master delay (Stacker: mod layer 4)
 constexpr int delayModChannel = 4;
 constexpr int numModEnvelopes = 4;
+constexpr int maxEditableModSlots = 9;   // the assignment editor adds slots up to the 9 of Stacker
 
 // Parameter of a channel that a macro can move. The names are used in the state; do not rename.
 enum class ModTarget
@@ -80,6 +81,14 @@ struct ModSlot
     float amount = 0.0f;     // -1..1
     bool bipolar = false;
     int envelope = -1;       // 0..3: the source is mod envelope 1..4 (then 'macro' is not used); -1: a macro
+    bool on = true;          // a slot that is off keeps its settings but moves nothing
+
+    bool operator== (const ModSlot& o) const noexcept
+    {
+        return macro == o.macro && channel == o.channel && target == o.target && ! (amount < o.amount) && ! (o.amount < amount)
+               && bipolar == o.bipolar && envelope == o.envelope && on == o.on;
+    }
+    bool operator!= (const ModSlot& o) const noexcept { return ! (*this == o); }
 };
 
 struct ModSlots
@@ -94,6 +103,26 @@ struct ModSlots
         slots[(size_t) num++] = s;
         return true;
     }
+
+    void remove (int index)
+    {
+        if (index < 0 || index >= num)
+            return;
+        for (int i = index; i + 1 < num; ++i)
+            slots[(size_t) i] = slots[(size_t) i + 1];
+        slots[(size_t) --num] = {};
+    }
+
+    bool operator== (const ModSlots& o) const noexcept
+    {
+        if (num != o.num)
+            return false;
+        for (int i = 0; i < num; ++i)
+            if (slots[(size_t) i] != o.slots[(size_t) i])
+                return false;
+        return true;
+    }
+    bool operator!= (const ModSlots& o) const noexcept { return ! (*this == o); }
 };
 
 // Sum of the macro movements per channel and target, in the units of 'amount'.
@@ -122,13 +151,47 @@ inline bool isEnvelopeTarget (ModTarget t) noexcept
            || t == ModTarget::noiseTone;
 }
 
+// Targets that the voice or the master delay applies on a channel: the sample layers have Start, the synth
+// its oscillator and noise, both the filters and the layer effects; the master delay has Time and Length.
+inline bool isChannelTarget (int channel, ModTarget t) noexcept
+{
+    if (channel == delayModChannel)
+        return t == ModTarget::delayTime || t == ModTarget::delayLength;
+    if (channel < 0 || channel > delayModChannel || t <= ModTarget::none || t >= ModTarget::count
+        || t == ModTarget::delayTime || t == ModTarget::delayLength)
+        return false;
+    const bool synth = channel == delayModChannel - 1;
+    const bool synthOnly = t == ModTarget::synthWave || t == ModTarget::synthDrive || t == ModTarget::synthClick
+                           || t == ModTarget::noiseColour || t == ModTarget::noiseTone || t == ModTarget::noiseWidth;
+    if (synthOnly)
+        return synth;
+    return t != ModTarget::sampleStart || ! synth;
+}
+
+// A slot that the voice can play: a macro on any target of its channel, a mod envelope only on the envelope
+// targets of a layer (not on the master delay).
+inline bool isValidSlot (int channel, ModTarget target, bool envelope) noexcept
+{
+    return isChannelTarget (channel, target) && (! envelope || (channel != delayModChannel && isEnvelopeTarget (target)));
+}
+
+// The targets in the order of the assignment editor.
+inline constexpr std::array<ModTarget, 27> editorModTargets {
+    ModTarget::tune, ModTarget::sampleStart, ModTarget::synthWave, ModTarget::synthDrive, ModTarget::synthClick,
+    ModTarget::noiseColour, ModTarget::noiseTone, ModTarget::noiseWidth, ModTarget::lowCut, ModTarget::highCut,
+    ModTarget::eq1Freq, ModTarget::eq1Gain, ModTarget::eq2Freq, ModTarget::eq2Gain, ModTarget::clipDrive,
+    ModTarget::clipCutoff, ModTarget::clipResonance, ModTarget::clipMix, ModTarget::flangerDelay,
+    ModTarget::flangerDepth, ModTarget::flangerFeedback, ModTarget::flangerMix, ModTarget::digitizeBits,
+    ModTarget::digitizeRate, ModTarget::digitizeMix, ModTarget::delayTime, ModTarget::delayLength
+};
+
 inline ModValues evaluateMacros (const ModSlots& slots, const std::array<float, numMacros>& macros) noexcept
 {
     ModValues out;
     for (int i = 0; i < slots.num; ++i)
     {
         const auto& s = slots.slots[(size_t) i];
-        if (s.envelope >= 0 || s.target == ModTarget::none || s.target >= ModTarget::count
+        if (! s.on || s.envelope >= 0 || s.target == ModTarget::none || s.target >= ModTarget::count
             || s.channel < 0 || s.channel >= numModChannels || s.macro < 0 || s.macro >= numMacros)
             continue;
         const float m = std::clamp (macros[(size_t) s.macro], 0.0f, 1.0f);
