@@ -89,12 +89,12 @@ namespace
     // presets have the same shape as index 1 of the .sk presets that use them). Point 1 is at the start, point
     // N + 1 at 'TimeN' of the length (no warp), 'CurveN' is the curve after point N, the levels are gains.
     // Missing attributes: the default of Stacker (1 -> 0.5 at the middle -> 0).
-    NoiseEnvelope readNoiseEnvelope (const Sk& sk)
+    NoiseEnvelope readNoiseEnvelope (const Sk& sk, int index = 1, float defaultDivision = 0.428f)
     {
         NoiseEnvelope e;
-        const juce::String name ("FXBPMEnv1");
+        const juce::String name ("FXBPMEnv" + juce::String (index));
         e.mode = sk.on (name + "Switch") ? EnvelopeMode::shape : EnvelopeMode::off;
-        e.division = stacker::noiseDivisionStep (sk.f (name + "Division", 0.428f));
+        e.division = stacker::noiseDivisionStep (sk.f (name + "Division", defaultDivision));
         const NoiseEnvelope defaults;
         e.shape.numPoints = stacker::envelopePoints (sk.f (name + "EndPoint", 2.0f / 7.0f));
         for (int i = 0; i < e.shape.numPoints; ++i)
@@ -606,8 +606,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         sendA = juce::jmax (sendA, a);
         sendB = juce::jmax (sendB, b);
     }
-    const float returnA = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader5", 0.76f)));
-    const float returnB = juce::Decibels::decibelsToGain (stacker::faderDb (sk.f ("MixerFader6", 0.76f)));
+    // VERIFIED (RT9, ERGEBNIS-OFFEN-63): the return faders 5 and 6 have the curve of the channel faders.
+    const float returnA = juce::Decibels::decibelsToGain (stacker::channelFaderDb (sk.f ("MixerFader5", 0.76f)));
+    const float returnB = juce::Decibels::decibelsToGain (stacker::channelFaderDb (sk.f ("MixerFader6", 0.76f)));
     setParamValue (ids::pDuck, 0.0f);
     // Delay: time, Sync, feedback (calibration, packages 25, 39, 40, 65, 67, 68). In 'DelayMode' 0 Stacker scales
     // every echo with the feedback, also the first; DrumStapler plays the first echo with the mix, so the mix gets
@@ -642,14 +643,45 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
             notes.add (ImportNote::impulse, Kind::missingFile, "Impulse response not found: " + fileNameOf (irPath));
     }
 
-    // EQ and filter of the channels 5 and 6 act only on the delay and impulse return.
-    // DrumStapler has no return channels yet.
-    // The pump of the delay is 'FXBPMEnv2' (ESTIMATE: the one that is left), the pump of the impulse is
-    // 'FXBPMEnv3' (VERIFIED: screenshot A2 and Reset.sk). 'FXBPMEnv1' is the noise envelope.
-    if (sendA > 0.0f && (sk.on ("EQSwitch5") || sk.on ("FilterBandSwitch5") || sk.on ("FXBPMEnv2Switch")))
-        notes.add (ImportNote::delay, Kind::notConverted, "Delay return: EQ, filter and pump are not converted");
-    if (sendB > 0.0f && (sk.on ("EQSwitch6") || sk.on ("FilterBandSwitch6") || sk.on ("FXBPMEnv3Switch")))
-        notes.add (ImportNote::impulse, Kind::notConverted, "Impulse return: EQ, filter and pump are not converted");
+    // Channels 5 and 6 are the delay and impulse return. VERIFIED (ERGEBNIS-OFFEN-63, -64): their filter and EQ band 1
+    // act as on the layers, on the output of the return; EQ band 2 has no effect there and is not read. The pump of
+    // the delay is 'FXBPMEnv2', the pump of the impulse 'FXBPMEnv3' (RU9, RU11); only 'AmpDepth' acts ('LowDepth',
+    // 'HighDepth' do not). ESTIMATE: with 'Switch' off there is no pump (not measured; the 116 factory presets with an
+    // impulse pump that the count found all have it on). Missing pump values: Default.sk.
+    for (int r = 0; r < numReturns; ++r)
+    {
+        const auto n = juce::String (5 + r);
+        const auto noteKind = r == 0 ? ImportNote::delay : ImportNote::impulse;
+        const bool used = (r == 0 ? sendA : sendB) > 0.0f;
+        auto id = [r] (const juce::String& base) { return returnId (r, base); };
+        setParamValue (id (ids::filterOn), sk.on ("FilterBandSwitch" + n) ? 1.0f : 0.0f);
+        setParamValue (id (ids::lowCut),  stacker::filterFrequencyHz (sk.f ("FilterBandLo" + n, 0.0f)));
+        setParamValue (id (ids::highCut), stacker::filterFrequencyHz (sk.f ("FilterBandHi" + n, 1.0f)));
+        setParamValue (id (ids::filterSlope), (float) stacker::filterSlopeIndex (sk.f ("FilterBandSlope" + n, 1.0f)));
+        const bool rez = stacker::filterSlopeIsRez (sk.f ("FilterBandSlope" + n, 1.0f));
+        const float lowQ = stacker::filterResonanceQ (rez ? sk.f ("FilterBandLoQ" + n) : 0.0f);
+        const float highQ = stacker::filterResonanceQ (rez ? sk.f ("FilterBandHiQ" + n) : 0.0f);
+        setParamValue (id (ids::lowRes),  juce::jmin (lowQ, maxResonance));
+        setParamValue (id (ids::highRes), juce::jmin (highQ, maxResonance));
+        if (used && sk.on ("FilterBandSwitch" + n) && juce::jmax (lowQ, highQ) > maxResonance)
+            notes.add (noteKind, Kind::approximated, returnName (r) + ": filter resonance above Q 10 is limited");
+
+        const auto b = "1" + n;
+        setParamValue (id (ids::eqOn), sk.on ("EQSwitch" + n) ? 1.0f : 0.0f);
+        setParamValue (id (ids::eq1Mode), (float) stacker::eqMode (sk.f ("EQMode" + b, 1.0f)));
+        const float eqHz = stacker::eqFrequencyHz (sk.f ("EQFrequency" + b, 0.5f));
+        setParamValue (id (ids::eq1Freq), juce::jmin (eqHz, maxEqHz));
+        if (eqHz > maxEqHz && used && sk.on ("EQSwitch" + n) && std::abs (stacker::eqGainDb (sk.f ("EQGain" + b, 0.5f))) > 0.01f)
+            notes.add (noteKind, Kind::approximated, returnName (r) + ": EQ frequency above 20 kHz is limited");
+        setParamValue (id (ids::eq1Gain), stacker::eqGainDb (sk.f ("EQGain" + b, 0.5f)));
+        setParamValue (id (ids::eq1Q), stacker::eqQ (sk.f ("EQQ" + b, 0.5f)));
+
+        const int index = 2 + r;
+        const auto pumpName = "FXBPMEnv" + juce::String (index);
+        envs.pump[(size_t) r] = readNoiseEnvelope (sk, index, r == 0 ? 0.541862f : 0.472554f);
+        setParamValue (id (ids::pumpDepth), stacker::clamp01 (sk.f (pumpName + "AmpDepth", r == 0 ? 0.0f : 1.0f)));
+        setParamValue (id (ids::pumpLoop), sk.f (pumpName + "Loop", r == 0 ? 1.0f : 0.0f) > 0.5f ? 1.0f : 0.0f);
+    }
 
     //--- Global
     // The level of the original (decision E2): 0.76 gives -8.6 dB. The control ends at -36 dB.

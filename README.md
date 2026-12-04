@@ -20,7 +20,7 @@ presets at the right. The window can be scaled from 75 to 200 % (resize corner, 
 | **Channel strip** (S1, S2, S3, SY) | Fader with level meter, **M**ute and **S**olo, Pan, Tune. Sample layers have a bar with a menu (**Load Sample...**, **Remove Sample**), previous and next sample in the folder, and a dice for a random sample. Drop files from Explorer or Finder on a strip. |
 | **Channel name** | A click opens the channel in the middle, a second click changes between **EDIT** and **FX**. A right-click opens the channel menu. |
 | **EDIT** | Samples: sample bar, start, velocity, reverse, key track, pan, tune, fine, **STEREO** (matrix, phase L and R), **WIDTH** (width, mono below) and **DELAY** (left/right in samples). Synth: power, **OSC** (wave, level, drive, click) and **NOISE** (level, decay, filter, tone, resonance, colour, width), pan, tune, velocity, key track. |
-| **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel, with the slope 12, 24 or 48 dB (the resonance acts only with 12 dB). |
+| **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel, with the slope 12, 24 or 48 dB (the resonance acts only with 12 dB). With MASTER, **FX** shows the return channels of the delay and the room (channels 5 and 6 of Stacker): low and high cut filter, one EQ band and the **PUMP** (depth, loop; **Envelope...** opens its envelope in MOD ENV), all behind the delay and the room. |
 | **MOD** | Digitize of the channel: bits, rate (sample hold), noise and mix. Flanger of the channel: mode (Normal or Through-Zero), delay, depth, feedback with a negative switch, mix, retrigger, shape (sine, triangle, saw up and down, square, random steps), period or a note value with sync and triplet, start phase. Mod Shift of the channel: a ring modulator or a frequency shifter (only the upper sideband) with a sine carrier from a frequency control or a fixed MIDI note, and mix. |
 | **EDIT** | Each channel has **DELAY SEND** and **ROOM SEND** under MIX AND TUNING, as the sends of Stacker (post-fader). Delay Mix and Room Mix on MASTER are the faders of the returns. |
 | **AMP / PITCH** | The envelopes of the last opened channel: **SIMPLE** (a few knobs), **SHAPE** (up to 8 points with curves and length) or **OFF** (a sample plays to its end; no pitch envelope). The synth has no OFF. |
@@ -28,7 +28,7 @@ presets at the right. The window can be scaled from 75 to 200 % (resize corner, 
 | **SCATTER** | The fixed start offset of each channel, and **HUMANIZE**: variation per hit (time, spread, level, pitch), added to the fixed offsets. |
 | **GLOBAL** | The filters of all channels in the middle; below velocity of each channel, key track for all or single layers, choke, gate (a note-off fades all sounding voices out in 50 ms), root note. |
 | **MASTER** | A click on MASTER shows the master effects: drive, 3-band EQ, compressor, and **SPACE** with the delay (**SYNC** on: 22 note values of the host tempo; off: free time in ms; **MODE** Feedback: the echos fade with the feedback, or Count: 1 to 20 echos at full level, then silence; **WIDTH**: the echos alternate between right and left; at most 4 s between echos), ducking, room and **IMPULSE RESPONSE** (Load, Remove, **HIGH PASS** off / 252 Hz / 813 Hz, **SPEED** half / normal / double, **START** and **END** cut the file); Export WAV. **FX ACTIVE** below the preset name shows when drive, EQ or compressor change the sound. |
-| **MOD ENV** | The four mod envelopes (MOD 1-4 of Stacker), chosen with **1** to **4**: **SHAPE** with up to 8 points and curves, the length a note value of the host tempo; **OFF**: their slots stay at 0. They restart with each note and move low cut, high cut, Clip Filter cutoff and drive, and the synth wave, drive, noise colour and tone like a macro with their running value. |
+| **MOD ENV** | The four mod envelopes (MOD 1-4 of Stacker), chosen with **1** to **4**: **SHAPE** with up to 8 points and curves, the length a note value of the host tempo; **OFF**: their slots stay at 0. They restart with each note and move low cut, high cut, Clip Filter cutoff and drive, and the synth wave, drive, noise colour and tone like a macro with their running value. **Delay Pump** and **Room Pump** are the envelopes of the return pumps: the level of the return is 1 − depth · (1 − envelope); **OFF**: no pump. |
 | **Macros** | Four knobs, always visible. Rename with a double-click on the name, a right-click or the small menu. **ASSIGNMENTS** at the right lists what each macro and mod envelope moves (read only). |
 | **Presets** | Preset bar with a menu (**Save Preset...**, **Export WAV...**, **Show Preset List**), previous, next and the name. **PRESETS** at the right: source DrumStapler or Stacker, list (double-click to load), Save. |
 | **Gear menu** | Sample library and Stacker folder with their paths; window size. |
@@ -74,13 +74,14 @@ original (Stacker 1.0.1), the rest are estimates:
 | Samples and impulse response (also found by file name in the library and Stacker folders) | The Clip Filter option (the flanger low pass has no effect in Stacker) |
 | Mixer fader, mute, solo, master fader (measured; the master is limited to −36 dB) | |
 | Filter on/off, low cut, high cut, resonance, slope (12, 24, 48 dB; Rez is 12 dB with resonance) | |
-| 2-band EQ and Clip Filter of each layer | EQ, filters and pump of the delay and impulse returns |
+| 2-band EQ and Clip Filter of each layer | |
+| Filter, EQ band 1 and pump of the delay and impulse returns (measured: the layer filter and EQ behind the delay feedback and the impulse; the pump with depth, loop and restart per note; band 2 has no effect in Stacker) | The pump with Switch off (read as off, not measured) |
 | Transpose, fine tune, pan, reverse, start point, velocity, key tracking per layer; stereo tools (matrix, phase, width with mono limit and global width, sample delay); Digitize; flanger; Mod Shift | Sample end point, loop mode, normalise |
 | Amp and pitch envelopes with up to 8 points, curves, warp and length (the Hz mode of the pitch envelope does not change the sound in Stacker) | |
 | Synth: oscillator and noise on/off, transpose, waveform (also the mixed positions), oscillator level, drive, click, noise level, filter type (also off), frequency and resonance, noise colour and width, own noise envelope | |
 | Macros: names, values and assignments to supported targets; mod envelopes 1-4 (measured: curves, length, start, holding the last level, BI) on filters, Clip Filter and synth | Looping mod envelopes, random per note, other modulation targets |
 | Scatter positions (as time offsets) | Scatter tempo sync; global length and tune |
-| Send levels per channel (measured curve), the return faders as Delay Mix and Room Mix; delay time with and without Sync (measured), feedback from Length and the echo count mode (measured), width (measured), low pass, impulse size and damping (approximate); the impulse file sample by sample without rate conversion or normalising, its high pass, tune, start and end (measured) | Modulation, the shape in the echo count mode and the triplet/dotted switches, macros on delay width, modulation and EQ, impulse reverse and width |
+| Send levels per channel (measured curve), the return faders as Delay Mix and Room Mix (measured: the curve of the channel faders); delay time with and without Sync (measured), feedback from Length and the echo count mode (measured), width (measured), low pass, impulse size and damping (approximate); the impulse file sample by sample without rate conversion or normalising, its high pass, tune, start and end (measured) | Modulation, the shape in the echo count mode and the triplet/dotted switches, macros on delay width, modulation and EQ, impulse reverse and width |
 
 Measured and converted: frequency and resonance of the low and high cut (the resonance acts only with the type
 Rez), the filter slope (24 and 48 dB are two and four Butterworth stages), EQ frequency, gain and Q (also the
@@ -103,7 +104,8 @@ shift modes, its phase network, linear mix, its place after the flanger), and Di
 the noise and the level it follows, mix). The oscillator level is kept with
 the imported sound; it has no control. Still estimated: the phase of the Mod Shift carrier at the start of a note, the Digitize hold
 lengths at other sample rates and whether its noise is the same on both sides, the Clip Filter,
-click, the delay return, the curve of the Clip Filter cutoff, and macros on other targets. A preset without notes can also sound different
+click, the delay return, the curve of the Clip Filter cutoff, macros on other targets, the order of filter and pump on a return, and
+the timing of a looping pump (Stacker repeats it about 5 samples later per period at 48 kHz). A preset without notes can also sound different
 from Stacker.
 
 Every sound uses the measured curves of Stacker, imported or not: the amp envelope fades as in the original and
@@ -180,7 +182,7 @@ The tests and the scan change the saved DrumStapler folders; keep a copy of the 
 | `Source/Parameters.*` | Parameter IDs and ranges |
 | `Source/SampleData.*` | Sample loading and folder listing |
 | `Source/DrumVoice.*` | One voice: 3 sample layers and the synth layer |
-| `Source/FxChain.*` | Drive, EQ, compressor, pump delay, room / convolution, output |
+| `Source/FxChain.*` | Drive, EQ, compressor, delay, room / convolution, the return channels (filter, EQ, pump), output |
 | `Source/PluginProcessor.*` | Voice handling, MIDI, scatter, state, presets, offline render |
 | `Source/StackerImport.cpp`, `Source/StackerCalibration.h` | Import of Stacker presets and its value conversions |
 | `Source/Envelope.h`, `Source/Modulation.h`, `Source/LayerFx.*` | Envelopes, macros, insert effects of a layer |

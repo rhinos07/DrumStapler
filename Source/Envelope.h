@@ -192,6 +192,12 @@ struct NoiseEnvelope
 using ModEnvelope = NoiseEnvelope;
 constexpr int numModEnvelopeSlots = 4;
 
+// Pump of the delay return (0, Stacker 'FXBPMEnv2') and of the room return (1, 'FXBPMEnv3'): the same kind as the
+// noise envelope (VERIFIED, ERGEBNIS-OFFEN-63: Division in beats, points, curve, LOOP). SHAPE = on, OFF = no pump.
+// Depth and Loop are parameters (returnId).
+using PumpEnvelope = NoiseEnvelope;
+constexpr int numReturns = 2;
+
 // All envelopes of a sound. Index: 0..2 = sample layers, 3 = synth.
 // Amp levels are gains (0..1). Pitch levels are semitones relative to the layer pitch.
 struct EnvelopeSet
@@ -201,6 +207,7 @@ struct EnvelopeSet
     std::array<LayerEnvelope, numEnvChannels> pitch;
     NoiseEnvelope noise;   // of the synth
     std::array<ModEnvelope, numModEnvelopeSlots> mod;   // sources of the modulation slots
+    std::array<PumpEnvelope, numReturns> pump;          // pumps of the delay and room return
 
     // The envelopes always use the curves of Stacker (stackerGainAt, stackerSpeedAt, stackerSemitonesAt).
 
@@ -224,6 +231,8 @@ struct EnvelopeSet
         noise.sanitise();
         for (auto& m : mod)
             m.sanitise();
+        for (auto& p : pump)
+            p.sanitise();
     }
 };
 } // namespace ds

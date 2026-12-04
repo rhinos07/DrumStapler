@@ -996,10 +996,17 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
         v.clickPage (Page::edit);
         v.clickTab (Tab::amp);
         v.clickTab (Tab::pitch);
-        check (is (v, master, 3, Page::fx, Tab::scatter) && ! v.isTabEnabled (Tab::amp) && ! v.isTabEnabled (Tab::pitch)
-                   && v.isTabEnabled (Tab::scatter) && v.isTabEnabled (Tab::global) && ! v.isPageEnabled (Page::fx)
-                   && v.isPageActive (Page::edit) && ! v.isPageActive (Page::fx),
-               "view: MASTER has no AMP, PITCH and FX, and EDIT is active");
+        const bool masterEdit = is (v, master, 3, Page::fx, Tab::scatter) && ! v.isTabEnabled (Tab::amp) && ! v.isTabEnabled (Tab::pitch)
+                                && v.isTabEnabled (Tab::scatter) && v.isTabEnabled (Tab::global) && v.isPageEnabled (Page::fx)
+                                && ! v.isPageEnabled (Page::mod) && v.isPageActive (Page::edit) && ! v.isPageActive (Page::fx);
+        // FX of MASTER (the returns) has its own page; the page of the sound channel stays.
+        v.clickPage (Page::fx);
+        const bool masterFx = v.masterPage == Page::fx && v.isPageActive (Page::fx) && v.page == Page::fx;
+        v.clickPage (Page::mod);
+        const bool noMod = v.masterPage == Page::fx;
+        v.clickPage (Page::edit);
+        check (masterEdit && masterFx && noMod && v.masterPage == Page::edit && is (v, master, 3, Page::fx, Tab::scatter),
+               "view: MASTER has EDIT and FX (returns), no AMP, PITCH and MOD; EDIT is active first; the page of S3 stays");
         v.clickChannel (3);
         check (is (v, 3, 3, Page::edit, Tab::scatter), "view: a channel name leads back from MASTER");
     }
@@ -1167,7 +1174,8 @@ void testNavigation (const juce::File& outDir, const juce::File& sample)
         const bool envelope = view.tab == Tab::amp || view.tab == Tab::pitch || view.tab == Tab::noise;
         const bool presets = view.right == View::RightPanel::presets;
         const auto shortName = ds::ui::channelShortName (view.lastSound);
-        ok = ok && pages->isVisible() == view.isMaster() && visible ("lower-scatter") == (view.tab == Tab::scatter)
+        ok = ok && pages->isVisible() == (view.isMaster() && view.masterPage != Page::fx)
+             && visible ("master-returns") == (view.isMaster() && view.masterPage == Page::fx) && visible ("lower-scatter") == (view.tab == Tab::scatter)
              && visible ("lower-global") == view.isGlobal() && visible ("lower-envelope") == envelope
              && visible ("macros") && visible ("right-assignment-list") == ! presets && visible ("right-preset-tree") == presets
              && button ("tab-amp")->getButtonText().endsWith (shortName) && button ("tab-pitch")->getButtonText().endsWith (shortName);
@@ -3149,7 +3157,7 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
     skFile.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
 <Stacker SampleLayerPath1="C:\Nowhere\Missing Kick 01.wav" MixerFader1="0.76" SampleLoopMode1="1"
   SynthActive="1" AmpEnv4EndPoint="0" MixerFader4="0.76" AmpEnv4Switch="0" GlobalGate="1"
-  MixerSendA4="0.5" MixerFader5="0.76" EQSwitch5="1"
+  MixerSendA4="0.5" MixerFader5="0.76" DelayModDepth="0.5"
   MixerSendB4="0.4" MixerFader6="0.76" ReverbReverse="1" GlobalLength="0.4" ReverbImpulsePath="C:\Nowhere\Missing IR.wav"/>
 )");
     const auto emptySk = folder.getChildFile ("Nothing.sk");
@@ -3809,7 +3817,20 @@ int writeDocsScreenshots (const juce::File& folder)
     envelopes.pitch[3].mode = EnvelopeMode::simple;
     envelopes.noise.mode = EnvelopeMode::shape;
     envelopes.noise.shape.curve[0] = 0.3f;
+    envelopes.pump[1].mode = EnvelopeMode::shape;
+    envelopes.pump[1].division = 5;
+    envelopes.pump[1].shape.numPoints = 2;
+    envelopes.pump[1].shape.level = { 0.1f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    envelopes.pump[1].shape.pos   = { 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+    envelopes.pump[1].shape.curve = { 0.25f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
     p->setEnvelopes (envelopes);
+    setParam (*p, returnId (0, ids::eq1Freq), 3000.0f);
+    setParam (*p, returnId (0, ids::eq1Gain), 4.0f);
+    setParam (*p, returnId (1, ids::filterOn), 1.0f);
+    setParam (*p, returnId (1, ids::lowCut), 300.0f);
+    setParam (*p, returnId (1, ids::highCut), 8000.0f);
+    setParam (*p, returnId (1, ids::pumpDepth), 0.8f);
+    setParam (*p, returnId (1, ids::pumpLoop), 1.0f);
     setParam (*p, channelId (0, ids::flOn), 1.0f);
     setParam (*p, channelId (0, ids::flDepth), 0.4f);
     setParam (*p, channelId (0, ids::flMix), 0.5f);
@@ -3832,6 +3853,7 @@ int writeDocsScreenshots (const juce::File& folder)
         { "synth-noise",    3, "tab-noise",   "page-edit", "right-assignments" },
         { "mod-env",        2, "tab-modenv",  "page-edit", "right-assignments" },
         { "master",         View::master, "tab-scatter", "page-edit", "right-assignments" },
+        { "master-returns", View::master, "tab-scatter", "page-fx",   "right-assignments" },
         { "scatter",        0, "tab-scatter", "page-edit", "right-assignments" },
         { "global",         0, "tab-global",  "page-edit", "right-presets" } };
     for (const auto& shot : shots)
@@ -3842,6 +3864,8 @@ int writeDocsScreenshots (const juce::File& folder)
         clickButton (*editor, shot.tab);
         clickButton (*editor, shot.page);
         clickButton (*editor, shot.panel);
+        if (juce::String (shot.name) == "master-returns")
+            clickButton (*editor, "returns-pump-room");     // the pump envelope in MOD ENV
         p->dispatchPendingMessages();
         const auto file = folder.getChildFile (juce::String (shot.name) + ".png");
         ok = ok && writeScreenshot (*editor, file);
@@ -4124,22 +4148,29 @@ void testCalibrationImport (const juce::File& outDir)
                    && std::abs (value (*p, channelId (0, ids::clipRes)) - sc::resonanceQ (0.3f)) < 0.01f
                    && std::abs (value (*p, ids::synNoiseTone) - sc::noiseFilterHz (0.7f)) < 1.0f
                    && std::abs (value (*p, ids::pDelayTone) - sc::frequencyHz (0.8f)) < 2.0f
-                   && std::abs (value (*p, ids::pDelayMix) - juce::Decibels::decibelsToGain (sc::faderDb (0.6f)) * sc::delayFeedback (0.5f) * sc::delayEchoLevel) < 0.01f
+                   && std::abs (value (*p, ids::pDelayMix) - juce::Decibels::decibelsToGain (sc::channelFaderDb (0.6f)) * sc::delayFeedback (0.5f) * sc::delayEchoLevel) < 0.01f
                    && std::abs (value (*p, channelId (0, ids::sendDelay)) - 0.5f) < 0.001f,
                "calibration: channel and master fader as measured, scatter range 60 ms, noise frequency as measured (step 10); Clip Filter, delay and returns; the send of S1 is its own parameter");
     }
 
-    // Pump notes: 2 = delay, 3 = impulse; 1 is the noise envelope
+    // Pumps: 2 = delay, 3 = impulse; 1 is the noise envelope. They are converted, so there is no note.
     {
         std::vector<ds::ImportNote> env1, env2, env3;
         const juce::String sends = sample1 + "MixerSendA1=\"0.5\" MixerSendB1=\"0.5\" MixerFader5=\"0.76\" MixerFader6=\"0.76\" ";
-        import ("pump 1", sends + "FXBPMEnv1Switch=\"1\"", env1);
-        import ("pump 2", sends + "FXBPMEnv2Switch=\"1\"", env2);
-        import ("pump 3", sends + "FXBPMEnv3Switch=\"1\"", env3);
-        const juce::String delayNote ("Delay return: EQ, filter and pump are not converted"), impulseNote ("Impulse return: EQ, filter and pump are not converted");
-        check (! hasNote (env1, delayNote) && ! hasNote (env1, impulseNote) && hasNote (env2, delayNote) && ! hasNote (env2, impulseNote)
-                   && ! hasNote (env3, delayNote) && hasNote (env3, impulseNote),
-               "calibration: the pump notes use FXBPMEnv2 for the delay and FXBPMEnv3 for the impulse");
+        auto p1 = import ("pump 1", sends + "FXBPMEnv1Switch=\"1\" FXBPMEnv2Switch=\"0\"", env1);
+        auto p2 = import ("pump 2", sends + "FXBPMEnv2Switch=\"1\"", env2);
+        auto p3 = import ("pump 3", sends + "FXBPMEnv2Switch=\"0\" FXBPMEnv3Switch=\"1\"", env3);
+        auto pumpOn = [] (const std::unique_ptr<DrumStaplerProcessor>& q, int r) { return q != nullptr && q->getEnvelopes().pump[(size_t) r].usesShape(); };
+        auto returnNote = [] (const std::vector<ds::ImportNote>& n)
+        {
+            for (const auto& x : n)
+                if (x.text.contains ("return"))
+                    return true;
+            return false;
+        };
+        check (! pumpOn (p1, 0) && ! pumpOn (p1, 1) && pumpOn (p2, 0) && ! pumpOn (p2, 1) && ! pumpOn (p3, 0) && pumpOn (p3, 1)
+                   && ! returnNote (env1) && ! returnNote (env2) && ! returnNote (env3),
+               "calibration: the pumps use FXBPMEnv2 for the delay and FXBPMEnv3 for the impulse, without a note");
     }
 }
 
@@ -5006,10 +5037,322 @@ void testImpulseSends (const juce::File& outDir)
         auto value = [&p] (const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
         check (ok && std::abs (value (channelId (0, ids::sendDelay)) - 0.5f) < 1e-4f && std::abs (value (channelId (0, ids::sendRoom)) - 0.25f) < 1e-4f
                    && value (channelId (synthChannel, ids::sendDelay)) < 1e-4f && std::abs (value (channelId (synthChannel, ids::sendRoom)) - 1.0f) < 1e-4f
-                   && std::abs (value (ids::pRoomMix) - juce::Decibels::decibelsToGain (sc::faderDb (0.5f))) < 1e-4f
+                   && std::abs (value (ids::pRoomMix) - juce::Decibels::decibelsToGain (sc::channelFaderDb (0.5f))) < 1e-4f
                    && (int) value (ids::pRoomHiPass) == 2 && (int) value (ids::pRoomTune) == 0
                    && std::abs (value (ids::pRoomStart) - 0.1f) < 1e-4f && std::abs (value (ids::pRoomEnd) - 0.9f) < 1e-4f,
                "import: the sends of each channel, Room Mix = fader 6 (without the send), HiPass, Tune, Start and End");
+    }
+}
+
+// Return channels of the delay and the room: filter, EQ band 1 and pump (ERGEBNIS-OFFEN-63, -64).
+void testReturns (const juce::File& outDir)
+{
+    std::cout << "\n--- Returns (filter, EQ, pump) ---\n";
+    namespace sc = stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+
+    // FxChain alone: send A carries the input, the dry signal is silent; returns the output.
+    auto runChain = [&] (const FxSettings& s, const std::function<float (int)>& input, int total, std::vector<int> notes = {},
+                         const std::function<float (int)>& dryInput = nullptr)
+    {
+        ds::FxChain chain;
+        chain.prepare (sr, blockSize);
+        juce::AudioBuffer<float> out (2, total), block (2, blockSize), sends (4, blockSize);
+        for (int pos = 0; pos < total; pos += blockSize)
+        {
+            const int n = juce::jmin (blockSize, total - pos);
+            block.clear();
+            sends.clear();
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = input (pos + i);
+                sends.setSample (0, i, x);
+                sends.setSample (1, i, x);
+                sends.setSample (2, i, x);
+                sends.setSample (3, i, x);
+                if (dryInput != nullptr)
+                {
+                    block.setSample (0, i, dryInput (pos + i));
+                    block.setSample (1, i, dryInput (pos + i));
+                }
+            }
+            for (int t : notes)
+                if (t >= pos && t < pos + n)
+                    chain.noteStarted (t - pos);
+            chain.process (block, sends, n, s);
+            for (int ch = 0; ch < 2; ++ch)
+                out.copyFrom (ch, pos, block, ch, 0, n);
+        }
+        return out;
+    };
+    FxSettings base;
+    base.duck = 0.0f;
+    base.delaySeconds = 0.05;
+    base.delayFeedback = 0.6f;
+    base.delayTone = 20000.0f;
+    base.delayMix = 1.0f;
+    base.roomMix = 0.0f;
+    const int total = (int) (0.5 * sr);
+    juce::Random rnd (3);
+    std::vector<float> noise ((size_t) total);
+    for (int i = 0; i < (int) (0.02 * sr); ++i)
+        noise[(size_t) i] = rnd.nextFloat() * 2.0f - 1.0f;
+    const auto noiseIn = [&] (int i) { return noise[(size_t) i]; };
+
+    // Filter and EQ sit behind the feedback: the return with them = the return without them, filtered once (RT11 to RT13).
+    {
+        auto withFilter = base;
+        withFilter.returns[0].filter = { true, sc::filterFrequencyHz (0.25f), 0.707f, sc::filterFrequencyHz (0.5f), 0.707f, 1 };
+        withFilter.returns[0].eqOn = true;
+        withFilter.returns[0].eq = { EqMode::peak, 214.0f, 15.56f, 1.0f };
+        const auto plain = runChain (base, noiseIn, total);
+        const auto filtered = runChain (withFilter, noiseIn, total);
+        ChannelFilter f;
+        f.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        f.start (withFilter.returns[0].filter, sr);
+        EqBand eq;
+        eq.set (withFilter.returns[0].eq, sr);
+        double d = 0.0, e = 1e-30;
+        for (int i = 0; i < total; ++i)
+        {
+            float l = plain.getSample (0, i), r = plain.getSample (1, i);
+            f.process (l, r);
+            l = eq.process (l, 0);
+            d += juce::square ((double) filtered.getSample (0, i) - l);
+            e += juce::square ((double) l);
+        }
+        const double dist = 10.0 * std::log10 (d / e + 1e-30);
+        // The echoes are equal: echo 1 and echo 3 of the filtered return have the same shape (feedback 0.6 -> 0.36).
+        double e1 = 0.0, e3 = 0.0, x13 = 0.0;
+        const int d0 = (int) (0.05 * sr);
+        for (int i = 0; i < d0; ++i)
+        {
+            const double a = filtered.getSample (0, d0 + i), b = filtered.getSample (0, 3 * d0 + i);
+            e1 += a * a;
+            e3 += b * b;
+            x13 += a * b;
+        }
+        check (dist < -100.0 && std::abs (x13 / std::sqrt (e1 * e3 + 1e-30) - 1.0) < 1e-4,
+               "returns: filter and EQ band 1 act behind the delay feedback, every echo the same (" + juce::String (dist, 1) + " dB) (RT11 to RT13)");
+
+        // Moving a control does not reset the filter: no jump at the block border.
+        auto moved = withFilter;
+        moved.returns[0].filter.highCut *= 1.001f;
+        ds::FxChain chain;
+        chain.prepare (sr, blockSize);
+        juce::AudioBuffer<float> block (2, blockSize), sends (4, blockSize);
+        float last = 0.0f, jump = 0.0f;
+        for (int b = 0; b < 20; ++b)
+        {
+            block.clear();
+            sends.clear();
+            for (int i = 0; i < blockSize; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    sends.setSample (ch, i, std::sin ((float) (b * blockSize + i) * 0.01f));
+            chain.process (block, sends, blockSize, b < 10 ? withFilter : moved);
+            if (b == 10)
+                jump = std::abs (block.getSample (0, 0) - last);
+            last = block.getSample (0, blockSize - 1);
+        }
+        check (jump < 0.02f, "returns: a moving filter control keeps the state (step " + juce::String (jump, 4) + ")");
+    }
+
+    // Pump: g = 1 - depth (1 - e); e from 1 to 0 over its length, the last level holds (RU4, RU8).
+    auto pumpSettings = [&] (int r, float depth, bool loop, std::initializer_list<float> levels)
+    {
+        auto s = base;
+        s.delayFeedback = 0.0f;
+        s.delaySeconds = 0.001;
+        if (r == 1)
+        {
+            s.delayMix = 0.0f;
+            s.roomMix = 1.0f;
+        }
+        auto& R = s.returns[(size_t) r];
+        R.pump.mode = EnvelopeMode::shape;
+        R.pump.division = 4;
+        R.pump.shape.numPoints = (int) levels.size();
+        int i = 0;
+        for (float l : levels)
+        {
+            R.pump.shape.level[(size_t) i] = l;
+            R.pump.shape.pos[(size_t) i] = (float) i / (float) (levels.size() - 1);
+            R.pump.shape.curve[(size_t) i] = 0.5f;
+            ++i;
+        }
+        R.pumpDepth = depth;
+        R.pumpLoop = loop;
+        R.pumpSamples = 8000;                   // 1/3 beat at 120 BPM (RU12)
+        return s;
+    };
+    {
+        const auto one = [] (int) { return 1.0f; };
+        const int n = (int) (0.6 * sr);
+        const auto full = runChain (pumpSettings (0, 1.0f, false, { 1.0f, 0.0f }), one, n, { 0 });
+        const auto half = runChain (pumpSettings (0, 0.5f, false, { 1.0f, 0.0f }), one, n, { 0 });
+        const auto none = runChain (pumpSettings (0, 0.0f, false, { 1.0f, 0.0f }), one, n, { 0 });
+        const auto plain = runChain (base, one, n, { 0 });
+        // The delay return of a constant input: 1 after 1 ms (48 samples). At sample t the pump is e (t) = 1 - t / 8000.
+        const int t = 4000;
+        const float g = full.getSample (0, t), gHalf = half.getSample (0, t), unity = none.getSample (0, t);
+        const float end = full.getSample (0, 10000), endHalf = half.getSample (0, 10000);
+        const auto distance = [&] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+        {
+            float m = 0.0f;
+            for (int i = 0; i < n; ++i)
+                m = juce::jmax (m, std::abs (a.getSample (0, i) - b.getSample (0, i)));
+            return m;
+        };
+        auto noPump = base;
+        noPump.delayFeedback = 0.0f;
+        noPump.delaySeconds = 0.001;
+        const auto plainShort = runChain (noPump, one, n, { 0 });
+        check (std::abs (g - 0.5f) < 1e-3f && std::abs (gHalf - 0.75f) < 1e-3f && std::abs (end) < 1e-6f && std::abs (endHalf - 0.5f) < 1e-4f
+                   && distance (none, plainShort) == 0.0f && plain.getNumSamples() == n,
+               "pump: g = 1 - depth (1 - e): " + juce::String (g, 4) + " / " + juce::String (gHalf, 4) + " in the middle, "
+                   + juce::String (end, 4) + " / " + juce::String (endHalf, 4) + " after the end; depth 0 changes nothing (RU4, RU8, RT15) ("
+                   + juce::String (unity, 3) + ")");
+
+        // LOOP: a sawtooth with the period of the length (RU12); a note starts the envelope again (RU16).
+        const auto loop = runChain (pumpSettings (0, 1.0f, true, { 1.0f, 0.5f, 0.0f }), one, n, { 0 });
+        const auto again = runChain (pumpSettings (0, 1.0f, false, { 1.0f, 0.0f }), one, n, { 0, 20000 });
+        check (std::abs (loop.getSample (0, 8000 + 4000) - 0.5f) < 1e-3f && std::abs (loop.getSample (0, 16000 + 2000) - 0.75f) < 1e-3f
+                   && std::abs (again.getSample (0, 19999)) < 1e-6f && std::abs (again.getSample (0, 20000) - 1.0f) < 1e-6f
+                   && std::abs (again.getSample (0, 24000) - 0.5f) < 1e-3f,
+               "pump: LOOP repeats the envelope after its length (RU12), a note starts it again at its sample (RU16)");
+
+        // The room pump acts on the room return only, the delay pump on the delay only (RU9, RU11); the dry signal stays.
+        auto delayPumpOnRoom = pumpSettings (1, 0.0f, false, { 1.0f, 0.0f });
+        delayPumpOnRoom.returns[0] = pumpSettings (0, 1.0f, false, { 1.0f, 0.0f }).returns[0];
+        auto roomPump = pumpSettings (1, 1.0f, false, { 1.0f, 0.0f });
+        const auto sine = [] (int i) { return 0.5f * std::sin ((float) i * 0.05f); };
+        const auto dryOnly = runChain (roomPump, [] (int) { return 0.0f; }, n, { 0 }, sine);
+        float dryDiff = 0.0f;
+        for (int i = 0; i < n; ++i)
+            dryDiff = juce::jmax (dryDiff, std::abs (dryOnly.getSample (0, i) - sine (i)));
+        const auto roomA = runChain (delayPumpOnRoom, noiseIn, n, { 0 });
+        auto roomPlain = delayPumpOnRoom;
+        roomPlain.returns[0] = {};
+        const auto roomB = runChain (roomPlain, noiseIn, n, { 0 });
+        const auto roomC = runChain (roomPump, noiseIn, n, { 0 });
+        check (dryDiff < 1e-6f && distance (roomA, roomB) == 0.0f && distance (roomC, roomB) > 0.01f,
+               "pump: the delay pump does not act on the room, the room pump does; the dry signal stays (RU9, RU11)");
+    }
+
+    // Processor: the MIDI note starts the pump again; the length follows the tempo (120 BPM without host).
+    {
+        const auto sine = writeTestSample (outDir, "returns_sine.wav", 220.0f, 20.0f, false);
+        auto render = [&] (float send)
+        {
+            auto p = std::make_unique<DrumStaplerProcessor>();
+            p->setPlayConfigDetails (0, 2, sr, blockSize);
+            p->prepareToPlay (sr, blockSize);
+            p->loadSampleIntoLayer (0, sine);
+            setParam (*p, channelId (0, ids::sendDelay), send);
+            setParam (*p, ids::pDelaySyncOn, 0.0f);
+            setParam (*p, ids::pDelayFree, 1.0f);
+            setParam (*p, ids::pDelayFb, 0.0f);
+            setParam (*p, ids::pDelayMix, 1.0f);
+            setParam (*p, ids::pDelayTone, 20000.0f);
+            setParam (*p, ids::pDuck, 0.0f);
+            setParam (*p, returnId (0, ids::pumpDepth), 1.0f);
+            auto envs = p->getEnvelopes();
+            envs.amp[0] = LayerEnvelope { EnvelopeMode::off };
+            envs.pump[0].mode = EnvelopeMode::shape;
+            envs.pump[0].division = 4;
+            envs.pump[0].shape.numPoints = 2;
+            envs.pump[0].shape.level = { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+            envs.pump[0].shape.pos = { 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+            p->setEnvelopes (envs);
+            return renderNotes (*p, sr, blockSize, 0.5, { 0.0, 0.3 });
+        };
+        const auto wet = render (1.0f), dry = render (0.0f);
+        auto rms = [&] (double from, double to)
+        {
+            double e = 0.0;
+            for (int i = (int) (from * sr); i < (int) (to * sr); ++i)
+                e += juce::square ((double) wet.getSample (0, i) - dry.getSample (0, i));
+            return 10.0 * std::log10 (e / ((to - from) * sr) + 1e-30);
+        };
+        const double during = rms (0.02, 0.06), after = rms (0.2, 0.29), restarted = rms (0.31, 0.35);
+        check (after < -100.0 && during > -30.0 && restarted > -30.0,
+               "pump: the note of the processor starts it again (" + juce::String (during, 1) + " / " + juce::String (after, 1) + " / "
+                   + juce::String (restarted, 1) + " dB), length 1/3 beat at 120 BPM");
+    }
+
+    // Import: channels 5 and 6 as the layers; band 2 not read; the pumps with Switch, AmpDepth and Loop.
+    {
+        const auto folder = outDir.getChildFile ("returns");
+        folder.createDirectory();
+        const auto file = folder.getChildFile ("Returns.sk");
+        file.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker SampleLayerPath1="C:\Nowhere\Kick 01.wav" MixerFader1="0.76" MixerSendA1="0.5" MixerSendB1="0.5"
+  FilterBandSwitch5="1" FilterBandLo5="0.25" FilterBandHi5="0.8" FilterBandSlope5="0.5"
+  FilterBandSwitch6="1" FilterBandLo6="0" FilterBandHi6="0.5" FilterBandSlope6="1" FilterBandHiQ6="1"
+  EQSwitch6="1" EQMode16="0.5" EQFrequency16="0.25" EQGain16="1" EQQ16="0.5" EQGain26="0"
+  FXBPMEnv2Switch="1" FXBPMEnv2AmpDepth="0.5" FXBPMEnv2Loop="0" FXBPMEnv2Division="0.4" FXBPMEnv2EndPoint="0.142857"
+  FXBPMEnv2Level1="1" FXBPMEnv2Level2="0" FXBPMEnv2Time1="1"
+  FXBPMEnv3Switch="1" FXBPMEnv3AmpDepth="1" FXBPMEnv3Loop="1"/>
+)");
+        DrumStaplerProcessor p;
+        std::vector<ds::ImportNote> notes;
+        const bool ok = p.importStackerPreset (file, notes);
+        auto v = [&] (const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+        const auto envs = p.getEnvelopes();
+        bool returnNote = false;
+        for (const auto& n : notes)
+            returnNote |= n.text.contains ("return");
+        const bool filters = v (returnId (0, ids::filterOn)) > 0.5f && std::abs (v (returnId (0, ids::lowCut)) - sc::filterFrequencyHz (0.25f)) < 0.5f
+                             && std::abs (v (returnId (0, ids::highCut)) - sc::filterFrequencyHz (0.8f)) < 5.0f
+                             && (int) v (returnId (0, ids::filterSlope)) == sc::filterSlopeIndex (0.5f)
+                             && v (returnId (1, ids::filterOn)) > 0.5f && std::abs (v (returnId (1, ids::highCut)) - sc::filterFrequencyHz (0.5f)) < 1.0f
+                             && std::abs (v (returnId (1, ids::highRes)) - juce::jmin (10.0f, sc::filterResonanceQ (1.0f))) < 0.01f;
+        const bool eq = v (returnId (0, ids::eqOn)) < 0.5f && v (returnId (1, ids::eqOn)) > 0.5f
+                        && (int) v (returnId (1, ids::eq1Mode)) == sc::eqMode (0.5f)
+                        && std::abs (v (returnId (1, ids::eq1Freq)) - sc::eqFrequencyHz (0.25f)) < 0.5f
+                        && std::abs (v (returnId (1, ids::eq1Gain)) - sc::eqGainDb (1.0f)) < 0.01f;
+        const bool pumps = envs.pump[0].usesShape() && envs.pump[0].division == sc::noiseDivisionStep (0.4f) && envs.pump[0].shape.numPoints == 2
+                           && std::abs (v (returnId (0, ids::pumpDepth)) - 0.5f) < 1e-4f && v (returnId (0, ids::pumpLoop)) < 0.5f
+                           && envs.pump[1].usesShape() && v (returnId (1, ids::pumpDepth)) > 0.999f && v (returnId (1, ids::pumpLoop)) > 0.5f
+                           // missing values: Default.sk (Division 0.4726 = step 4, 1 -> 0.5 -> 0)
+                           && envs.pump[1].division == 4 && envs.pump[1].shape.numPoints == 3 && std::abs (envs.pump[1].shape.level[1] - 0.5f) < 1e-6f;
+        check (ok && filters && eq && pumps && ! returnNote,
+               "returns import: filter and EQ band 1 of channels 5 and 6, the pumps FXBPMEnv2 / 3 with AmpDepth, Loop and Default.sk values, no note"
+                   + juce::String (ok && filters && eq && pumps && ! returnNote ? "" : juce::String (" (") + (ok ? "" : "read ") + (filters ? "" : "filter ")
+                                   + (eq ? "" : "eq ") + (pumps ? "" : "pump ") + (returnNote ? "note" : "") + ")"));
+
+        // Switch off: no pump, also with AmpDepth 1 (ESTIMATE); missing attributes: Default.sk (delay: Switch 1, AmpDepth 0, Loop 1).
+        const auto off = folder.getChildFile ("Returns off.sk");
+        off.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
+<Stacker SampleLayerPath1="C:\Nowhere\Kick 01.wav" MixerSendB1="0.5" FXBPMEnv3Switch="0" FXBPMEnv3AmpDepth="1"/>
+)");
+        DrumStaplerProcessor q;
+        std::vector<ds::ImportNote> n2;
+        const bool ok2 = q.importStackerPreset (off, n2);
+        FxSettings fs;
+        const auto e2 = q.getEnvelopes();
+        check (ok2 && ! e2.pump[1].usesShape() && ! e2.pump[0].usesShape() && q.apvts.getRawParameterValue (returnId (0, ids::pumpDepth))->load() < 1e-6f,
+               "returns import: Switch off gives no pump (ESTIMATE); without attributes the pumps are off");
+
+        // State: the pump envelopes and the return parameters are kept.
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        DrumStaplerProcessor r;
+        r.setStateInformation (state.getData(), (int) state.getSize());
+        const auto er = r.getEnvelopes();
+        auto same = [] (const PumpEnvelope& a, const PumpEnvelope& b)
+        {
+            bool eqShape = a.mode == b.mode && a.division == b.division && a.shape.numPoints == b.shape.numPoints;
+            for (int i = 0; i < a.shape.numPoints; ++i)
+                eqShape = eqShape && std::abs (a.shape.level[(size_t) i] - b.shape.level[(size_t) i]) < 1e-6f
+                          && std::abs (a.shape.pos[(size_t) i] - b.shape.pos[(size_t) i]) < 1e-6f;
+            return eqShape;
+        };
+        check (same (er.pump[0], envs.pump[0]) && same (er.pump[1], envs.pump[1])
+                   && std::abs (r.apvts.getRawParameterValue (returnId (1, ids::eq1Gain))->load() - v (returnId (1, ids::eq1Gain))) < 1e-6f
+                   && r.apvts.getRawParameterValue (returnId (1, ids::pumpLoop))->load() > 0.5f,
+               "returns: the state keeps the pump envelopes and the return controls");
     }
 }
 
@@ -8116,6 +8459,7 @@ int main (int argc, char* argv[])
     testGate (outDir);
     testImpulseSends (outDir);
     testModEnvelopes (outDir);
+    testReturns (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

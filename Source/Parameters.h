@@ -164,6 +164,10 @@ namespace ids
     inline const juce::String pRoomTune   { "P_rtune" };
     inline const juce::String pRoomStart  { "P_rstart" };
     inline const juce::String pRoomEnd    { "P_rend" };
+    // Return channels (prefix with returnId): filter and EQ band 1 use the channel IDs above (filterOn, lowCut,
+    // lowRes, highCut, highRes, filterSlope, eqOn, eq1Mode, eq1Freq, eq1Gain, eq1Q), the pump has these two.
+    inline const juce::String pumpDepth { "pump" };
+    inline const juce::String pumpLoop  { "pumploop" };
 
     // Macros (the assignments are part of the state, see Modulation.h)
     inline const juce::String macro1 { "MAC_1" };
@@ -184,6 +188,8 @@ juce::String layerId (int layerIndex, const juce::String& id);    // 0, "gain" -
 juce::String channelPrefix (int channel);                         // 0..2 -> "L1_".."L3_", 3 -> "S_"
 juce::String channelId (int channel, const juce::String& id);
 juce::String macroId (int macro);                                  // 0 -> "MAC_1"
+juce::String returnId (int ret, const juce::String& id);          // 0, "fon" -> "DL_fon" (delay), 1 -> "RM_fon" (room)
+juce::String returnName (int ret);                                 // "Delay Return", "Room Return"
 
 juce::StringArray filterSlopeNames();
 juce::StringArray eqModeNames();

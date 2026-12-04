@@ -18,6 +18,13 @@ struct ChannelFilterSetup
     float lowCut = 20.0f, lowRes = 0.707f;
     float highCut = 20000.0f, highRes = 0.707f;
     int stages = 1;     // 1, 2 or 4 second-order stages per cut (12, 24 or 48 dB per octave)
+
+    bool operator== (const ChannelFilterSetup& o) const noexcept
+    {
+        return on == o.on && stages == o.stages && juce::exactlyEqual (lowCut, o.lowCut) && juce::exactlyEqual (lowRes, o.lowRes)
+               && juce::exactlyEqual (highCut, o.highCut) && juce::exactlyEqual (highRes, o.highRes);
+    }
+    bool operator!= (const ChannelFilterSetup& o) const noexcept { return ! (*this == o); }
 };
 
 // High pass (low cut), then low pass (high cut), stereo. Each cut is a cascade of 1, 2 or 4 second-order
@@ -29,6 +36,8 @@ struct ChannelFilter
     void prepare (const juce::dsp::ProcessSpec& spec);
     void start (const ChannelFilterSetup& setup, double sampleRate);
     void setCutoffs (float lowCut, float highCut, double sampleRate) noexcept;   // while the note plays (mod envelopes)
+    // New settings while the filter runs (return channels): keeps the state unless the slope or On changes.
+    void update (const ChannelFilterSetup& setup, double sampleRate);
     void process (float& left, float& right) noexcept;
 
     bool active = false;

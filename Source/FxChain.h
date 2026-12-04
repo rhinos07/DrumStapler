@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_dsp/juce_dsp.h>
+#include "DrumVoice.h"
 #include <atomic>
 #include <cmath>
 #include <array>
@@ -9,6 +10,23 @@
 
 namespace ds
 {
+// Return channel of the delay (0) or the room (1), as the channels 5 and 6 of Stacker. VERIFIED (ERGEBNIS-OFFEN-63,
+// -64): the filter is the layer filter and EQ band 1 the layer EQ band, both on the output of the return (behind the
+// delay feedback and behind the impulse); band 2 of Stacker has no effect on the returns. The pump multiplies the
+// return by 1 - depth (1 - e (t)); its envelope starts again with each note.
+struct ReturnSettings
+{
+    ChannelFilterSetup filter;
+    bool eqOn = false;
+    EqBandSetup eq;
+    PumpEnvelope pump;                  // OFF: no pump
+    float pumpDepth = 0.0f;             // 0..1 (Stacker: 'AmpDepth')
+    bool pumpLoop = false;
+    int pumpSamples = 1;                // length of the envelope (Division, host tempo)
+
+    bool pumps() const noexcept { return pump.usesShape() && pumpDepth > 0.0005f; }
+};
+
 struct FxSettings
 {
     float drive = 0.0f, driveMix = 1.0f;
@@ -23,6 +41,7 @@ struct FxSettings
     float duck = 0.5f, duckReleaseMs = 150.0f;
     float roomSize = 0.3f, roomDamp = 0.5f, roomMix = 0.0f;
     int impulseHighPass = 0;            // 0 = off, 1 = 252 Hz, 2 = 813 Hz (stacker::impulseHighPassHz)
+    std::array<ReturnSettings, numReturns> returns;   // filter, EQ and pump of the delay and room return
 
     float outputDb = 0.0f;
 };
@@ -53,8 +72,9 @@ struct ImpulseShape
     bool operator!= (const ImpulseShape& o) const noexcept { return ! (*this == o); }
 };
 
-// Master effect chain: Drive -> EQ -> Compressor on the dry mix, then the pump: the delay gets send A and the
-// room send B (channels 0, 1 = send A left, right; 2, 3 = send B), both ducked by the dry signal; -> Output.
+// Master effect chain: Drive -> EQ -> Compressor on the dry mix, then the returns: the delay gets send A and the
+// room send B (channels 0, 1 = send A left, right; 2, 3 = send B). Each return has filter -> EQ -> pump -> mix
+// (ESTIMATE: the pump after filter and EQ, not measured), both are ducked by the dry signal; -> Output.
 class FxChain
 {
 public:
@@ -68,6 +88,8 @@ public:
     // 'sends' has 4 channels and at least numSamples samples.
     void process (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer<float>& sends, int numSamples,
                   const FxSettings& settings);
+    // A note starts at this sample of the next process() block: the pump envelopes start again.
+    void noteStarted (int samplePosition) noexcept;
 
     // Impulse response for the room. Call from the message thread.
     // An empty file removes the impulse; the algorithmic room is then used.
@@ -88,6 +110,25 @@ private:
     void updateEq (const FxSettings& s);
     void processChunk (juce::AudioBuffer<float>& buffer, const float* const* sends, int numSamples, const FxSettings& settings);
     void loadImpulseShape();
+
+    // Filter, EQ band and pump of one return channel.
+    struct ReturnStrip
+    {
+        ChannelFilter filter;
+        EqBand eq;
+        ChannelFilterSetup filterSetup;
+        EqBandSetup eqSetup;
+        bool eqOn = false, configured = false;
+        juce::int64 pumpPos = 0;        // samples since the last note
+    };
+    void processReturn (ReturnStrip& strip, float* left, float* right, int numSamples, const ReturnSettings& settings);
+    void advancePump (ReturnStrip& strip, int numSamples) noexcept;
+    std::array<ReturnStrip, numReturns> returnStrips;
+    std::vector<float> duckGains;
+    static constexpr int maxNoteStarts = 256;
+    std::array<int, maxNoteStarts> noteStarts {};   // sample positions in the current block, in order
+    int numNoteStarts = 0;
+    int chunkOffset = 0;                            // position of the current chunk in the block
 
     using StereoIIR = juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>>;
 

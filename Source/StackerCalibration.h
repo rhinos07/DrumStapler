@@ -163,18 +163,6 @@ inline float masterFaderDb (float x)
     return gain > 1.0e-10 ? (float) (20.0 * std::log10 (gain)) : -200.0f;
 }
 
-// ESTIMATE. Still used for the return faders 5 and 6, which are not read out yet.
-// Mixer fader: 0.76 is the Stacker default and taken as 0 dB; 1.0 = +6 dB.
-inline float faderDb (float x)
-{
-    constexpr float unity = 0.76f;
-    if (x <= 0.001f)
-        return -60.0f;
-    if (x >= unity)
-        return (x - unity) / (1.0f - unity) * 6.0f;
-    return std::max (-60.0f, 40.0f * std::log10 (x / unity));
-}
-
 // EQ gain: d = 2x - 1; factor 1 + 5d for d >= 0, else 1 + 5d / 6; dB = 20 log10 (factor). So +/-15.56 dB
 // with a bend in the centre; the manual says 12 dB (wrong). VERIFIED for peak (band 1 with 12 positions,
 // band 2 only the maximum); for high shelf only the maximum. ESTIMATE for low shelf (the same formula).

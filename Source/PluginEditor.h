@@ -357,6 +357,7 @@ private:
     juce::Array<ds::ui::SampleEditPage*> sampleEditPages;
     ds::ui::SynthEditPage* synthEditPage = nullptr;
     std::unique_ptr<ds::ui::MasterPage> masterPage;
+    std::unique_ptr<ds::ui::ReturnsPage> returnsPage;     // FX of MASTER
     juce::Rectangle<int> middleArea;
 
     // Lower area: tabs, EDIT / FX and the content of the tab

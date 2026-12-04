@@ -17,6 +17,12 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
 
     dryBuffer.setSize (2, maxBlockSize);
     wetBuffer.setSize (2, maxBlockSize);
+    duckGains.assign ((size_t) maxBlockSize, 1.0f);
+    for (auto& r : returnStrips)
+    {
+        r.filter.prepare (spec);
+        r.configured = false;
+    }
 
     delayLine.setSize (3, (int) (sampleRate * maxDelaySeconds) + 4);
     // A history of another sample rate does not fit; ensureEchoHistory makes a new one when needed.
@@ -63,6 +69,89 @@ void FxChain::reset()
     impulseDelay.clear();
     impulseDelayPos = 0;
     delayLineSilent = true;
+    for (auto& r : returnStrips)
+    {
+        r.configured = false;
+        r.pumpPos = 0;
+    }
+    numNoteStarts = 0;
+}
+
+void FxChain::noteStarted (int samplePosition) noexcept
+{
+    if (numNoteStarts < maxNoteStarts)
+        noteStarts[(size_t) numNoteStarts++] = samplePosition;
+}
+
+void FxChain::advancePump (ReturnStrip& strip, int numSamples) noexcept
+{
+    strip.pumpPos += numSamples;
+    for (int k = 0; k < numNoteStarts; ++k)
+        if (noteStarts[(size_t) k] >= chunkOffset && noteStarts[(size_t) k] < chunkOffset + numSamples)
+            strip.pumpPos = chunkOffset + numSamples - noteStarts[(size_t) k];
+}
+
+void FxChain::processReturn (ReturnStrip& strip, float* left, float* right, int numSamples, const ReturnSettings& r)
+{
+    // New settings keep the filter state, so that a moving control does not click.
+    if (! strip.configured || r.filter != strip.filterSetup)
+    {
+        if (! strip.configured)
+            strip.filter.start (r.filter, sampleRate);
+        else
+            strip.filter.update (r.filter, sampleRate);
+        strip.filterSetup = r.filter;
+    }
+    if (! strip.configured || r.eqOn != strip.eqOn || r.eq != strip.eqSetup)
+    {
+        const auto z1 = strip.eq.z1, z2 = strip.eq.z2;
+        const bool wasActive = strip.configured && strip.eqOn && strip.eq.active;
+        strip.eq.set (r.eq, sampleRate);
+        if (wasActive)
+        {
+            strip.eq.z1 = z1;
+            strip.eq.z2 = z2;
+        }
+        strip.eqOn = r.eqOn;
+        strip.eqSetup = r.eq;
+    }
+    strip.configured = true;
+
+    if (strip.filter.active)
+        for (int i = 0; i < numSamples; ++i)
+            strip.filter.process (left[i], right[i]);
+    if (strip.eqOn && strip.eq.active)
+        for (int i = 0; i < numSamples; ++i)
+        {
+            left[i] = strip.eq.process (left[i], 0);
+            right[i] = strip.eq.process (right[i], 1);
+        }
+
+    if (! r.pumps())
+    {
+        advancePump (strip, numSamples);
+        return;
+    }
+    // VERIFIED (RU4, RU8, RU9, RU12, RU16): g = 1 - AmpDepth (1 - e (t)), e as the noise envelope (Division in beats,
+    // the last level holds), with LOOP it starts again after its length; a note starts it again.
+    const juce::int64 length = juce::jmax (1, r.pumpSamples);
+    int next = 0;
+    while (next < numNoteStarts && noteStarts[(size_t) next] < chunkOffset)
+        ++next;
+    for (int i = 0; i < numSamples; ++i)
+    {
+        while (next < numNoteStarts && noteStarts[(size_t) next] == chunkOffset + i)
+        {
+            strip.pumpPos = 0;
+            ++next;
+        }
+        const juce::int64 pos = strip.pumpPos++;
+        const float phase = r.pumpLoop ? (float) ((double) (pos % length) / (double) length)
+                                       : (float) juce::jmin (1.0, (double) pos / (double) length);
+        const float g = 1.0f - r.pumpDepth * (1.0f - r.pump.shape.stackerLinearAt (phase));
+        left[i] *= g;
+        right[i] *= g;
+    }
 }
 
 bool FxChain::loadImpulse (const juce::File& file, ImpulseShape shape)
@@ -200,8 +289,11 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer
         const float* sendPtrs[4];
         for (int ch = 0; ch < 4; ++ch)
             sendPtrs[ch] = sends.getReadPointer (ch, start);
+        chunkOffset = start;
         processChunk (view, sendPtrs, n, s);
     }
+    numNoteStarts = 0;
+    chunkOffset = 0;
 }
 
 void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const* sends, int numSamples, const FxSettings& s)
@@ -348,7 +440,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
             const float level = juce::jmax (std::abs (left[i]), std::abs (right[i]));
             const float coef = level > duckEnv ? duckAtkCoef : duckRelCoef;
             duckEnv = level + coef * (duckEnv - level);
-            const float duckGain = 1.0f - s.duck * juce::jmin (1.0f, duckEnv * 2.0f);
+            duckGains[(size_t) i] = 1.0f - s.duck * juce::jmin (1.0f, duckEnv * 2.0f);
 
             if (countMode)
             {
@@ -479,14 +571,32 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
                 wetR[i] += (toneState[1] + toneState[2]) * s.delayMix;
             }
 
-            if (useRoom)
-            {
-                wetL[i] += dryBuffer.getSample (0, i) * s.roomMix;
-                wetR[i] += dryBuffer.getSample (1, i) * s.roomMix;
-            }
+        }
 
-            wetL[i] *= duckGain;
-            wetR[i] *= duckGain;
+        // Return channels: filter, EQ and pump on each return, then the room level, then the ducking.
+        if (useDelay)
+            processReturn (returnStrips[0], wetL, wetR, numSamples, s.returns[0]);
+        else
+            advancePump (returnStrips[0], numSamples);
+        if (useRoom)
+        {
+            auto* roomL = dryBuffer.getWritePointer (0);
+            auto* roomR = dryBuffer.getWritePointer (1);
+            processReturn (returnStrips[1], roomL, roomR, numSamples, s.returns[1]);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                wetL[i] += roomL[i] * s.roomMix;
+                wetR[i] += roomR[i] * s.roomMix;
+            }
+        }
+        else
+        {
+            advancePump (returnStrips[1], numSamples);
+        }
+        for (int i = 0; i < numSamples; ++i)
+        {
+            wetL[i] *= duckGains[(size_t) i];
+            wetR[i] *= duckGains[(size_t) i];
         }
 
         buffer.addFrom (0, 0, wetBuffer, 0, 0, numSamples);
@@ -502,6 +612,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
         }
         countWasRunning = false;
         duckEnv = 0.0f;
+        for (auto& r : returnStrips)
+            advancePump (r, numSamples);
     }
 
     // 5. Output gain

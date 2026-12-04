@@ -376,11 +376,14 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
         addChildComponent (b);
     }
 
-    for (int k = 0; k < numModEnvelopes; ++k)
+    for (int k = 0; k < numEnvelopePageSlots; ++k)
     {
-        auto* b = modEnvButtons.add (new juce::TextButton (juce::String (k + 1)));
-        b->setComponentID ("env-mod-" + juce::String (k + 1));
-        b->setTooltip ("Mod envelope " + juce::String (k + 1) + ": a source of the modulation slots, restarts with each note");
+        auto* b = modEnvButtons.add (new juce::TextButton (envelopeSlotName (k)));
+        b->setComponentID (k < numModEnvelopes ? "env-mod-" + juce::String (k + 1) : k == numModEnvelopes ? juce::String ("env-pump-delay")
+                                                                                                         : juce::String ("env-pump-room"));
+        b->setTooltip (k < numModEnvelopes ? "Mod envelope " + juce::String (k + 1) + ": a source of the modulation slots, restarts with each note"
+                                           : envelopeSlotName (k) + ": the level of the " + returnName (k - numModEnvelopes).toLowerCase()
+                                                 + " follows it (depth and loop: MASTER FX), restarts with each note");
         b->setColour (juce::TextButton::textColourOnId, theme::darkText);
         b->setColour (juce::TextButton::buttonOnColourId, textColour);
         b->onClick = [this, k] { if (onModEnvelopeChosen) onModEnvelopeChosen (k); };
@@ -390,14 +393,14 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
     resetButton.setTooltip ("Sets the shape back to the default");
     resetButton.onClick = [this]
     {
-        const bool isPitch = pitch, isNoiseEnvelope = noise, isModEnvelope = modEnvelope >= 0;
+        const bool isPitch = pitch, isNoiseEnvelope = noise || isPump(), isModEnvelope = modEnvelope >= 0 && ! isPump();
         store ([isPitch, isNoiseEnvelope, isModEnvelope] (LayerEnvelope& e)
         {
             const auto mode = e.mode;
             const float length = e.lengthMs;
             e = defaultEnvelope (isPitch);
             if (isNoiseEnvelope)
-                e.shape = NoiseEnvelope().shape;
+                e.shape = NoiseEnvelope().shape;     // also the pumps: Default.sk of Stacker, 1 -> 0.5 -> 0
             if (isModEnvelope)
             {
                 // Default.sk of Stacker: 0 -> 1 at the middle -> 0.
@@ -527,7 +530,7 @@ void EnvelopePage::store (const std::function<void (LayerEnvelope&)>& edit)
 void EnvelopePage::select (int newChannel, bool pitchEnvelope, bool noiseEnvelope, int newModEnvelope)
 {
     channel = juce::jlimit (0, numChannels - 1, newChannel);
-    modEnvelope = newModEnvelope >= 0 && newModEnvelope < numModEnvelopes ? newModEnvelope : -1;
+    modEnvelope = newModEnvelope >= 0 && newModEnvelope < numEnvelopePageSlots ? newModEnvelope : -1;
     noise = noiseEnvelope && channel == synthChannel && modEnvelope < 0;
     pitch = pitchEnvelope && ! noise && modEnvelope < 0;
     if (lengthIsDivision != isDivisionEnvelope())
@@ -563,7 +566,8 @@ void EnvelopePage::refresh()
         c->setVisible (shape);
 
     const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
-    offLabel.setText ("OFF" + dot + (modEnvelope >= 0 ? "The slots of this envelope stay at 0"
+    offLabel.setText ("OFF" + dot + (isPump() ? "No pump: the return keeps its level"
+                                     : modEnvelope >= 0 ? "The slots of this envelope stay at 0"
                                      : noise ? "Noise uses DECAY, or the AMP shape" : pitch ? "No pitch envelope" : "Sample plays to its end"),
                       juce::dontSendNotification);
     offLabel.setVisible (shownMode == EnvelopeMode::off);
@@ -606,10 +610,16 @@ void EnvelopePage::resized()
     left.removeFromTop (8);
     if (modEnvelope >= 0)
     {
+        // 1..4 in one row, the two pumps below
         auto row = left.removeFromTop (28).reduced (0, 1);
-        const int w = row.getWidth() / juce::jmax (1, modEnvButtons.size());
-        for (auto* b : modEnvButtons)
-            b->setBounds (row.removeFromLeft (w).reduced (1, 0));
+        const int w = row.getWidth() / numModEnvelopes;
+        for (int k = 0; k < numModEnvelopes; ++k)
+            modEnvButtons[k]->setBounds (row.removeFromLeft (w).reduced (1, 0));
+        left.removeFromTop (4);
+        row = left.removeFromTop (28).reduced (0, 1);
+        const int pw = row.getWidth() / numReturns;
+        for (int k = numModEnvelopes; k < modEnvButtons.size(); ++k)
+            modEnvButtons[k]->setBounds (row.removeFromLeft (pw).reduced (1, 0));
         left.removeFromTop (8);
     }
 

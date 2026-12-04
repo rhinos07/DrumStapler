@@ -140,6 +140,26 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
+// FX of MASTER: the return channels of the delay and the room (Stacker: channels 5 and 6), each with the layer
+// filter, EQ band 1 and the pump (depth and loop; its envelope is in MOD ENV).
+class ReturnsPage : public juce::Component
+{
+public:
+    explicit ReturnsPage (DrumStaplerProcessor& p);
+    void resized() override;
+
+    std::function<void (int)> onEditPump;   // 0 = delay, 1 = room: show the envelope of the pump
+
+private:
+    struct Row
+    {
+        Row (DrumStaplerProcessor& p, int ret);
+        ControlSection filter, eq, pump;
+        juce::TextButton shapeButton { "Envelope..." };
+    };
+    std::array<std::unique_ptr<Row>, 2> rows;
+};
+
 // Lower area of SCATTER: the fixed offset of each channel, and HUMANIZE (variation per hit).
 class ScatterPage : public juce::Component
 {
