@@ -602,6 +602,14 @@ inline double modulatedStartFraction (double x, float sum)
     const double s = (double) sum;
     return std::clamp (s >= 0.0 ? x + s * (1.0 - x) : x + s * x, 0.0, 1.0);
 }
+// Macro on the loop end (Stacker target 3 of a sample layer), VERIFIED (ERGEBNIS-OFFEN-10, -11, LM1 to LM6, LX11,
+// LX12): upwards E + m (1 - S) without a limit (beyond 1 the file is silent until the jump), downwards
+// E + m (E - S); S is the sample start, all as fractions of the whole file, m the sum of the slots.
+inline double modulatedLoopEnd (double end, double start, float sum)
+{
+    const double m = (double) sum;
+    return m >= 0.0 ? end + m * (1.0 - start) : end + m * (end - start);
+}
 inline float delayLengthFromFeedback (float g) { return clamp01 ((float) (std::pow ((double) clamp01 (g), 1.0 / 0.42) / 0.999)); }
 inline float modulatedDelayFeedback (float length, float sum)
 {

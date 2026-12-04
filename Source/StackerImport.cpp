@@ -517,11 +517,13 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         {
             const float lengthMs = (float) (data->numFrames() / data->sampleRate * 1000.0);
             setParamValue (layerId (i, ids::start), sk.f ("SampleStartPhase" + n) * lengthMs);
-            if (sk.f ("SampleEndPhase" + n, 1.0f) < 0.99f)
-                notes.add (i, Kind::notConverted, "Layer " + n + ": sample end point is not converted");
         }
-        if (sk.on ("SampleLoopMode" + n))
-            notes.add (i, Kind::notConverted, "Layer " + n + ": loop mode is not supported");
+        // End point and loop, VERIFIED (ERGEBNIS-OFFEN-10 to -12): fractions of the whole file; 'SampleLoopRepeats'
+        // stores the number of jumps / 100 (0 = endless); 'SampleLoopStartPhase' has no effect in the original.
+        setParamValue (layerId (i, ids::end), 100.0f * stacker::clamp01 (sk.f ("SampleEndPhase" + n, 1.0f)));
+        setParamValue (layerId (i, ids::loopOn), sk.on ("SampleLoopMode" + n) ? 1.0f : 0.0f);
+        setParamValue (layerId (i, ids::loopEnd), 100.0f * stacker::clamp01 (sk.f ("SampleLoopEndPhase" + n, 0.5f)));
+        setParamValue (layerId (i, ids::loopRepeats), (float) juce::jlimit (0, 100, (int) std::lround (100.0 * sk.f ("SampleLoopRepeats" + n))));
 
         applySimpleAmp (i, layerId (i, ids::attack), layerId (i, ids::hold), layerId (i, ids::decay));
 
@@ -738,7 +740,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
             case 0:  return ModTarget::tune;
             case 1:  return synth ? ModTarget::synthWave : ModTarget::none;   // VERIFIED (ERGEBNIS-19, -20, WS/WG/WM/WP)
             case 2:  return synth ? ModTarget::synthDrive : ModTarget::sampleStart;   // VERIFIED (ERGEBNIS-OFFEN-9, -10)
-            case 3:  return synth ? ModTarget::synthClick : ModTarget::none;
+            case 3:  return synth ? ModTarget::synthClick : ModTarget::sampleLoop;   // VERIFIED (ERGEBNIS-OFFEN-10, -11)
             case 4:  return synth ? ModTarget::noiseColour : ModTarget::none;
             case 5:  return synth ? ModTarget::noiseTone : ModTarget::none;
             case 6:  return synth ? ModTarget::noiseWidth : ModTarget::none;

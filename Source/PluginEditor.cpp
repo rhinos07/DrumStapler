@@ -65,7 +65,8 @@ namespace
 
             // Sends store the control position of Stacker and show their gain in dB (the text of the parameter);
             // the rate of the delay modulation shows Hz.
-            if (paramId.endsWith (ds::ids::sendDelay) || paramId.endsWith (ds::ids::sendRoom) || paramId == ds::ids::pDelayModRate)
+            if (paramId.endsWith (ds::ids::sendDelay) || paramId.endsWith (ds::ids::sendRoom) || paramId == ds::ids::pDelayModRate
+                || paramId.endsWith (ds::ids::loopRepeats))
             {
                 auto* param = dynamic_cast<juce::RangedAudioParameter*> (p);
                 slider.textFromValueFunction = [param, range] (double v) { return param->getText (range.convertTo0to1 ((float) v), 0); };
@@ -990,7 +991,7 @@ juce::String HelpPage::helpText()
         + "STACKER IMPORT\nThe line below the preset name shows the import status. Click it to see the notes by channel: not converted, approximated or missing file. Click a note to open its channel. Every import is an approximation, also without notes. The notes are not saved with a project.\n\n"
         + "DIGITIZE\nOn the MOD page, first in the effects of each channel: fewer bits, a lower sample rate (Rate), noise that follows the level, and mix, as in Stacker.\n\n"
         + "GLOBAL LENGTH AND TUNE\nStacker's Global Length and Global Tune have no control here: the import applies them to the envelope lengths and the tune of each channel.\n\n"
-        + "NOT THERE YET\nSample loop and end point, the waveform editor, scatter blocks with snap, and random values per note.";
+        + "NOT THERE YET\nThe waveform editor (end point and loop are knobs on EDIT), scatter blocks with snap, and random values per note.";
 }
 
 HelpPage::HelpPage()

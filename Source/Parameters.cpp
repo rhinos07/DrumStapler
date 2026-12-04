@@ -173,6 +173,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat  (layout, layerId (i, ids::hold),       n + "Hold", skewed (0.0f, 3000.0f, 200.0f), 3000.0f, "ms");
         addFloat  (layout, layerId (i, ids::decay),      n + "Decay", skewed (1.0f, 5000.0f, 400.0f), 1000.0f, "ms");
         addBool   (layout, layerId (i, ids::reverse),    n + "Reverse", false);
+        // End point and loop, as in Stacker: positions in % of the whole file. The loop jumps back to the start.
+        addFloat  (layout, layerId (i, ids::end),        n + "End", Range (0.0f, 100.0f, 0.0f), 100.0f, "%");
+        addBool   (layout, layerId (i, ids::loopOn),     n + "Loop", false);
+        addFloat  (layout, layerId (i, ids::loopEnd),    n + "Loop End", Range (0.0f, 100.0f, 0.0f), 50.0f, "%");
+        layout.add (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { layerId (i, ids::loopRepeats), 1 }, n + "Repeats", Range (0.0f, 100.0f, 1.0f), 0.0f,
+            juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+            {
+                const int k = juce::roundToInt (v);
+                return k == 0 ? juce::String ("Endless") : juce::String (k);
+            })));
         addFloat  (layout, layerId (i, ids::velSens),    n + "Velocity", Range (0.0f, 1.0f, 0.01f), 0.7f);
 
         // Stereo tools, as in Stacker. The sample delay acts without a switch.

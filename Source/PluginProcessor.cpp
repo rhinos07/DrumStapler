@@ -554,6 +554,16 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
             const double frames = (double) L.data->numFrames();
             L.startPos = stacker::modulatedStartFraction (L.startPos / frames, startSum) * frames;
         }
+        {
+            const double frames = (double) L.data->numFrames();
+            L.endPos = param (layerId (i, ids::end)) * 0.01 * frames;
+            L.loopOn = param (layerId (i, ids::loopOn)) > 0.5f;
+            L.loopRepeats = juce::roundToInt (param (layerId (i, ids::loopRepeats)));
+            double loopEnd = param (layerId (i, ids::loopEnd)) * 0.01;
+            if (const float loopSum = mod.get (i, ModTarget::sampleLoop); loopSum != 0.0f && frames > 0.0)
+                loopEnd = stacker::modulatedLoopEnd (loopEnd, L.startPos / frames, loopSum);
+            L.loopEndPos = loopEnd * frames;
+        }
         L.delaySamples = msToSamples (offsetMs (layerId (i, ids::offset), layerId (i, ids::offsetBeats)) + scatterDelayMs (i), sr);
         L.attackSamples = msToSamples (param (layerId (i, ids::attack)), sr);
         L.holdSamples = msToSamples (param (layerId (i, ids::hold)), sr);

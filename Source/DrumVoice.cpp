@@ -182,6 +182,11 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
             continue;
 
         s.pos = s.setup.startPos;
+        s.loopJumps = 0;
+        // ESTIMATE: a loop end at or before the start plays as no loop (the original repeats about 23 samples
+        // from the start, a buzz; ERGEBNIS-OFFEN-11, LX6).
+        if (s.setup.loopEndPos <= s.setup.startPos)
+            s.setup.loopOn = false;
         s.t = 0;
         s.delay = s.setup.delaySamples;
         s.env = 0.0f;
@@ -474,7 +479,13 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
             continue;
         }
 
-        if (! s.ending && (s.pos >= lastPos || s.t >= end || s.gateN >= gateLength))
+        const bool looping = s.setup.loopOn && (s.setup.loopRepeats == 0 || s.loopJumps < s.setup.loopRepeats);
+        if (looping && s.pos >= s.setup.loopEndPos)
+        {
+            s.pos = s.setup.startPos + std::fmod (s.pos - s.setup.loopEndPos, s.setup.loopEndPos - s.setup.startPos);
+            ++s.loopJumps;
+        }
+        if (! s.ending && ((! looping && s.pos >= juce::jmin (lastPos, s.setup.endPos)) || s.t >= end || s.gateN >= gateLength))
         {
             s.ending = true;
             s.tail = s.fx.tailSamples() + s.stereo.tailSamples();
@@ -534,8 +545,10 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         }
 
         const double readPos = s.setup.reverse ? lastPos - s.pos : s.pos;
-        float l = readHermite (srcL, frames, readPos);
-        float r = readHermite (srcR, frames, readPos);
+        // A loop end beyond the file reads silence until the jump (VERIFIED, LM3 and LM5).
+        const bool inside = s.pos <= lastPos;
+        float l = inside ? readHermite (srcL, frames, readPos) : 0.0f;
+        float r = inside ? readHermite (srcR, frames, readPos) : 0.0f;
 
         // As in Stacker (calibration, packages 41, 45, 47, 48): envelope -> Clip Filter -> EQ -> Flanger -> Mod Shift -> layer filter ->
         // stereo tools -> pan and fader. The envelope acts before the insert effects (the distortion follows it).

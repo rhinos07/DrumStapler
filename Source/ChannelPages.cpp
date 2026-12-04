@@ -173,17 +173,19 @@ void ControlSection::resized()
 //==============================================================================
 SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     : processor (p), channel (ch),
-      sample (p, "SAMPLE", channelColour (ch), 2),
+      sample (p, "SAMPLE", channelColour (ch), 3),
       tuning (p, "MIX AND TUNING", channelColour (ch), 3),
       stereo (p, "STEREO", channelColour (ch), 3, layerId (ch, ids::stereoOn)),
       width (p, "WIDTH", channelColour (ch), 2, layerId (ch, ids::widthOn)),
       delay (p, "DELAY", channelColour (ch), 1),
+      loop (p, "LOOP", channelColour (ch), 2, layerId (ch, ids::loopOn)),
       menuButton (IconButton::Icon::menu, IconButton::channelMenuTip),
       prevButton (IconButton::Icon::previous, IconButton::previousSampleTip),
       nextButton (IconButton::Icon::next, IconButton::nextSampleTip),
       randomButton (IconButton::Icon::random, IconButton::randomSampleTip)
 {
     sample.addKnob (layerId (ch, ids::start), "Start");
+    sample.addKnob (layerId (ch, ids::end), "End").setTooltip ("End point in % of the file; passed over while the loop runs");
     sample.addKnob (layerId (ch, ids::velSens), "Velocity");
     sample.addToggle (layerId (ch, ids::reverse), "Reverse");
     sample.addToggle (channelId (ch, ids::channelKeyTrack), "Key Track");
@@ -203,8 +205,11 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     width.addKnob (layerId (ch, ids::width), "Width");
     width.addKnob (layerId (ch, ids::monoFreq), "Mono Below");
     delay.addKnob (layerId (ch, ids::sampleDelay), "L / R");
+    // Loop as in Stacker: from the start to the loop end, back to the start, then on to the end point.
+    loop.addKnob (layerId (ch, ids::loopEnd), "Loop End").setTooltip ("Loop end in % of the file; the loop jumps back to the start");
+    loop.addKnob (layerId (ch, ids::loopRepeats), "Repeats").setTooltip ("Jumps back to the start; 0 = endless");
 
-    for (auto* s : { &sample, &tuning, &stereo, &width, &delay })
+    for (auto* s : { &sample, &tuning, &stereo, &width, &delay, &loop })
         addAndMakeVisible (s);
 
     fileLabel.setFont (uiFont (12.0f, true));
@@ -245,10 +250,13 @@ void SampleEditPage::resized()
     area.removeFromLeft (sectionGap);
     tuning.setBounds (area.removeFromLeft (w * 30 / 100));
     area.removeFromLeft (sectionGap);
-    // Stereo tools: STEREO on top, WIDTH and DELAY below
-    stereo.setBounds (area.removeFromTop ((area.getHeight() - sectionGap) / 2));
+    // Stereo tools: STEREO and DELAY on top, WIDTH and LOOP below
+    auto top = area.removeFromTop ((area.getHeight() - sectionGap) / 2);
     area.removeFromTop (sectionGap);
-    delay.setBounds (area.removeFromRight (area.getWidth() / 3));
+    delay.setBounds (top.removeFromRight (top.getWidth() / 4));
+    top.removeFromRight (sectionGap);
+    stereo.setBounds (top);
+    loop.setBounds (area.removeFromRight ((area.getWidth() - sectionGap) / 2));
     area.removeFromRight (sectionGap);
     width.setBounds (area);
 
