@@ -663,7 +663,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         switch (target)
         {
             case 0:  return ModTarget::tune;
-            case 2:  return synth ? ModTarget::synthDrive : ModTarget::none;
+            case 2:  return synth ? ModTarget::synthDrive : ModTarget::sampleStart;   // VERIFIED (ERGEBNIS-OFFEN-9, -10)
             case 3:  return synth ? ModTarget::synthClick : ModTarget::none;
             case 4:  return synth ? ModTarget::noiseColour : ModTarget::none;
             case 5:  return synth ? ModTarget::noiseTone : ModTarget::none;

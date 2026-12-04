@@ -457,6 +457,16 @@ inline double modulatedDelaySeconds (double seconds, float sum)
 // within -56 dB). Delay Length ('DelayMode' 0): S is added after the scaling, g = (0.999 x + S)^0.42, and the base
 // is limited to 0.9999 (VERIFIED, FBM1 and FBM2 within 1e-8; the upper limit from FBM2 only, below 0 not measured).
 // DrumStapler keeps the feedback g, so Length comes back from g = (0.999 x)^0.42.
+// Sample start ('SampleStartPhase', target 2 on a sample layer): the sum S moves the start along the rest of the way,
+// x' = x + S (1 - x) for S > 0 and x' = x + S x for S < 0 (VERIFIED, ERGEBNIS-OFFEN-9: ST2, ST3, ST6 to ST8, ST10,
+// BG6B/C to 1 ms; ERGEBNIS-OFFEN-10: two slots are added first). Stacker does not limit S; |S| > 1 gives invalid
+// values there (SS3). ESTIMATE: DrumStapler keeps the result between 0 and 1.
+inline double modulatedStartFraction (double x, float sum)
+{
+    x = std::clamp (x, 0.0, 1.0);
+    const double s = (double) sum;
+    return std::clamp (s >= 0.0 ? x + s * (1.0 - x) : x + s * x, 0.0, 1.0);
+}
 inline float delayLengthFromFeedback (float g) { return clamp01 ((float) (std::pow ((double) clamp01 (g), 1.0 / 0.42) / 0.999)); }
 inline float modulatedDelayFeedback (float length, float sum)
 {

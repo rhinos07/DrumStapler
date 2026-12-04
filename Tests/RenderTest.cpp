@@ -4764,6 +4764,83 @@ void testDigitize (const juce::File& outDir)
     }
 }
 
+void testStartMacro (const juce::File& outDir)
+{
+    namespace sc = ds::stacker;
+    // ERGEBNIS-OFFEN-9: ST3 0.1 - 0.4 x 0.1 = 0.06, ST7 0.9 + 0.4 x 0.1 = 0.94, ST6 0.9 + 1 x 0.1 = 1, ST2 0.1 - 0.1 = 0,
+    // ST10 0.5 + 0.5 x 0.5 = 0.75, BG6C 0.25 - 0.5 x 0.25 = 0.125; beyond |S| = 1 limited (estimate).
+    auto near = [] (double a, double b) { return std::abs (a - b) < 1e-9; };
+    check (near (sc::modulatedStartFraction (0.1, -0.4f), 0.06) && near (sc::modulatedStartFraction (0.9, 0.4f), 0.94)
+               && near (sc::modulatedStartFraction (0.9, 1.0f), 1.0) && near (sc::modulatedStartFraction (0.1, -1.0f), 0.0)
+               && near (sc::modulatedStartFraction (0.5, 0.5f), 0.75) && near (sc::modulatedStartFraction (0.25, -0.5f), 0.125)
+               && near (sc::modulatedStartFraction (0.5, 2.0f), 1.0) && near (sc::modulatedStartFraction (0.5, -2.0f), 0.0)
+               && near (sc::modulatedStartFraction (0.3, 0.0f), 0.3),
+           "start macro: the sum moves the start along the rest of the way to the end or the beginning (ST2, ST3, ST6, ST7, ST10, BG6C)");
+
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+    const auto sample = writeTestSample (outDir, "start_noise.wav", 300.0f, 5.0f, true);   // 1 s at 44.1 kHz
+    auto render = [&] (float startMs, std::vector<float> amounts, float macro)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        p->loadSampleIntoLayer (0, sample);
+        for (const int ch : { 1, 2, 3 })
+            setParam (*p, channelId (ch, ids::mute), 1.0f);
+        setParam (*p, layerId (0, ids::start), startMs);
+        ModSlots slots;
+        for (const float a : amounts)
+            slots.add ({ 0, 0, ModTarget::sampleStart, a, false });
+        p->setModSlots (slots);
+        setParam (*p, macroId (0), macro);
+        p->releaseResources();
+        p->prepareToPlay (sr, blockSize);
+        return renderNotes (*p, sr, blockSize, 0.3, { 0.0 }, 127);
+    };
+    auto difference = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+    {
+        double d = 0.0, e = 0.0;
+        for (int i = 0; i < a.getNumSamples(); ++i)
+        {
+            d += std::pow (a.getSample (0, i) - b.getSample (0, i), 2.0);
+            e += std::pow (a.getSample (0, i), 2.0);
+        }
+        return 10.0 * std::log10 (d / (e + 1.0e-30) + 1.0e-30);
+    };
+    // Down: 100 ms (0.1) with -40 % gives 60 ms; up: +40 % gives 460 ms; two slots of -25 % from 200 ms give 100 ms.
+    const double down = difference (render (60.0f, {}, 0.0f), render (100.0f, { -0.4f }, 1.0f));
+    const double up = difference (render (460.0f, {}, 0.0f), render (100.0f, { 0.4f }, 1.0f));
+    const double two = difference (render (100.0f, {}, 0.0f), render (200.0f, { -0.25f, -0.25f }, 1.0f));
+    const double notMoved = difference (render (100.0f, {}, 0.0f), render (100.0f, { 0.4f }, 1.0f));
+    const auto silent = render (100.0f, { 1.0f }, 1.0f);
+    // The references set the start through the control, which over 0 to 10 s rounds a little (about -50 dB on noise).
+    check (down < -45.0 && up < -45.0 && two < -45.0 && notMoved > -20.0 && silent.getMagnitude (0, silent.getNumSamples()) < 1.0e-6f,
+           "start macro: 100 ms -40 % = 60 ms (" + juce::String (down, 1) + " dB), +40 % = 460 ms (" + juce::String (up, 1)
+               + " dB), two slots added (" + juce::String (two, 1) + " dB), +100 % is silent");
+
+    // Import: target 2 on a sample layer is the start; on the synth it stays the drive.
+    {
+        const auto folder = outDir.getChildFile ("startmacro");
+        folder.createDirectory();
+        const auto file = folder.getChildFile ("start.sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" SynthActive=\"1\" "
+                              "Mod1Switch=\"1\" Mod1Source=\"0.4\" Mod1Layer=\"0\" Mod1Target=\"" + juce::String (2.0 / 27.0, 9) + "\" Mod1Depth=\"0.3\" Mod1Polarity=\"0\" "
+                              "Mod2Switch=\"1\" Mod2Source=\"0.4\" Mod2Layer=\"0.6\" Mod2Target=\"" + juce::String (2.0 / 27.0, 9) + "\" Mod2Depth=\"0.75\" Mod2Polarity=\"0\"/>\n");
+        std::vector<ds::ImportNote> notes;
+        DrumStaplerProcessor p;
+        const bool ok = p.importStackerPreset (file, notes);
+        const auto slots = p.getModSlots();
+        bool note = false;
+        for (const auto& n : notes)
+            note = note || n.text.contains ("target that is not supported");
+        check (ok && slots.num == 2 && slots.slots[0].channel == 0 && slots.slots[0].target == ModTarget::sampleStart
+                   && std::abs (slots.slots[0].amount + 0.4f) < 1e-6f && slots.slots[1].channel == synthChannel
+                   && slots.slots[1].target == ModTarget::synthDrive && ! note,
+               "start macro: import of target 2 as the start on a sample layer and as the drive on the synth");
+    }
+}
+
 void testDelayEchoCount (const juce::File& outDir)
 {
     auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
@@ -7358,6 +7435,7 @@ int main (int argc, char* argv[])
     testModShift (outDir);
     testDelayEchoCount (outDir);
     testDigitize (outDir);
+    testStartMacro (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

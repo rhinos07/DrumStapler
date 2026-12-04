@@ -88,7 +88,7 @@ has the full range of Stacker, 20 Hz to 22 kHz), noise colour (sample and hold) 
 envelope for the noise), envelope warp and
 curves, amp levels (the synth oscillator drops twice as many dB as a sample layer), the pitch envelopes of the sample layers (±36 semitones) and of the synth, the velocity curve,
 macros on the low and high cut, EQ gain and frequency, synth drive and click, noise tone, colour and width, the Clip Filter,
-Digitize bits, rate and mix, flanger delay, depth, feedback and mix, and delay time and length
+Digitize bits, rate and mix, the sample start (it moves along the rest of the way to the end or the beginning), flanger delay, depth, feedback and mix, and delay time and length
 (all slots on a target are added, then limited), the drive of the synth (it acts only while the amp envelope is high; the noise
 does not go through it), the oscillator and noise levels of the synth, the order of noise colour, filter and width, and
 the order of the effects on a layer (amp envelope, Digitize, Clip Filter, EQ, low and high cut, then the stereo tools: matrix,
