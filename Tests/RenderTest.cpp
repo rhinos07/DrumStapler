@@ -466,11 +466,11 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     // Delay, impulse and sends
     const Attributes delay { { "MixerSendA2", "0.3" }, { "MixerSendA4", "0.3" } };
     const Attributes impulse { { "MixerSendB2", "0.3" }, { "MixerSendB4", "0.3" } };
-    // Time, Sync, Length (feedback), Width, the modulation and the shape are converted (ERGEBNIS-OFFEN-66); Triplet
-    // and Dotted have no effect. The delay has no notes any more.
+    // Time, Sync, Length (feedback), Width, the modulation and the shape are converted (ERGEBNIS-OFFEN-66), Triplet
+    // and Dotted too (DP5). The delay has no notes any more.
     expect (with (delay, { { "DelayMode", "1" }, { "DelayShape", "0.2" } }), "Delay", "shape", false, "shape is converted");
     expect (with (delay, { { "DelayModDepth", "0.5" }, { "DelayModRate", "0.3" } }), "Delay", "modulation", false, "modulation is converted");
-    expect (with (delay, { { "DelayTriplet", "0" }, { "DelayDotted", "0" } }), "Delay", "triplet", false, "Triplet and Dotted have no effect");
+    expect (with (delay, { { "DelayTriplet", "0" }, { "DelayDotted", "0" } }), "Delay", "triplet", false, "Triplet and Dotted are converted");
     expect (with (delay, { { "DelayWidth", "0.5" } }), "Delay", "width", false, "Width is converted");
     expect (with (delay, { { "DelaySync", "0" } }), "Delay", "time", false, "Sync off is converted");
     expect (with (delay, { { "DelayLength", "0.9" } }), "Delay", "length", false, "Length is converted");
@@ -4256,7 +4256,8 @@ void testCalibrationImport (const juce::File& outDir)
         d.setModSlots (ms);
         setRaw (ids::pDelayFree, 1000.0f);     // the end of the control; 1 s + 4 x 250 ms = 2 s
         const bool capOk = std::abs (d.readFxSettings().delaySeconds - 2.0) < 1.0e-4
-                           && sc::modulatedDelaySeconds (3.9, 1.0f) == 4.0 && sc::modulatedDelaySeconds (0.1, -0.5f) == 4.0;
+                           && sc::modulatedDelaySeconds (3.9, 1.0f) == 4.0 && sc::modulatedDelaySeconds (0.1, -0.5f) == 4.0
+                           && sc::modulatedDelaySeconds (0.0, 0.0f) == 4.0 && sc::modulatedDelaySeconds (0.5, 0.0f) == 0.5;   // DT0
         ms = {};
         ms.add ({ 0, ds::delayModChannel, ModTarget::delayTime, -1.0f, false });
         d.setModSlots (ms);
@@ -4537,6 +4538,13 @@ void testDelay (const juce::File& outDir)
     for (const auto& [step, ms] : std::vector<std::pair<int, double>> { { 0, 10.42 }, { 2, 23.44 }, { 10, 125.0 }, { 15, 333.33 }, { 21, 1333.33 } })
         if (std::abs (sc::delaySyncQuarters (step) * 500.0 - ms) > 0.01)
             wrong.add ("step " + juce::String (step) + " at 120 BPM");
+    // Triplet / Dotted off (DP5: 0.3 plays 62.5 ms = 1/8 at 120 BPM; straight steps stay, DP1 to DP4).
+    if (std::abs (sc::delaySyncQuarters (sc::delaySyncStepWithFlags (sc::delaySyncStep (0.3f), false, false)) * 500.0 - 62.5) > 0.01
+        || sc::delaySyncStepWithFlags (sc::delaySyncStep (0.635f), false, false) != 13
+        || sc::delaySyncStepWithFlags (6, true, true) != 6 || sc::delaySyncStepWithFlags (5, true, false) != 4
+        || sc::delaySyncStepWithFlags (5, false, true) != 5 || sc::delaySyncStepWithFlags (0, false, true) != 1
+        || sc::delaySyncStepWithFlags (21, false, false) != 21)
+        wrong.add ("triplet / dotted");
     for (const auto& [x, ms] : std::vector<std::pair<float, double>> { { 0.0f, 0.0 }, { 0.0625f, 5.29 }, { 0.5f, 119.20 }, { 0.625f, 208.64 },
                                                                         { 0.9375f, 774.67 }, { 1.0f, 1000.0 } })
         if (std::abs (sc::delayFreeMs (x) - ms) > 0.01)
@@ -5099,7 +5107,15 @@ void testSampleLoop (const juce::File& outDir)
     }
     {
         const double e = run ({ 50, 100, true, 25, 0, 0, false }, 1.5, j);
-        check (j.empty() && near (e, 0.5), "loop: a loop end before the start plays as no loop (estimate; " + text (j, e) + ")");
+        check (j.empty() && e == 0.0, "loop: an endless loop with its end before the start is silent (estimate, LX6; " + text (j, e) + ")");
+    }
+    {
+        const double e = run ({ 0, 100, true, 50, 0, -1.0f, false }, 1.5, j);
+        check (j.empty() && e == 0.0, "loop macro: -100 % moves the loop end to the start, silent (LM4; " + text (j, e) + ")");
+    }
+    {
+        const double e = run ({ 50, 100, true, 25, 2, 0, false }, 1.5, j);
+        check (j.empty() && near (e, 0.5), "loop: with repeats a loop end before the start plays as no loop (estimate; " + text (j, e) + ")");
     }
     {
         const double e = run ({ 0, 75, true, 50, 1, 0, true }, 2.0, j);
@@ -5716,7 +5732,7 @@ void testImpulseSends (const juce::File& outDir)
         const auto sk = folder.getChildFile ("sends.sk");
         sk.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SynthActive=\"1\" MixerSendA1=\"0.5\" MixerSendB1=\"0.25\" "
                             "MixerSendA4=\"0\" MixerSendB4=\"1\" MixerFader6=\"0.5\" ReverbHiPass=\"1\" ReverbTune=\"0.2\" "
-                            "ReverbStartPhase=\"0.1\" ReverbEndPhase=\"0.9\"/>\n");
+                            "ReverbStartPhase=\"0.1\" ReverbEndPhase=\"0.9\" ReverbImpulsePath=\"C:\\Nowhere\\Room.wav\"/>\n");
         DrumStaplerProcessor p;
         std::vector<ds::ImportNote> notes;
         const bool ok = p.importStackerPreset (sk, notes);
@@ -5727,6 +5743,16 @@ void testImpulseSends (const juce::File& outDir)
                    && (int) value (ids::pRoomHiPass) == 2 && (int) value (ids::pRoomTune) == 0
                    && std::abs (value (ids::pRoomStart) - 0.1f) < 1e-4f && std::abs (value (ids::pRoomEnd) - 0.9f) < 1e-4f,
                "import: the sends of each channel, Room Mix = fader 6 (without the send), HiPass, Tune, Start and End");
+    }
+    {
+        // HN: without an impulse file Stacker has no reverb; the algorithmic room stays off.
+        const auto sk = folder.getChildFile ("noimpulse.sk");
+        sk.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SynthActive=\"1\" MixerSendB4=\"1\" MixerFader6=\"0.76\"/>\n");
+        DrumStaplerProcessor p;
+        std::vector<ds::ImportNote> notes;
+        const bool ok = p.importStackerPreset (sk, notes);
+        check (ok && p.apvts.getRawParameterValue (ids::pRoomMix)->load() == 0.0f && ! p.getImpulseFile().existsAsFile(),
+               "import: without an impulse file the room is off (HN)");
     }
 }
 
@@ -8268,6 +8294,98 @@ void testCalibrationEnvelopes (const juce::File& outDir, const juce::File& stack
 // Usage: DrumStaplerTest --render-reference <stacker folder> <output folder> [--midi=<file.mid>] <preset>...
 // '--midi=' takes the notes of a MIDI file (seconds as at 120 BPM) for the presets after it; '--midi=' alone goes back.
 // Writes <preset name>.wav (32-bit float) and prints the sample files that the import loaded.
+// Renders a list of jobs for the comparison with recordings of the original. One job per line, separated by tabs:
+// name, settings file (.sk or preset), sample rate, host tempo, seconds, output WAV, MIDI events. An event is
+// "position:status:data1:data2" with the position in samples from the start of the output; events are comma separated.
+// Each job gets a new processor; the output is 32-bit float stereo.
+int renderJobs (const juce::File& stackerFolder, const juce::File& jobFile)
+{
+    constexpr int blockSize = 512;
+    juce::StringArray lines;
+    lines.addLines (jobFile.loadFileAsString());
+    lines.removeEmptyStrings();
+    int failed = 0, done = 0;
+    for (const auto& line : lines)
+    {
+        juce::StringArray f;
+        f.addTokens (line, "\t", "");
+        if (f.size() < 7)
+        {
+            std::cerr << "job: wrong line: " << line << std::endl;
+            ++failed;
+            continue;
+        }
+        const auto name = f[0];
+        const juce::File settings (f[1]);
+        const double sr = f[2].getDoubleValue(), bpm = f[3].getDoubleValue(), seconds = f[4].getDoubleValue();
+        const juce::File outFile (f[5]);
+        struct Event { int pos; juce::MidiMessage msg; };
+        std::vector<Event> events;
+        for (const auto& e : juce::StringArray::fromTokens (f[6], ",", ""))
+        {
+            const auto v = juce::StringArray::fromTokens (e, ":", "");
+            if (v.size() == 4)
+                events.push_back ({ v[0].getIntValue(), juce::MidiMessage (v[1].getIntValue(), v[2].getIntValue(), v[3].getIntValue()) });
+        }
+
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        if (p->getStackerFolder() != stackerFolder)
+            p->setStackerFolder (stackerFolder);
+        if (! p->loadPresetFile (settings))
+        {
+            std::cerr << "job: not loaded: " << name << std::endl;
+            ++failed;
+            continue;
+        }
+        // Wait until the room uses its impulse (see renderPresets).
+        if (p->getImpulseFile().existsAsFile() && p->apvts.getRawParameterValue (ids::pRoomMix)->load() > 0.001f)
+            for (int i = 0; i < 200 && p->getTestImpulseSize() <= 1; ++i)
+            {
+                juce::Thread::sleep (10);
+                renderNotes (*p, sr, blockSize, (double) blockSize / sr, {});
+            }
+        for (int i = 0; i < 10; ++i)
+            renderNotes (*p, sr, blockSize, (double) blockSize / sr, {});   // the impulse fade, and silence before the start
+        p->setTestBpm (bpm);
+        p->setTestSeed (12345);
+
+        const int total = (int) std::lround (seconds * sr);
+        juce::AudioBuffer<float> out (2, total), block (2, blockSize);
+        for (int pos = 0; pos < total; pos += blockSize)
+        {
+            const int n = juce::jmin (blockSize, total - pos);
+            block.setSize (2, n, false, false, true);
+            juce::MidiBuffer midi;
+            for (const auto& e : events)
+                if (e.pos >= pos && e.pos < pos + n)
+                    midi.addEvent (e.msg, e.pos - pos);
+            p->processBlock (block, midi);
+            for (int ch = 0; ch < 2; ++ch)
+                out.copyFrom (ch, pos, block, ch, 0, n);
+        }
+        outFile.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream (outFile.createOutputStream());
+        juce::WavAudioFormat wav;
+        const auto options = juce::AudioFormatWriterOptions{}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (32)
+                                 .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint);
+        std::unique_ptr<juce::AudioFormatWriter> writer;
+        if (stream != nullptr)
+            writer = wav.createWriterFor (stream, options);
+        if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (out, 0, out.getNumSamples()))
+        {
+            std::cerr << "job: not written: " << name << std::endl;
+            ++failed;
+            continue;
+        }
+        if (++done % 100 == 0)
+            std::cout << done << " rendered" << std::endl;
+    }
+    std::cout << done << " rendered, " << failed << " failed" << std::endl;
+    return failed == 0 ? 0 : 1;
+}
+
 int renderReference (const juce::File& stackerFolder, const juce::File& outDir, const juce::StringArray& presets)
 {
     const double sr = 48000.0;
@@ -8382,6 +8500,8 @@ int main (int argc, char* argv[])
             presets.add (juce::String::fromUTF8 (argv[i]));
         return renderReference (fileArg (2), fileArg (3), presets);
     }
+    if (argc > 3 && juce::String (argv[1]) == "--render-jobs")
+        return renderJobs (fileArg (2), fileArg (3));
     if (argc > 2 && juce::String (argv[1]) == "--dump-params")
     {
         // Loads presets and prints every parameter value with all digits (to compare versions).

@@ -398,6 +398,22 @@ inline double noiseEnvelopeBeats (int step)
 // tempo, in quarter notes: each value straight, dotted (1.5 x) and triplet (4/3 x). Measured as echo spacing.
 inline int delaySyncStep (float x) { return std::clamp ((int) std::floor (clamp01 (x) * 21.0f + 1.0e-4f), 0, 21); }
 
+// 'DelayTriplet' and 'DelayDotted' off: a triplet step plays the straight note it is the triplet of (2/3 of the
+// next step, so the next step), a dotted step the straight note it dots (1.5 x the step before, so that step).
+// VERIFIED for Triplet off (DP5: 0.3 = step 6, 1/12 quarter, plays 1/8 = step 7); on a straight step both have no
+// effect (DP1 to DP4). ESTIMATE for Dotted off (not measured) and for step 21 (8/3, the triplet of a whole note
+// that has no step: it stays). Default.sk has both on, so all measurements of the steps (package 40) had them on.
+inline int delaySyncStepWithFlags (int step, bool triplet, bool dotted)
+{
+    const int s = std::clamp (step, 0, 21);
+    const int kind = s == 0 ? 2 : (s - 1) % 3;        // 0 straight, 1 dotted, 2 triplet
+    if (kind == 2 && ! triplet)
+        return std::min (s + 1, 21);
+    if (kind == 1 && ! dotted)
+        return s - 1;
+    return s;
+}
+
 inline double delaySyncQuarters (int step)
 {
     static const double quarters[] = { 1.0 / 48.0, 1.0 / 32.0, 3.0 / 64.0, 1.0 / 24.0, 1.0 / 16.0, 3.0 / 32.0, 1.0 / 12.0,
@@ -406,7 +422,7 @@ inline double delaySyncQuarters (int step)
     return quarters[std::clamp (step, 0, 21)];
 }
 
-// Delay time with Sync off: 1000 ms (e^(4x) - 1) / (e^4 - 1); 0 gives no echo. VERIFIED (package 39: 16
+// Delay time with Sync off: 1000 ms (e^(4x) - 1) / (e^4 - 1); 0 gives an echo after 4000 ms (see modulatedDelaySeconds). VERIFIED (package 39: 16
 // values within 0.01 ms). It does not follow the tempo (package 40b).
 inline double delayFreeMs (float x) { return 1000.0 * std::expm1 (4.0 * (double) clamp01 (x)) / std::expm1 (4.0); }
 
@@ -576,15 +592,13 @@ constexpr float modTuneAmountScale = 0.5f;
 // - Flanger Delay: + 99.8 ms S (beyond the control's 25 ms; ESTIMATE: DrumStapler stops at 125 ms).
 // - Flanger Depth: sweep + 25.1 ms S, between 0 and the sweep of the control at 1 (VERIFIED, packages 38 and 71).
 // - Delay Time: echo distance + 250 ms S, also with Sync (not in note steps); at most 4000 ms (VERIFIED,
-//   packages 39, 40, 71, 72). Below 0 the echo comes after the full 4000 ms (VERIFIED, DTM6: -5.8 ms gives echoes
-//   at 4000 and 8000 ms with the normal factor; exactly 0 is an ESTIMATE).
+//   packages 39, 40, 71, 72). At or below 0 the echo comes after the full 4000 ms (VERIFIED, DTM6: -5.8 ms gives
+//   echoes at 4000 and 8000 ms with the normal factor; DT0: the control at 0 without a macro does the same).
 constexpr double modFlangerDelayMs = 99.8;
 constexpr double modFlangerDepthMs = 25.1;
 constexpr double modDelayTimeSeconds = 0.25;
 inline double modulatedDelaySeconds (double seconds, float sum)
 {
-    if (sum == 0.0f)
-        return seconds;
     const double t = seconds + modDelayTimeSeconds * (double) sum;
     return t <= 0.0 ? 4.0 : std::min (t, 4.0);
 }

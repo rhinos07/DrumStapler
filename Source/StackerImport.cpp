@@ -645,10 +645,11 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     setParamValue (ids::pDelayEchoes, (float) stacker::delayEchoCount (delayLength));
     setParamValue (ids::pDelayWidth, stacker::clamp01 (sk.f ("DelayWidth")));
     setParamValue (ids::pDelaySyncOn, sk.f ("DelaySync", 1.0f) > 0.5f ? 1.0f : 0.0f);
-    setParamValue (ids::pDelaySync, (float) stacker::delaySyncStep (delayTime));
+    setParamValue (ids::pDelaySync, (float) stacker::delaySyncStepWithFlags (stacker::delaySyncStep (delayTime),
+                                                                             sk.f ("DelayTriplet", 1.0f) > 0.5f, sk.f ("DelayDotted", 1.0f) > 0.5f));
     setParamValue (ids::pDelayFree, (float) stacker::delayFreeMs (delayTime));
     setParamValue (ids::pDelayTone, stacker::frequencyHz (sk.f ("DelayLowPass", 1.0f)));
-    // VERIFIED (ERGEBNIS-OFFEN-66): the modulation of the delay time; Triplet and Dotted have no effect.
+    // VERIFIED (ERGEBNIS-OFFEN-66): the modulation of the delay time. Triplet and Dotted: see delaySyncStepWithFlags.
     setParamValue (ids::pDelayShape, stacker::clamp01 (sk.f ("DelayShape", 0.5f)));
     setParamValue (ids::pDelayModDepth, stacker::clamp01 (sk.f ("DelayModDepth")));
     setParamValue (ids::pDelayModRate, stacker::clamp01 (sk.f ("DelayModRate")));
@@ -662,7 +663,11 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     setParamValue (ids::pRoomDamp, sk.f ("ReverbDamping", 0.5f));
 
     const auto irPath = sk.s ("ReverbImpulsePath");
-    if (irPath.isNotEmpty())
+    // VERIFIED (HN, ERGEBNIS-OFFEN-15): without an impulse file Stacker has no reverb at all. DrumStapler would play
+    // its algorithmic room then, so the import turns the room off.
+    if (irPath.isEmpty())
+        setParamValue (ids::pRoomMix, 0.0f);
+    else
     {
         const auto irFile = resolveStackerPath (irPath);
         if (! loadImpulse (irFile))
