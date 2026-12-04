@@ -167,6 +167,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         addFloat  (layout, layerId (i, ids::fine),       n + "Fine", Range (-100.0f, 100.0f, 1.0f), 0.0f, "ct");
         addFloat  (layout, layerId (i, ids::start),      n + "Start", skewed (0.0f, 10000.0f, 100.0f), 0.0f, "ms");   // Stacker: a fraction of the whole sample
         addFloat  (layout, layerId (i, ids::offset),     n + "Offset", skewed (0.0f, 100.0f, 15.0f), 0.0f, "ms");
+        addFloat  (layout, layerId (i, ids::offsetBeats), n + "Offset Sync", skewed (0.0f, 4.0f, 0.5f), 0.0f, "beats");
+        addBool   (layout, layerId (i, ids::normalise),  n + "Normalise", false);
         addFloat  (layout, layerId (i, ids::attack),     n + "Attack", skewed (0.0f, 100.0f, 10.0f), 0.0f, "ms");
         addFloat  (layout, layerId (i, ids::hold),       n + "Hold", skewed (0.0f, 3000.0f, 200.0f), 3000.0f, "ms");
         addFloat  (layout, layerId (i, ids::decay),      n + "Decay", skewed (1.0f, 5000.0f, 400.0f), 1000.0f, "ms");
@@ -206,7 +208,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     addFloat  (layout, ids::synDrive,      "Synth Drive", Range (0.0f, 1.0f, 0.01f), 0.1f);
     addFloat  (layout, ids::synVelSens,    "Synth Velocity", Range (0.0f, 1.0f, 0.01f), 0.7f);
     addFloat  (layout, ids::synOffset,     "Synth Offset", skewed (0.0f, 100.0f, 15.0f), 0.0f, "ms");
+    addFloat  (layout, ids::synOffsetBeats, "Synth Offset Sync", skewed (0.0f, 4.0f, 0.5f), 0.0f, "beats");
 
+    addBool  (layout, ids::scSync,   "Scatter Sync", false);
     addFloat (layout, ids::scTime,   "Scatter Time", skewed (0.0f, 100.0f, 15.0f), 0.0f, "ms");
     addFloat (layout, ids::scGain,   "Scatter Level", Range (0.0f, 12.0f, 0.1f), 0.0f, "dB");
     addFloat (layout, ids::scPitch,  "Scatter Pitch", Range (0.0f, 100.0f, 1.0f), 0.0f, "ct");
@@ -235,6 +239,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // Width: the echos alternate between right and left (the first one is louder on the right), as in Stacker.
     addFloat  (layout, ids::pDelayWidth, "Delay Width", Range (0.0f, 1.0f, 0.0f), 0.0f);
     addFloat  (layout, ids::pDelayTone, "Delay Tone", skewed (500.0f, 20000.0f, 4000.0f), 6000.0f, "Hz");
+    // Count mode: a level ramp over the echoes (stacker::delayShapeFactor); 0.5 keeps them all at the full level.
+    addFloat  (layout, ids::pDelayShape, "Delay Shape", Range (0.0f, 1.0f, 0.0f), 0.5f);
     // Modulation of the delay time: depth and rate as the controls of Stacker (stacker::delayModHubSeconds, delayModRateHz).
     addFloat  (layout, ids::pDelayModDepth, "Delay Mod Depth", Range (0.0f, 1.0f, 0.0f), 0.0f);
     layout.add (std::make_unique<juce::AudioParameterFloat> (

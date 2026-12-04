@@ -400,6 +400,14 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     const auto mod = evaluateMacros (getModSlots(), { param (macroId (0)), param (macroId (1)),
                                                       param (macroId (2)), param (macroId (3)) });
 
+    // Fixed offset of a layer: in ms, or with Scatter Sync in beats of the host tempo (VERIFIED, ERGEBNIS-OFFEN-66,
+    // SB2 to SB11: position x range in beats, it follows the tempo).
+    const bool scatterSync = param (ids::scSync) > 0.5f;
+    auto offsetMs = [&] (const juce::String& msId, const juce::String& beatsId)
+    {
+        return scatterSync ? (float) (param (beatsId) * 60000.0 / getTempo()) : param (msId);
+    };
+
     // Scatter: each layer gets a time offset. 'Spread' blends from random (0) to an ordered roll (1).
     auto scatterDelayMs = [&] (int layerIndex)
     {
@@ -530,8 +538,10 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
 
         const float velSens = param (layerId (i, ids::velSens));
         const float velGain = 1.0f - velSens * (1.0f - velCurve);
+        // VERIFIED (ERGEBNIS-OFFEN-66, NM1 to NM5): Normalise brings the peak of the whole file to 0 dBFS.
+        const float normalise = param (layerId (i, ids::normalise)) > 0.5f && L.data->peak > 0.0f ? 1.0f / L.data->peak : 1.0f;
         const float gain = juce::Decibels::decibelsToGain (param (layerId (i, ids::gain)), -60.0f)
-                           * velGain * scatterGain();
+                           * velGain * scatterGain() * normalise;
         panGains (param (layerId (i, ids::pan)), gain, L.gainL, L.gainR);
         L.sendDelay = (float) stacker::sendGain (param (channelId (i, ids::sendDelay)));
         L.sendRoom = (float) stacker::sendGain (param (channelId (i, ids::sendRoom)));
@@ -544,7 +554,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
             const double frames = (double) L.data->numFrames();
             L.startPos = stacker::modulatedStartFraction (L.startPos / frames, startSum) * frames;
         }
-        L.delaySamples = msToSamples (param (layerId (i, ids::offset)) + scatterDelayMs (i), sr);
+        L.delaySamples = msToSamples (offsetMs (layerId (i, ids::offset), layerId (i, ids::offsetBeats)) + scatterDelayMs (i), sr);
         L.attackSamples = msToSamples (param (layerId (i, ids::attack)), sr);
         L.holdSamples = msToSamples (param (layerId (i, ids::hold)), sr);
         L.decaySamples = juce::jmax (1, msToSamples (param (layerId (i, ids::decay)), sr));
@@ -597,7 +607,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.noiseTone = stacker::modulatedNoiseFilterHz (param (ids::synNoiseTone), mod.get (synthChannel, ModTarget::noiseTone));
         S.click = mod.unit (synthChannel, ModTarget::synthClick, param (ids::synClick));
         S.drive = mod.unit (synthChannel, ModTarget::synthDrive, param (ids::synDrive));
-        S.delaySamples = msToSamples (param (ids::synOffset) + scatterDelayMs (numSampleLayers), sr);
+        S.delaySamples = msToSamples (offsetMs (ids::synOffset, ids::synOffsetBeats) + scatterDelayMs (numSampleLayers), sr);
         S.filter = filterSetup (synthChannel);
         S.ampEnv = envs.amp[(size_t) synthChannel];
         S.pitchEnv = envs.pitch[(size_t) synthChannel];
@@ -762,6 +772,7 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     }
     s.delayWidth = param (ids::pDelayWidth);
     s.delayTone = param (ids::pDelayTone);
+    s.delayShape = param (ids::pDelayShape);
     s.delayModHub = (float) stacker::delayModHubSeconds (param (ids::pDelayModDepth), s.delayEchoes > 0);
     s.delayModRateHz = (float) stacker::delayModRateHz (param (ids::pDelayModRate));
     s.duck = param (ids::pDuck);

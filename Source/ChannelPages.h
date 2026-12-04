@@ -27,6 +27,10 @@ public:
     Knob& addKnob (const juce::String& paramId, const juce::String& name, juce::Colour knobColour);
     void addChoice (const juce::String& paramId, const juce::String& name, const juce::StringArray& items);
     void addToggle (const juce::String& paramId, const juce::String& name);
+    // A knob in the cell of another control (its index in the grid); it starts hidden, the page shows one of them.
+    Knob& addOverlayKnob (const juce::String& paramId, const juce::String& name, int cell, juce::Colour knobColour);
+    // Gives the overlay knobs the bounds of their cells (after a page moved the cells).
+    void placeOverlays();
 
     // Free area between the title and the controls
     void setHeaderHeight (int height) { headerHeight = height; }
@@ -47,6 +51,8 @@ private:
     std::unique_ptr<juce::Component> power;
     std::unique_ptr<UnitTitle> titleButton;
     juce::OwnedArray<juce::Component> controls;
+    juce::OwnedArray<juce::Component> overlays;
+    std::vector<int> overlayCells;
 };
 
 // Each page belongs to one channel for its whole life. A change of the channel only shows another page,
@@ -134,6 +140,7 @@ private:
     std::unique_ptr<juce::ParameterAttachment> syncWatcher;   // Sync on: note value; off: time in ms
     Knob* delayFb = nullptr;
     Knob* delayEchoes = nullptr;
+    Knob* delayShape = nullptr;                                // in the cell of Feedback, shown in Count mode
     std::unique_ptr<juce::ParameterAttachment> modeWatcher;   // Fade: feedback; Count: number of echos
     juce::Label impulseLabel;
     juce::TextButton loadImpulseButton { "Load IR..." }, removeImpulseButton { "Remove" }, exportButton { "Export WAV..." };
@@ -170,5 +177,7 @@ public:
 private:
     ControlSection offsets, humanize;
     juce::Label humanizeText;
+    juce::Array<Knob*> syncKnobs;                               // offsets in beats, shown with SYNC
+    std::unique_ptr<juce::ParameterAttachment> syncWatcher;
 };
 } // namespace ds::ui

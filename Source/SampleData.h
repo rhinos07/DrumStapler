@@ -13,6 +13,7 @@ struct SampleData
     double sampleRate = 44100.0;
     juce::File file;
     std::vector<float> peaks;          // absolute peak per display bin, range 0..1
+    float peak = 0.0f;                 // absolute peak of the whole file (Normalise)
 
     int numFrames() const { return buffer.getNumSamples(); }
 };

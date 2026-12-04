@@ -981,7 +981,7 @@ juce::String HelpPage::helpText()
         + "CHANNELS\nClick a channel name to open it, click again to change between EDIT and FX. Right-click or the menu button opens the channel menu (Load Sample..., Remove Sample).\n\n"
         + "MASTER\nClick MASTER to see the master effects: Drive, EQ and Compressor. Stacker has none of them. After a Stacker import they are off. FX ACTIVE below the preset name shows when they change the sound.\n\n"
         + "SPACE AND RETURNS\nDelay, ducking, room and the impulse response are on the MASTER page for now. In Stacker they are the return channels DL and RV. Each channel has its Delay Send and Room Send on its EDIT page, as in Stacker; Delay Mix and Room Mix are the faders of the returns. DEPTH and RATE in SPACE are the modulation of the delay time (Mod Depth and Mod Rate in Stacker): a sine that runs freely from the start of the plugin. MASTER " + dot + " FX has the filter, EQ and pump of both returns, as in Stacker behind the delay and the impulse. The pump envelopes are in MOD ENV (Delay Pump, Room Pump); they restart with each note.\n\n"
-        + "SCATTER AND HUMANIZE\nSCATTER has the fixed start offset of each channel, as in Stacker. HUMANIZE is new: variation per hit, added to the fixed offsets. After a Stacker import it is off.\n\n"
+        + "SCATTER AND HUMANIZE\nSCATTER has the fixed start offset of each channel, as in Stacker; with SYNC in beats of the host tempo (Scatter with tempo sync). HUMANIZE is new: variation per hit, added to the fixed offsets. After a Stacker import it is off.\n\n"
         + "AMP AND PITCH: SIMPLE " + dot + " SHAPE " + dot + " OFF\nSIMPLE has a few knobs (attack, hold, decay or the pitch sweep of the synth). SHAPE is the multi-point envelope of Stacker. OFF: a sample plays to its end, or there is no pitch envelope. The synth has no OFF.\n\n"
         + "NOISE " + dot + " SY\nThe own envelope of the synth noise, as in Stacker. Its length is a note value of the host tempo (T = triplet). OFF: the noise uses DECAY, or follows the AMP shape of the synth.\n\n"
         + "MOD ENV\nMod envelopes 1-4, as MOD 1-4 in Stacker: they restart with each note and move filters, Clip Filter and synth like a macro with their running value. The length is a note value of the host tempo; with LOOP an envelope starts again after its length. ASSIGNMENTS lists and edits what they move. A Stacker import brings them along. Delay Pump and Room Pump are the envelopes of the return pumps.\n\n"
@@ -989,7 +989,8 @@ juce::String HelpPage::helpText()
         + "MOVING A CONTROL SWITCHES ITS UNIT ON\nAs in Stacker, the filter, EQ, Clip Filter and the synth switch on when you move one of their controls. Automation and loading do not switch anything on.\n\n"
         + "STACKER IMPORT\nThe line below the preset name shows the import status. Click it to see the notes by channel: not converted, approximated or missing file. Click a note to open its channel. Every import is an approximation, also without notes. The notes are not saved with a project.\n\n"
         + "DIGITIZE\nOn the MOD page, first in the effects of each channel: fewer bits, a lower sample rate (Rate), noise that follows the level, and mix, as in Stacker.\n\n"
-        + "NOT THERE YET\nGate, loop and normalise, the waveform editor and the editable modulation matrix, scatter blocks with BPM and snap, and the global length, tune and width.";
+        + "GLOBAL LENGTH AND TUNE\nStacker's Global Length and Global Tune have no control here: the import applies them to the envelope lengths and the tune of each channel.\n\n"
+        + "NOT THERE YET\nSample loop and end point, the waveform editor, scatter blocks with snap, and random values per note.";
 }
 
 HelpPage::HelpPage()

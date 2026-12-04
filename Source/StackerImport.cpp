@@ -85,6 +85,35 @@ namespace
         return e;
     }
 
+    // Global Length on the pitch envelope: it is not stretched but stops after factor x length and holds the level
+    // it has there. ESTIMATE (ERGEBNIS-OFFEN-66, GL11: one measurement at factor 0.55): the cut segment keeps its
+    // curve value on the shorter part.
+    void cutPitchEnvelope (LayerEnvelope& e, float factor, bool synth)
+    {
+        auto& s = e.shape;
+        const float endLevel = synth ? s.stackerSemitonesAt (factor) : (float) (12.0 * std::log2 (s.stackerSpeedAt (factor)));
+        EnvelopeShape out;
+        int n = 0;
+        for (int i = 0; i < s.numPoints && n < maxEnvPoints - 1; ++i)
+        {
+            if (i > 0 && s.pos[(size_t) i] >= factor)
+                break;
+            out.level[(size_t) n] = s.level[(size_t) i];
+            out.pos[(size_t) n] = s.pos[(size_t) i] / factor;
+            out.curve[(size_t) n] = s.curve[(size_t) i];
+            ++n;
+        }
+        out.level[(size_t) n] = endLevel;
+        out.pos[(size_t) n] = 1.0f;
+        out.curve[(size_t) n] = 0.5f;
+        out.numPoints = n + 1;
+        for (int i = out.numPoints; i < maxEnvPoints; ++i)
+            out.pos[(size_t) i] = 1.0f;
+        out.sanitise();
+        s = out;
+        e.lengthMs *= factor;
+    }
+
     // Reads the noise envelope 'FXBPMEnv1' (2 = pump of the delay, 3 = pump of the impulse; 73 different .sksyn
     // presets have the same shape as index 1 of the .sk presets that use them). Point 1 is at the start, point
     // N + 1 at 'TimeN' of the length (no warp), 'CurveN' is the curve after point N, the levels are gains.
@@ -167,20 +196,8 @@ namespace
 
         const auto sounds = channelSounds (sk);
 
-        //--- Channels: filter slope, normalise, Clip Filter option
-        for (int ch = 0; ch < numChannels; ++ch)
-        {
-            if (! sounds[(size_t) ch])
-                continue;
-
-            const auto n = juce::String (ch + 1);
-            juce::StringArray items;
-            if (ch != synthChannel && sk.on ("SampleNormalize" + n))
-                items.add ("normalise");
-            if (sk.on ("DistSwitch" + n) && sk.on ("DistOption" + n))
-                items.add ("Clip Filter option");
-            addNote (ch, ch == synthChannel ? juce::String ("Synth") : "Layer " + n, items);
-        }
+        // Normalise, Global Length and Global Tune are converted; the Clip Filter option ('DistOption') and the
+        // delay switches Triplet and Dotted have no effect in the original (ERGEBNIS-OFFEN-66).
 
         // An amp envelope with one point is not measured: it keeps its level to the end.
         for (int ch = 0; ch < numChannels; ++ch)
@@ -190,24 +207,6 @@ namespace
                 && stacker::envelopePoints (sk.f ("AmpEnv" + n + "EndPoint", 2.0f / 7.0f)) == 1)
                 notes.add (ch, Kind::approximated, (ch == synthChannel ? juce::String ("Synth") : "Layer " + n)
                                                        + ": amp envelope with one point is approximated");
-        }
-
-        //--- Global controls: they act on the channels whose switch is on and whose amount is above 0
-        {
-            juce::StringArray items;
-            for (const auto* name : { "Length", "Tune" })    // Global Width is added to the layer width
-            {
-                const auto id = "Global" + juce::String (name);
-                bool acts = false;
-                for (int ch = 0; ch < numChannels; ++ch)
-                {
-                    const auto n = juce::String (ch + 1);
-                    acts = acts || (sounds[(size_t) ch] && sk.f (id + n, 1.0f) > 0.5f && sk.f (id + "Amount" + n, 1.0f) > 0.0f);
-                }
-                if (acts && differs (sk.f (id, 0.5f), 0.5f))
-                    items.add (juce::String (name).toLowerCase());
-            }
-            addNote (ImportNote::general, "Global", items);
         }
 
         //--- Delay (send A, return 5) and impulse (send B, return 6)
@@ -220,14 +219,6 @@ namespace
                     highest = juce::jmax (highest, sk.f ("MixerSend" + send + juce::String (ch + 1)));
             return highest > 0.0f && ! sk.on ("MixerMute" + channel) && sk.f ("MixerFader" + channel, 0.76f) > 0.001f;
         };
-
-        if (returnSounds ("A", "5"))
-        {
-            juce::StringArray items;
-            if (sk.on ("DelayMode"))
-                items.add ("shape");                    // not measured in the echo count mode
-            addNote (ImportNote::delay, "Delay", items);
-        }
 
         if (returnSounds ("B", "6"))
         {
@@ -452,6 +443,19 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
 
         envs.amp[(size_t) ch] = readEnvelope (sk, false, ch);
         envs.pitch[(size_t) ch] = readEnvelope (sk, true, ch);
+        // VERIFIED (ERGEBNIS-OFFEN-66, GL1 to GL10): Global Length stretches the amp envelope of each channel whose
+        // switch 'GlobalLengthN' is on ('GlobalLengthAmountN' has no effect); a layer without amp envelope keeps its
+        // length. The pitch envelope stops early (cutPitchEnvelope).
+        if (const float lengthFactor = (float) stacker::globalLengthFactor (sk.f ("GlobalLength", 0.5f));
+            differs (lengthFactor, 1.0f) && sk.f ("GlobalLength" + n, 1.0f) > 0.5f)
+        {
+            auto& amp = envs.amp[(size_t) ch];
+            if (amp.usesShape())
+                amp.lengthMs = juce::jmin (60000.0f, amp.lengthMs * lengthFactor);
+            auto& pitch = envs.pitch[(size_t) ch];
+            if (pitch.usesShape() && lengthFactor < 1.0f)
+                cutPitchEnvelope (pitch, lengthFactor, ch == synthChannel);
+        }
         if (ch == synthChannel)
             envs.noise = readNoiseEnvelope (sk);
         // VERIFIED (ERGEBNIS-OFFEN-65, HZ1 to HZ26): 'PitchEnvNHzMode' does not change the sound; it is ignored.
@@ -478,6 +482,13 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         setParamValue (decayId, e.lengthMs);
     };
 
+    // VERIFIED (ERGEBNIS-OFFEN-66, GN1 to GN10): Global Tune moves the channels whose switch 'GlobalTuneN' is on by
+    // whole semitones ('GlobalTuneAmountN' has no effect); with Key Track the semitones add up.
+    auto globalTune = [&] (int ch)
+    {
+        return sk.f ("GlobalTune" + idx (ch), 1.0f) > 0.5f ? stacker::globalTuneSemitones (sk.f ("GlobalTune", 0.5f)) : 0;
+    };
+
     //--- Sample layers
     for (int i = 0; i < numSampleLayers; ++i)
     {
@@ -494,10 +505,11 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         const float semis = stacker::transposeSemitones (sk.f ("SampleTranspose" + n, 0.5f));
         const float whole = (float) juce::roundToInt (semis);
         const float cents = (semis - whole) * 100.0f + (sk.f ("SampleFineTune" + n, 0.5f) - 0.5f) * 200.0f;
-        setParamValue (layerId (i, ids::tune), whole);
+        setParamValue (layerId (i, ids::tune), juce::jlimit (-24.0f, 24.0f, whole + (float) globalTune (i)));
         setParamValue (layerId (i, ids::fine), cents);
         setParamValue (layerId (i, ids::pan), (sk.f ("SamplePan" + n, 0.5f) - 0.5f) * 2.0f);
         setParamValue (layerId (i, ids::reverse), sk.f ("SampleReverse" + n));
+        setParamValue (layerId (i, ids::normalise), sk.on ("SampleNormalize" + n) ? 1.0f : 0.0f);
         setParamValue (layerId (i, ids::velSens), sk.f ("Velocity" + n, 1.0f));
 
         // Start phase is a fraction of the sample length.
@@ -538,7 +550,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     setParamValue (ids::synOn, synthOn ? 1.0f : 0.0f);
     if (synthOn)
     {
-        setParamValue (ids::synTune, (float) synthTune (sk));
+        setParamValue (ids::synTune, (float) juce::jlimit (-24, 24, synthTune (sk) + globalTune (synthChannel)));
         const float waveform = sk.f ("SynthWaveform", 0.5f);
         setParamValue (ids::synWave, stacker::clamp01 (waveform));
         // ESTIMATE: the click belongs to the oscillator and is off with it.
@@ -572,8 +584,23 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     }
 
     //--- Scatter: fixed time position per layer inside the time range -> layer offsets.
-    // 'ScatterSwitch' is 0 in all factory presets, also in those with positions; it is not a gate.
+    // VERIFIED (ERGEBNIS-OFFEN-66, SB1, SB2, SB12, SB13): 'ScatterSwitch' has no effect on the offsets.
+    // With 'ScatterTimeBPMSwitch' the offset is position x range in beats ('ScatterDivision'); 'ScatterTimeRange',
+    // 'ScatterGrid' and 'ScatterSnap' have no effect then (SB2 to SB11).
     {
+        const bool sync = sk.on ("ScatterTimeBPMSwitch");
+        const float division = sk.f ("ScatterDivision", 0.5f);
+        const double rangeBeats = stacker::scatterSyncRangeBeats (division);
+        setParamValue (ids::scSync, sync ? 1.0f : 0.0f);
+        for (int ch = 0; ch < numChannels; ++ch)
+            setParamValue (ch == synthChannel ? ids::synOffsetBeats : layerId (ch, ids::offsetBeats),
+                           (float) (stacker::clamp01 (sk.f ("ScatterPos" + idx (ch))) * rangeBeats));
+        bool positions = false;
+        for (int ch = 0; ch < numChannels; ++ch)
+            positions = positions || (sounds[(size_t) ch] && sk.f ("ScatterPos" + idx (ch)) > 0.0f);
+        const bool measured = std::abs (division - 0.025f) < 0.002f || std::abs (division - 0.5f) < 0.002f || std::abs (division - 1.0f) < 0.002f;
+        if (sync && positions && ! measured)
+            notes.add (ImportNote::general, Kind::approximated, "Scatter: the range of this tempo sync division is estimated");
         constexpr float maxOffsetMs = 100.0f;      // end of the offset control
         const float rangeMs = stacker::scatterRangeMs (sk.f ("ScatterTimeRange", 0.378664f));
         bool limited = false;
@@ -585,8 +612,6 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
         }
         if (limited && ! sk.on ("ScatterTimeBPMSwitch"))
             notes.add (ImportNote::general, Kind::approximated, "Scatter: offsets above 100 ms are limited");
-        if (sk.on ("ScatterTimeBPMSwitch"))
-            notes.add (ImportNote::general, Kind::notConverted, "Scatter: tempo sync is not converted; positions are read as time");
     }
 
     //--- Sends: delay (A, return channel 5) and impulse (B, return channel 6)
@@ -622,6 +647,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     setParamValue (ids::pDelayFree, (float) stacker::delayFreeMs (delayTime));
     setParamValue (ids::pDelayTone, stacker::frequencyHz (sk.f ("DelayLowPass", 1.0f)));
     // VERIFIED (ERGEBNIS-OFFEN-66): the modulation of the delay time; Triplet and Dotted have no effect.
+    setParamValue (ids::pDelayShape, stacker::clamp01 (sk.f ("DelayShape", 0.5f)));
     setParamValue (ids::pDelayModDepth, stacker::clamp01 (sk.f ("DelayModDepth")));
     setParamValue (ids::pDelayModRate, stacker::clamp01 (sk.f ("DelayModRate")));
     // VERIFIED (ERGEBNIS-OFFEN-64): the return is send x file at the level of fader 6.
