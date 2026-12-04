@@ -386,6 +386,11 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
         }
         countWasRunning = countMode;
         countWasModulated = countModulated;
+        // VERIFIED (ERGEBNIS-OFFEN-66, DH2 to DH6): DelayShape is a level ramp over the echoes of the count mode.
+        std::array<float, (size_t) maxDelayEchoes + 1> shapeGain {};
+        if (countMode)
+            for (int k = 1; k <= echoes; ++k)
+                shapeGain[(size_t) k] = stacker::delayShapeFactor (s.delayShape, k, echoes);
 
         if (useDelay && ! countMode)
             delayLineSilent = false;
@@ -509,6 +514,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
                         }
                         prevL = eL;
                         prevR = eR;
+                        eL *= shapeGain[(size_t) k];
+                        eR *= shapeGain[(size_t) k];
                         if ((k & 1) != 0)
                             eL *= 1.0f - s.delayWidth;
                         else
@@ -598,6 +605,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
                             eL = sl;
                             eR = sr;
                         }
+                        eL *= shapeGain[(size_t) k];
+                        eR *= shapeGain[(size_t) k];
                         // VERIFIED (ERGEBNIS-OFFEN-49): only the quiet side gets quieter, 1 - w; the first echo is
                         // quiet on the left, then the sides alternate.
                         if ((k & 1) != 0)

@@ -115,6 +115,24 @@ void ControlSection::addToggle (const juce::String& paramId, const juce::String&
     add (new ToggleCell (processor.apvts, paramId, name, colour, unit), paramId);
 }
 
+Knob& ControlSection::addOverlayKnob (const juce::String& paramId, const juce::String& name, int cell, juce::Colour knobColour)
+{
+    auto* knob = new Knob (processor.apvts, paramId, name, knobColour, true, textColour);
+    knob->setUnit (unit);
+    knob->setComponentID (controlId (paramId));
+    knob->getProperties().set ("dsOverlay", true);
+    addChildComponent (overlays.add (knob));
+    overlayCells.push_back (cell);
+    return *knob;
+}
+
+void ControlSection::placeOverlays()
+{
+    for (int i = 0; i < overlays.size(); ++i)
+        if (juce::isPositiveAndBelow (overlayCells[(size_t) i], controls.size()))
+            overlays[i]->setBounds (controls[overlayCells[(size_t) i]]->getBounds());
+}
+
 juce::Rectangle<int> ControlSection::getHeaderArea() const
 {
     return getLocalBounds().withTrimmedTop (titleHeight).withHeight (headerHeight).reduced (10, 0);
@@ -149,6 +167,7 @@ void ControlSection::resized()
     const int y0 = area.getY() + (area.getHeight() - rows * h) / 2;
     for (int i = 0; i < controls.size(); ++i)
         controls[i]->setBounds (area.getX() + (i % columns) * w, y0 + (i / columns) * h, w, h);
+    placeOverlays();
 }
 
 //==============================================================================
@@ -176,6 +195,7 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     // Sends to the delay and the room of MASTER (Stacker: send A and B of the mixer)
     tuning.addKnob (channelId (ch, ids::sendDelay), "Delay Send");
     tuning.addKnob (channelId (ch, ids::sendRoom), "Room Send");
+    tuning.addToggle (layerId (ch, ids::normalise), "Normalise");
 
     stereo.addChoice (layerId (ch, ids::stereoMode), "Mode", stereoModeNames());
     stereo.addToggle (layerId (ch, ids::phaseLeft), "Phase L");
@@ -437,6 +457,8 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
     delayFree = &space.addKnob (ids::pDelayFree, "Time Free");
     space.addChoice (ids::pDelayMode, "Mode", delayModeNames());
     delayFb = &space.addKnob (ids::pDelayFb, "Feedback");
+    delayShape = &space.addOverlayKnob (ids::pDelayShape, "Shape", 4, masterColour);
+    delayShape->setTooltip ("Count mode: the level of the echoes falls (left) or rises (right); middle: all at full level");
     delayEchoes = &space.addKnob (ids::pDelayEchoes, "Echoes");
     space.addKnob (ids::pDelayWidth, "Width");
     space.addKnob (ids::pDelayTone, "Tone");
@@ -476,7 +498,9 @@ MasterPage::MasterPage (DrumStaplerProcessor& p)
         modeWatcher = std::make_unique<juce::ParameterAttachment> (*modeParam, [this] (float value)
         {
             const bool count = (int) std::lround (value) == 1;
-            delayFb->setAvailable (! count, "Count mode: every echo has the full level");
+            // Count: SHAPE takes the place of FEEDBACK.
+            delayFb->setVisible (! count);
+            delayShape->setVisible (count);
             delayEchoes->setAvailable (count, "Fade mode: the feedback sets how the echos fade");
         });
         modeWatcher->sendInitialUpdate();
@@ -561,7 +585,7 @@ void MasterPage::resized()
     {
         juce::Array<juce::Component*> cells;
         for (auto* c : space.getChildren())
-            if (c->getComponentID().startsWith ("ctl-"))
+            if (c->getComponentID().startsWith ("ctl-") && ! c->getProperties().contains ("dsOverlay"))
                 cells.add (c);
         const auto isMenu = [] (const juce::Component* c)
         {
@@ -583,6 +607,8 @@ void MasterPage::resized()
             }
         }
     }
+
+    space.placeOverlays();
 
     // IMPULSE RESPONSE: the two menus get 1.5 columns as well.
     {
@@ -686,13 +712,36 @@ void ReturnsPage::resized()
 
 //==============================================================================
 ScatterPage::ScatterPage (DrumStaplerProcessor& p)
-    : offsets (p, "SCATTER", textColour, 4),
+    : offsets (p, "SCATTER", textColour, 5),
       humanize (p, "HUMANIZE", masterColour, 4)
 {
     for (int ch = 0; ch < numChannels; ++ch)
     {
         const auto id = ch == synthChannel ? ids::synOffset : layerId (ch, ids::offset);
         offsets.addKnob (id, channelShortName (ch), channelColour (ch)).setTooltip (channelShortName (ch) + ": fixed start offset of this channel");
+    }
+    // SYNC: the offsets in beats of the host tempo, as Scatter with tempo sync in Stacker. Its knobs take the cells.
+    offsets.addToggle (ids::scSync, "Sync");
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        const auto id = ch == synthChannel ? ids::synOffsetBeats : layerId (ch, ids::offsetBeats);
+        syncKnobs.add (&offsets.addOverlayKnob (id, channelShortName (ch), ch, channelColour (ch)));
+        syncKnobs.getLast()->setTooltip (channelShortName (ch) + ": fixed start offset in beats of the host tempo");
+    }
+    if (auto* syncParam = p.apvts.getParameter (ids::scSync))
+    {
+        syncWatcher = std::make_unique<juce::ParameterAttachment> (*syncParam, [this] (float value)
+        {
+            const bool sync = value > 0.5f;
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                const auto id = ch == synthChannel ? ids::synOffset : layerId (ch, ids::offset);
+                if (auto* msKnob = offsets.findChildWithID ("ctl-" + id))
+                    msKnob->setVisible (! sync);
+                syncKnobs[ch]->setVisible (sync);
+            }
+        });
+        syncWatcher->sendInitialUpdate();
     }
 
     // Spread can also give an ordered pattern, so the text must not say that everything is random.

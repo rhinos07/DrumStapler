@@ -28,6 +28,9 @@ SampleDataPtr loadSampleFile (juce::AudioFormatManager& formats, const juce::Fil
     data->buffer.setSize (channels, frames);
     reader->read (&data->buffer, 0, frames, 0, true, channels > 1);
 
+    for (int ch = 0; ch < channels; ++ch)
+        data->peak = juce::jmax (data->peak, data->buffer.getMagnitude (ch, 0, frames));
+
     // Peaks for the waveform display
     constexpr int numBins = 256;
     data->peaks.assign (numBins, 0.0f);

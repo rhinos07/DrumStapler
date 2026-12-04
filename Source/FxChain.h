@@ -38,6 +38,7 @@ struct FxSettings
     int delayEchoes = 0;                // 0 = echoes fade with the feedback; 1 to 20 = this many echoes at full level
     float delayFeedback = 0.3f, delayTone = 6000.0f, delayMix = 0.0f;
     float delayWidth = 0.0f;            // 0 = echos in the middle, 1 = each echo on one side only
+    float delayShape = 0.5f;            // echo count mode: level ramp over the echoes (stacker::delayShapeFactor)
     float delayModHub = 0.0f;           // modulation of the delay time: peak to peak in seconds (0 = off)
     float delayModRateHz = 0.01f;       // its rate
     float duck = 0.5f, duckReleaseMs = 150.0f;

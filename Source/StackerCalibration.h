@@ -15,6 +15,30 @@ inline float clamp01 (float x) { return std::clamp (x, 0.0f, 1.0f); }
 
 // VERIFIED. Total length of an amp or pitch envelope: 50 ms .. 10 s.
 // Matches the display for four values within 1.5 %; the default 0.358801 gives 500.0 ms.
+// 'GlobalLength': the factor on all times of the amp envelopes (samples and synth), 0.1 at 0, 1 at 0.5, 10 at 1,
+// linear in each half. VERIFIED (ERGEBNIS-OFFEN-66, GL1 to GL6, GL10).
+inline double globalLengthFactor (float x)
+{
+    const double v = (double) clamp01 (x);
+    return v <= 0.5 ? 0.1 + 0.9 * 2.0 * v : 1.0 + 9.0 * (2.0 * v - 1.0);
+}
+
+// 'GlobalTune': whole semitones, 24 (x - 0.5). VERIFIED (GN1 to GN10: +12, -12, +6; 0.483 and 0.505 give 0).
+// ESTIMATE: rounded to the nearest (rounding and truncation towards 0 differ only outside 0.479 to 0.521).
+inline int globalTuneSemitones (float x) { return (int) std::lround (24.0 * ((double) clamp01 (x) - 0.5)); }
+
+// Scatter with tempo sync: the range in beats from 'ScatterDivision'. VERIFIED (SB2 to SB8): 0.025 -> 0.5 beats,
+// 0.5 -> 2, 1 -> 4. ESTIMATE: linear between these points (the other values are not measured).
+inline double scatterSyncRangeBeats (float division)
+{
+    const double d = (double) clamp01 (division);
+    if (d <= 0.025)
+        return 0.5;
+    if (d <= 0.5)
+        return 0.5 + (d - 0.025) / (0.5 - 0.025) * 1.5;
+    return 2.0 + (d - 0.5) / 0.5 * 2.0;
+}
+
 inline float envelopeMs (float x)
 {
     constexpr float k = 4.5f;
@@ -414,6 +438,17 @@ inline double delayModRateHz (float rate) { return 0.01 + 9.99 * std::expm1 (3.0
 inline double delayModHubSeconds (float depth, bool echoCountMode)
 {
     return (echoCountMode ? 0.025 : 0.0625) * (double) clamp01 (depth);
+}
+
+// 'DelayShape' in 'DelayMode' 1: a linear level ramp over the N echoes. VERIFIED (ERGEBNIS-OFFEN-66, DH1 to DH6,
+// each echo within 0.01 dB): echo k of N has 1 - c k / N (shape < 0.5, falling) or 1 - c (1 - k / N) (shape > 0.5,
+// rising), c = (e^(-4 u) - 1) / (e^-4 - 1) with u = |2 shape - 1|. Shape 0.5: all echoes at the full level.
+inline float delayShapeFactor (float shape, int k, int n)
+{
+    const double u = std::abs (2.0 * (double) clamp01 (shape) - 1.0);
+    const double c = std::expm1 (-4.0 * u) / std::expm1 (-4.0);
+    const double x = (double) k / (double) std::max (1, n);
+    return (float) (shape < 0.5f ? 1.0 - c * x : 1.0 - c * (1.0 - x));
 }
 
 // Names of the steps as note values (T = triplet; 1/1 = one bar of 4 beats).

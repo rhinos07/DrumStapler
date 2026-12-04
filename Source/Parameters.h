@@ -85,6 +85,8 @@ namespace ids
     inline const juce::String fine      { "fine" };
     inline const juce::String start     { "start" };
     inline const juce::String offset    { "offset" };
+    inline const juce::String offsetBeats { "offbeats" };   // offset with Scatter Sync, in beats of the host tempo
+    inline const juce::String normalise { "normalise" };      // the peak of the whole file to 0 dBFS
     inline const juce::String attack    { "attack" };
     inline const juce::String hold      { "hold" };
     inline const juce::String decay     { "decay" };
@@ -123,9 +125,11 @@ namespace ids
     inline const juce::String synDrive      { "S_drive" };
     inline const juce::String synVelSens    { "S_vel" };
     inline const juce::String synOffset     { "S_offset" };
+    inline const juce::String synOffsetBeats { "S_offbeats" };
 
     // Scatter (random time, level and pitch displacement per layer and hit)
     inline const juce::String scTime  { "SC_time" };
+    inline const juce::String scSync  { "SC_sync" };        // the fixed offsets in beats of the host tempo
     inline const juce::String scGain  { "SC_gain" };
     inline const juce::String scPitch { "SC_pitch" };
     inline const juce::String scSpread{ "SC_spread" };
@@ -152,6 +156,7 @@ namespace ids
     inline const juce::String pDelayMode { "P_dmode" };     // Fade (echoes fade with the feedback) / Count (N echoes at full level)
     inline const juce::String pDelayEchoes { "P_dechoes" }; // 1 to 20, for Count
     inline const juce::String pDelayWidth { "P_dwidth" };
+    inline const juce::String pDelayShape { "P_dshape" };        // Count mode: level ramp over the echoes (0.5 = flat)
     inline const juce::String pDelayModDepth { "P_dmoddepth" };   // the control position of Stacker
     inline const juce::String pDelayModRate { "P_dmodrate" };     // the control position of Stacker, shown in Hz
     inline const juce::String pDelayTone { "P_dtone" };

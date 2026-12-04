@@ -455,48 +455,26 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
     // Filter slope, normalise, Clip Filter option
     // The slope is converted since B7: no note any more.
     expect ({ { "FilterBandSwitch2", "1" }, { "FilterBandSlope2", "0.6667" } }, "Layer 2", "filter slope", false, "slope 0.6667");
-    expect ({ { "SampleNormalize2", "1" } }, "Layer 2", "normalise", true, "on");
-    expect ({ { "SampleNormalize2", "0" } }, "Layer 2", "normalise", false, "off");
-    expect ({ { "SampleNormalize2", "1" }, { "MixerMute2", "1" } }, "Layer 2", "normalise", false, "layer muted");
-    expect ({ { "DistSwitch2", "1" }, { "DistOption2", "1" } }, "Layer 2", "Clip Filter option", true, "on");
-    expect ({ { "DistSwitch2", "0" }, { "DistOption2", "1" } }, "Layer 2", "Clip Filter option", false, "Clip Filter off");
-
-    // Global controls
+    // ERGEBNIS-OFFEN-66: Normalise, Global Length and Global Tune are converted, the Clip Filter option has no effect.
+    expect ({ { "SampleNormalize2", "1" } }, "Layer 2", "normalise", false, "converted");
+    expect ({ { "DistSwitch2", "1" }, { "DistOption2", "1" } }, "Layer 2", "Clip Filter option", false, "no effect");
     for (const auto& [name, item] : Attributes { { "GlobalLength", "length" }, { "GlobalTune", "tune" } })
-    {
-        expect ({ { name, "0.45" } }, "Global", item, true, "0.45");
-        expect ({ { name, "0.501" } }, "Global", item, false, "neutral");
-        expect ({ { name, "0.45" }, { name + "2", "0" }, { name + "4", "0" } }, "Global", item, false, "off for all sounding channels");
-        expect ({ { name, "0.45" }, { name + "Amount2", "0" }, { name + "Amount4", "0" } }, "Global", item, false, "amount 0 for all sounding channels");
-        expect ({ { name, "0.45" }, { name + "2", "0" } }, "Global", item, true, "still on for the synth");
-    }
+        expect ({ { name, "0.45" } }, "Global", item, false, "converted");
     // Global Width is added to the width of each layer since the stereo tools: no note any more.
     expect ({ { "GlobalWidth", "0.45" }, { "WidthSwitch2", "1" } }, "Global", "width", false, "converted");
 
     // Delay, impulse and sends
     const Attributes delay { { "MixerSendA2", "0.3" }, { "MixerSendA4", "0.3" } };
     const Attributes impulse { { "MixerSendB2", "0.3" }, { "MixerSendB4", "0.3" } };
-    // Time, Sync, Length (feedback), Width and the modulation are converted since the delay packages: the shape of
-    // the echo count mode marks a sounding delay.
-    const auto wide = with (delay, { { "DelayMode", "1" } });
-    expect (wide, "Delay", "shape", true, "delay sounds");
-    expect ({ { "DelayMode", "1" } }, "Delay", "shape", false, "no send");
-    expect (with (wide, { { "MixerMute5", "1" } }), "Delay", "shape", false, "return muted");
-    expect (with (wide, { { "MixerFader5", "0" } }), "Delay", "shape", false, "return fader down");
-    expect ({ { "MixerSendA1", "0.3" }, { "DelayMode", "1" } }, "Delay", "shape", false, "send only from an empty layer");
-    // ERGEBNIS-OFFEN-66: the modulation is converted, Triplet and Dotted have no effect.
+    // Time, Sync, Length (feedback), Width, the modulation and the shape are converted (ERGEBNIS-OFFEN-66); Triplet
+    // and Dotted have no effect. The delay has no notes any more.
+    expect (with (delay, { { "DelayMode", "1" }, { "DelayShape", "0.2" } }), "Delay", "shape", false, "shape is converted");
     expect (with (delay, { { "DelayModDepth", "0.5" }, { "DelayModRate", "0.3" } }), "Delay", "modulation", false, "modulation is converted");
     expect (with (delay, { { "DelayTriplet", "0" }, { "DelayDotted", "0" } }), "Delay", "triplet", false, "Triplet and Dotted have no effect");
     expect (with (delay, { { "DelayWidth", "0.5" } }), "Delay", "width", false, "Width is converted");
     expect (with (delay, { { "DelaySync", "0" } }), "Delay", "time", false, "Sync off is converted");
     expect (with (delay, { { "DelayLength", "0.9" } }), "Delay", "length", false, "Length is converted");
     expect (with (delay, { { "DelaySync", "0" }, { "DelayTriplet", "0" } }), "Delay", "triplet", false, "Triplet without Sync");
-    for (const auto& [attribute, value, item] : std::vector<std::array<juce::String, 3>> {
-             { "DelayMode", "1", "shape" } })
-    {
-        expect (with (delay, { { attribute, value } }), "Delay", item, true, attribute + " = " + value);
-        expect (delay, "Delay", item, false, attribute + " neutral");
-    }
     // High pass, tune, start and end are converted (ERGEBNIS-OFFEN-64), the sends per channel too (RT30 to RT32).
     for (const auto& [attribute, value, item] : std::vector<std::array<juce::String, 3>> {
              { "ReverbHiPass", "1", "high pass" }, { "ReverbTune", "1", "tune" },
@@ -519,9 +497,7 @@ void testImportNotes (const juce::File& outDir, const juce::File& stackerFolder,
                               { "FilterBandSwitch2", "1" }, { "DistSwitch2", "1" } });
     const Attributes unread { { "AmpEnv2Skew", "0.3" }, { "AmpEnv4Skew", "0.3" },
                               { "PitchEnv2Skew", "0.3" }, { "PitchEnv4Skew", "0.3" },
-                              { "SampleNormalize2", "1" }, { "DistOption2", "1" }, { "GlobalLength", "0.4" }, { "GlobalTune", "0.4" },
-                              { "DelayShape", "0.9" },
-                              { "DelayTriplet", "0" },
+                              { "DistOption2", "1" }, { "DelayTriplet", "0" },
                               { "DelayDotted", "0" }, { "ReverbReverse", "1" }, { "ReverbWidth", "0.2" } };
     juce::MemoryBlock stateWithout, stateWith;
     const bool loadedWithout = load (base);
@@ -1578,7 +1554,7 @@ void testChannelPages (const juce::File& outDir, const juce::File& sample, const
             return sorted ({ "S_on", "S_wavepos", "S_osc", "S_drive", "S_click", "S_noise", "S_ndecay", "S_nmode", "S_ntone",
                              "S_nres", "S_ncolour", "S_nwidth", "S_pan", "S_tune", "S_keytrack", "S_vel", "S_senda", "S_sendb" });
         juce::StringArray list;
-        for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine", "senda", "sendb",
+        for (const auto* name : { "start", "reverse", "keytrack", "vel", "pan", "tune", "fine", "senda", "sendb", "normalise",
                                   "ston", "stmode", "phl", "phr", "won", "width", "monof", "sdelay" })
             list.add ("L" + juce::String (ch + 1) + "_" + name);
         return sorted (list);
@@ -3381,8 +3357,9 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
     skFile.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
 <Stacker SampleLayerPath1="C:\Nowhere\Missing Kick 01.wav" MixerFader1="0.76" SampleLoopMode1="1"
   SynthActive="1" AmpEnv4EndPoint="0" MixerFader4="0.76" AmpEnv4Switch="0" GlobalGate="1"
-  MixerSendA4="0.5" MixerFader5="0.76" DelayMode="1"
-  MixerSendB4="0.4" MixerFader6="0.76" ReverbReverse="1" GlobalLength="0.4" ReverbImpulsePath="C:\Nowhere\Missing IR.wav"/>
+  MixerSendA4="0.5" MixerFader5="0.76" EQSwitch5="1" EQFrequency15="1" EQGain15="0.8"
+  ScatterTimeBPMSwitch="1" ScatterDivision="0.3" ScatterPos4="0.2"
+  MixerSendB4="0.4" MixerFader6="0.76" ReverbReverse="1" ReverbImpulsePath="C:\Nowhere\Missing IR.wav"/>
 )");
     const auto emptySk = folder.getChildFile ("Nothing.sk");
     emptySk.replaceWithText (R"(<?xml version="1.0" encoding="UTF-8"?>
@@ -3406,7 +3383,8 @@ void testScopeMenusStatus (const juce::File& outDir, const juce::File& sample, c
         auto expectedKind = [] (const juce::String& t)
         {
             if (t.contains ("not found")) return Kind::missingFile;
-            if (t.contains ("approximated") || t.contains ("read as semitones")) return Kind::approximated;
+            if (t.contains ("approximated") || t.contains ("read as semitones") || t.contains ("is limited") || t.contains ("is estimated"))
+                return Kind::approximated;
             return Kind::notConverted;
         };
         juce::StringArray wrong, seenKinds, seenChannels;
@@ -4783,6 +4761,228 @@ void testDelayModulation()
                    && rate->getText (1.0f, 20) == "10.0 Hz",
                "delay modulation: the import reads depth and rate without a note; the rate shows " + (rate != nullptr ? rate->getText (0.5f, 20) : juce::String()));
         sk.deleteFile();
+    }
+}
+
+// Small rest of the import (ERGEBNIS-OFFEN-66): DelayShape in the count mode, Global Length, Global Tune, Normalise
+// and Scatter with tempo sync. The measured values are written here again on purpose.
+void testImportRest (const juce::File& outDir, const juce::File& sample)
+{
+    std::cout << "\n--- Import rest: shape, global length and tune, normalise, scatter sync ---\n";
+    namespace sc = stacker;
+    using View = EditorViewState;
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+
+    //--- The formulas
+    {
+        const bool middle = sc::delayShapeFactor (0.5f, 1, 12) == 1.0f && sc::delayShapeFactor (0.5f, 12, 12) == 1.0f;
+        const bool ends = std::abs (sc::delayShapeFactor (0.0f, 12, 12)) < 1e-6f && std::abs (sc::delayShapeFactor (1.0f, 1, 12) - 1.0f / 12.0f) < 1e-6f
+                          && sc::delayShapeFactor (0.0f, 1, 12) > 0.9f && std::abs (sc::delayShapeFactor (1.0f, 12, 12) - 1.0f) < 1e-6f;
+        const double c25 = (1.0 - sc::delayShapeFactor (0.25f, 12, 12));
+        const double c723 = (1.0 - sc::delayShapeFactor (0.723f, 0, 12));
+        check (middle && ends && std::abs (c25 - 0.881) < 0.002 && std::abs (c723 - 0.847) < 0.002,
+               "delay shape: 0.5 keeps all echoes, 0 ends at 0, 1 starts at 1/N; c (0.25) = " + juce::String (c25, 3) + ", c (0.723) = " + juce::String (c723, 3));
+        check (std::abs (sc::globalLengthFactor (0.0f) - 0.1) < 1e-6 && std::abs (sc::globalLengthFactor (0.25f) - 0.55) < 1e-6
+                   && std::abs (sc::globalLengthFactor (0.44f) - 0.892) < 1e-6 && std::abs (sc::globalLengthFactor (0.5f) - 1.0) < 1e-6
+                   && std::abs (sc::globalLengthFactor (0.75f) - 5.5) < 1e-6 && std::abs (sc::globalLengthFactor (1.0f) - 10.0) < 1e-6,
+               "global length: factor 0.1 / 0.55 / 0.892 / 1 / 5.5 / 10 at 0 / 0.25 / 0.44 / 0.5 / 0.75 / 1");
+        check (sc::globalTuneSemitones (1.0f) == 12 && sc::globalTuneSemitones (0.0f) == -12 && sc::globalTuneSemitones (0.75f) == 6
+                   && sc::globalTuneSemitones (0.483f) == 0 && sc::globalTuneSemitones (0.505f) == 0,
+               "global tune: +12 / -12 / +6 semitones, 0.483 and 0.505 give 0");
+        check (std::abs (sc::scatterSyncRangeBeats (0.025f) - 0.5) < 1e-6 && std::abs (sc::scatterSyncRangeBeats (0.5f) - 2.0) < 1e-6
+                   && std::abs (sc::scatterSyncRangeBeats (1.0f) - 4.0) < 1e-6 && std::abs (sc::scatterSyncRangeBeats (0.0f) - 0.5) < 1e-6,
+               "scatter sync: range 0.5 / 2 / 4 beats at division 0.025 / 0.5 / 1");
+    }
+
+    //--- DelayShape in the count mode: the level of each echo, in the kernel path and in the modulated path
+    for (const bool modulated : { false, true })
+    {
+        ds::FxChain chain;
+        chain.prepare (48000.0, 512);
+        chain.ensureEchoHistory();
+        ds::FxSettings s;
+        s.delaySeconds = 0.01;
+        s.delayEchoes = 4;
+        s.delayMix = 1.0f;
+        s.delayTone = 20000.0f;
+        s.delayWidth = 0.0f;
+        s.duck = 0.0f;
+        s.delayShape = 0.25f;
+        s.delayModHub = modulated ? 0.00005f : 0.0f;
+        s.delayModRateHz = 0.01f;
+        juce::AudioBuffer<float> lead (2, 4800);
+        lead.clear();
+        processWithSends (chain, lead, lead.getNumSamples(), s);
+        juce::AudioBuffer<float> b (2, 3000);
+        b.clear();
+        b.setSample (0, 0, 1.0f);
+        b.setSample (1, 0, 1.0f);
+        processWithSends (chain, b, b.getNumSamples(), s);
+        bool ok = true;
+        juce::String got;
+        for (int k = 1; k <= 5; ++k)
+        {
+            double sum = 0.0;
+            for (int i = 480 * k - 12; i <= 480 * k + 12; ++i)
+                sum += b.getSample (0, i);
+            const double want = k > 4 ? 0.0 : (double) sc::delayShapeFactor (0.25f, k, 4);
+            ok = ok && std::abs (sum - want) < (modulated ? 0.01 : 1e-5);
+            got << juce::String (sum, 3) << " ";
+        }
+        check (ok, juce::String ("delay shape, count mode") + (modulated ? " with modulation" : "") + ": echo levels 1 - c k / N (" + got.trim() + ")");
+    }
+
+    //--- Import
+    const auto folder = outDir.getChildFile ("importrest");
+    folder.createDirectory();
+    auto import = [&] (DrumStaplerProcessor& p, const juce::String& attributes, std::vector<ds::ImportNote>* notesOut = nullptr)
+    {
+        const auto file = folder.getChildFile ("rest.sk");
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SynthActive=\"1\" MixerFader4=\"0.76\" " + attributes + "/>\n");
+        std::vector<ds::ImportNote> notes;
+        const bool ok = p.importStackerPreset (file, notes);
+        if (notesOut != nullptr)
+            *notesOut = notes;
+        return ok;
+    };
+    auto value = [] (DrumStaplerProcessor& p, const juce::String& id) { return p.apvts.getRawParameterValue (id)->load(); };
+    {
+        DrumStaplerProcessor a, b, off;
+        const juce::String amp = "AmpEnv4Switch=\"1\" ";
+        const bool ok = import (a, amp) && import (b, amp + "GlobalLength=\"0.25\"") && import (off, amp + "GlobalLength=\"0.25\" GlobalLength4=\"0\"");
+        const auto la = a.getEnvelopes().amp[synthChannel], lb = b.getEnvelopes().amp[synthChannel], lo = off.getEnvelopes().amp[synthChannel];
+        check (ok && la.usesShape() && std::abs (lb.lengthMs / la.lengthMs - 0.55f) < 1e-4f && lo.lengthMs == la.lengthMs,
+               "global length: the synth amp envelope " + juce::String (la.lengthMs, 1) + " ms -> " + juce::String (lb.lengthMs, 1)
+                   + " ms at 0.25; the channel switch off keeps it");
+    }
+    {
+        DrumStaplerProcessor up, down, offTune;
+        const bool ok = import (up, "GlobalTune=\"1\"") && import (down, "GlobalTune=\"0\"") && import (offTune, "GlobalTune=\"1\" GlobalTune4=\"0\"");
+        DrumStaplerProcessor plain;
+        import (plain, "");
+        const float base = value (plain, ids::synTune);
+        check (ok && value (up, ids::synTune) == base + 12.0f && value (down, ids::synTune) == base - 12.0f && value (offTune, ids::synTune) == base,
+               "global tune: the synth tune +12 / -12 semitones, the channel switch off keeps it");
+    }
+    {
+        DrumStaplerProcessor p;
+        std::vector<ds::ImportNote> notes;
+        const bool ok = import (p, "SampleNormalize1=\"1\" DelayShape=\"0.3\" DelayMode=\"1\" ScatterTimeBPMSwitch=\"1\" ScatterDivision=\"0.5\" "
+                                   "ScatterPos4=\"0.25\" ScatterPos1=\"0.5\"", &notes);
+        bool estimated = false;
+        for (const auto& n : notes)
+            estimated = estimated || n.text.contains ("is estimated");
+        check (ok && value (p, layerId (0, ids::normalise)) > 0.5f && value (p, layerId (1, ids::normalise)) < 0.5f
+                   && std::abs (value (p, ids::pDelayShape) - 0.3f) < 1e-6f && value (p, ids::scSync) > 0.5f
+                   && std::abs (value (p, ids::synOffsetBeats) - 0.5f) < 1e-5f && std::abs (value (p, layerId (0, ids::offsetBeats)) - 1.0f) < 1e-5f
+                   && ! estimated,
+               "import: normalise, delay shape, scatter sync with offsets in beats (division 0.5 = 2 beats) without a note");
+        DrumStaplerProcessor q;
+        import (q, "ScatterTimeBPMSwitch=\"1\" ScatterDivision=\"0.3\" ScatterPos4=\"0.25\"", &notes);
+        estimated = false;
+        for (const auto& n : notes)
+            estimated = estimated || (n.text.contains ("is estimated") && n.kind == ds::ImportNote::Kind::approximated);
+        check (estimated && std::abs (value (q, ids::synOffsetBeats) - 0.25f * (float) sc::scatterSyncRangeBeats (0.3f)) < 1e-5f,
+               "import: scatter sync with an unmeasured division gives an approximated note");
+    }
+
+    //--- Sound: Normalise brings the file peak to 1; the sync offset follows the tempo
+    auto quiet = [&]
+    {
+        const double sr = 44100.0;
+        juce::AudioBuffer<float> b (1, (int) sr / 2);
+        b.clear();
+        for (int i = 0; i < 200; ++i)
+            b.setSample (0, 100 + i, 0.25f * std::sin (juce::MathConstants<float>::twoPi * (float) i / 50.0f));
+        auto f = folder.getChildFile ("quiet.wav");
+        DrumStaplerProcessor::writeWavFile (b, sr, f);
+        return f;
+    }();
+    auto render = [&] (bool normalise, bool sync, double bpm)
+    {
+        const double sr = 44100.0;
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, 512);
+        p->loadSampleIntoLayer (0, quiet);
+        for (const int ch : { 1, 2 })
+            setParam (*p, channelId (ch, ids::mute), 1.0f);
+        setParam (*p, layerId (0, ids::normalise), normalise ? 1.0f : 0.0f);
+        setParam (*p, ids::scSync, sync ? 1.0f : 0.0f);
+        setParam (*p, layerId (0, ids::offsetBeats), 0.5f);
+        p->setTestBpm (bpm);
+        p->prepareToPlay (sr, 512);
+        return renderNotes (*p, sr, 512, 1.0, { 0.0 }, 127);
+    };
+    auto onset = [] (const juce::AudioBuffer<float>& b)
+    {
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            if (std::abs (b.getSample (0, i)) > 1e-4f)
+                return i;
+        return -1;
+    };
+    {
+        const auto plainBuf = render (false, false, 120.0), normBuf = render (true, false, 120.0);
+        const float ratio = normBuf.getMagnitude (0, 0, normBuf.getNumSamples()) / plainBuf.getMagnitude (0, 0, plainBuf.getNumSamples());
+        check (std::abs (ratio - 4.0f) < 0.01f, "normalise: a file with peak 0.25 plays " + juce::String (ratio, 3) + " times louder");
+        const int at120 = onset (render (false, true, 120.0)), at90 = onset (render (false, true, 90.0)), free = onset (plainBuf);
+        check (free >= 0 && std::abs ((at120 - free) - 11025) <= 2 && std::abs ((at90 - free) - 14700) <= 2,
+               "scatter sync: half a beat starts " + juce::String ((at120 - free) / 44.1, 1) + " ms later at 120 BPM, "
+                   + juce::String ((at90 - free) / 44.1, 1) + " ms at 90 BPM");
+    }
+
+    //--- Editor: SHAPE takes the place of FEEDBACK in the count mode; SYNC shows the knobs in beats
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, 44100.0, 512);
+        p->prepareToPlay (44100.0, 512);
+        p->loadSampleIntoLayer (0, sample);
+        std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+        auto& view = p->getEditorViewState();
+        auto refresh = [&] { p->sendChangeMessage(); p->dispatchPendingMessages(); };
+        auto shownIn = [&] (const juce::Component* c)
+        {
+            for (; c != nullptr && c != editor.get(); c = c->getParentComponent())
+                if (! c->isVisible())
+                    return false;
+            return c != nullptr;
+        };
+        auto visible = [&] (const juce::String& id) { return shownIn (findById (*editor, id)); };
+        auto bounds = [&] (const juce::String& id)
+        {
+            auto* c = findById (*editor, id);
+            return c == nullptr ? juce::Rectangle<int>() : editor->getLocalArea (c, c->getLocalBounds());
+        };
+        view = {};
+        clickWithMouse (*findById (*editor, "channel-" + ds::ui::channelShortName (View::master)), left);
+        clickButton (*editor, "tab-scatter");
+        refresh();
+        const bool fade = visible ("ctl-" + ids::pDelayFb) && ! visible ("ctl-" + ids::pDelayShape);
+        setParam (*p, ids::pDelayMode, 1.0f);
+        refresh();
+        const bool count = ! visible ("ctl-" + ids::pDelayFb) && visible ("ctl-" + ids::pDelayShape)
+                           && bounds ("ctl-" + ids::pDelayShape) == bounds ("ctl-" + ids::pDelayFb) && ! bounds ("ctl-" + ids::pDelayShape).isEmpty();
+        check (fade && count, "editor: SHAPE takes the place of FEEDBACK in the count mode");
+        setParam (*p, ids::pDelayMode, 0.0f);
+
+        view = {};
+        clickWithMouse (*findById (*editor, "channel-S1"), left);
+        clickButton (*editor, "tab-scatter");
+        refresh();
+        const bool msShown = visible ("ctl-" + layerId (0, ids::offset)) && ! visible ("ctl-" + layerId (0, ids::offsetBeats))
+                             && visible ("ctl-" + ids::scSync);
+        setParam (*p, ids::scSync, 1.0f);
+        refresh();
+        bool beatsShown = true;
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            const auto ms = ch == synthChannel ? ids::synOffset : layerId (ch, ids::offset);
+            const auto beats = ch == synthChannel ? ids::synOffsetBeats : layerId (ch, ids::offsetBeats);
+            beatsShown = beatsShown && ! visible ("ctl-" + ms) && visible ("ctl-" + beats) && bounds ("ctl-" + ms) == bounds ("ctl-" + beats);
+        }
+        check (msShown && beatsShown, "editor: SYNC swaps the 4 offsets in ms for the offsets in beats, in the same places");
+        setParam (*p, ids::scSync, 0.0f);
+        refresh();
+        check (writeScreenshot (*editor, outDir.getChildFile ("importrest_scatter.png")), "import rest screenshot");
     }
 }
 
@@ -6303,8 +6503,8 @@ void testDelayEchoCount (const juce::File& outDir)
         modelNote = modelNote || n.text.contains ("model");
     }
     check (loaded && (int) value (ids::pDelayMode) == 1 && (int) value (ids::pDelayEchoes) == 13 && std::abs (value (ids::pDelayMix) - 1.0f) < 1.0e-4f
-               && shapeNote && ! modelNote,
-           "delay count mode: import with 13 echoes at the full level; only the shape is a note");
+               && ! shapeNote && ! modelNote,
+           "delay count mode: import with 13 echoes at the full level, without notes");
 }
 
 // Mod Shift (ERGEBNIS-OFFEN-28, -31, -32): sidebands of the ring, single sideband shift, conversions, import.
@@ -8837,6 +9037,7 @@ int main (int argc, char* argv[])
     testFilterSlope();
     testDelay (outDir);
     testDelayModulation();
+    testImportRest (outDir, kick);
     testInsertOrder();
     testStereoTools (outDir);
     testFlanger (outDir);
