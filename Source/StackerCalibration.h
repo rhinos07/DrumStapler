@@ -403,6 +403,19 @@ inline float delayFeedback (float length)
 // then silence. VERIFIED (ERGEBNIS-OFFEN-46, -48, -49: 19 values).
 inline int delayEchoCount (float length) { return std::clamp (1 + (int) std::floor (19.0 * (double) clamp01 (length)), 1, 20); }
 
+// Delay modulation (ERGEBNIS-OFFEN-66): the delay of each pass is the set time + H / 2 (1 + sin (2 pi f t)), a sine
+// that runs freely from the start of the plugin, the same on both sides. VERIFIED (MD3 to MD8, MD14, MD15): the rate
+// is 0.01 Hz + 9.99 Hz (e^(3 r) - 1) / (e^3 - 1), also with Sync and at any tempo.
+inline double delayModRateHz (float rate) { return 0.01 + 9.99 * std::expm1 (3.0 * (double) clamp01 (rate)) / std::expm1 (3.0); }
+
+// Swing H (peak to peak) in seconds. VERIFIED (MD9 to MD13): 25 ms x depth in 'DelayMode' 1, independent of the
+// time. VERIFIED (MD19, MD20): 62.5 ms x depth in 'DelayMode' 0; ESTIMATE: only the mode sets it (measured at Length
+// 0.25 and 0.475).
+inline double delayModHubSeconds (float depth, bool echoCountMode)
+{
+    return (echoCountMode ? 0.025 : 0.0625) * (double) clamp01 (depth);
+}
+
 // Names of the steps as note values (T = triplet; 1/1 = one bar of 4 beats).
 inline const char* noiseDivisionName (int step)
 {

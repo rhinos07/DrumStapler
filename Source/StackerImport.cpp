@@ -226,11 +226,6 @@ namespace
             juce::StringArray items;
             if (sk.on ("DelayMode"))
                 items.add ("shape");                    // not measured in the echo count mode
-            if (differs (sk.f ("DelayModDepth"), 0.0f))
-                items.add ("modulation");
-            // Measured only with Triplet and Dotted on; with Sync off they do not matter.
-            if (sk.f ("DelaySync", 1.0f) > 0.5f && (differs (sk.f ("DelayTriplet", 1.0f), 1.0f) || differs (sk.f ("DelayDotted", 1.0f), 1.0f)))
-                items.add ("triplet and dotted switches");
             addNote (ImportNote::delay, "Delay", items);
         }
 
@@ -626,6 +621,9 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     setParamValue (ids::pDelaySync, (float) stacker::delaySyncStep (delayTime));
     setParamValue (ids::pDelayFree, (float) stacker::delayFreeMs (delayTime));
     setParamValue (ids::pDelayTone, stacker::frequencyHz (sk.f ("DelayLowPass", 1.0f)));
+    // VERIFIED (ERGEBNIS-OFFEN-66): the modulation of the delay time; Triplet and Dotted have no effect.
+    setParamValue (ids::pDelayModDepth, stacker::clamp01 (sk.f ("DelayModDepth")));
+    setParamValue (ids::pDelayModRate, stacker::clamp01 (sk.f ("DelayModRate")));
     // VERIFIED (ERGEBNIS-OFFEN-64): the return is send x file at the level of fader 6.
     setParamValue (ids::pRoomMix, juce::jlimit (0.0f, 1.0f, returnB));
     setParamValue (ids::pRoomHiPass, (float) stacker::impulseStep (sk.f ("ReverbHiPass", 0.5f)));

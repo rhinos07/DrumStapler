@@ -38,6 +38,8 @@ struct FxSettings
     int delayEchoes = 0;                // 0 = echoes fade with the feedback; 1 to 20 = this many echoes at full level
     float delayFeedback = 0.3f, delayTone = 6000.0f, delayMix = 0.0f;
     float delayWidth = 0.0f;            // 0 = echos in the middle, 1 = each echo on one side only
+    float delayModHub = 0.0f;           // modulation of the delay time: peak to peak in seconds (0 = off)
+    float delayModRateHz = 0.01f;       // its rate
     float duck = 0.5f, duckReleaseMs = 150.0f;
     float roomSize = 0.3f, roomDamp = 0.5f, roomMix = 0.0f;
     int impulseHighPass = 0;            // 0 = off, 1 = 252 Hz, 2 = 813 Hz (stacker::impulseHighPassHz)
@@ -82,6 +84,8 @@ public:
     // note values.
     static constexpr double maxDelaySeconds = 4.0;
     static constexpr int maxDelayEchoes = 20;
+    // The largest swing of the delay modulation (fade mode, depth 1: 62.5 ms, ERGEBNIS-OFFEN-66).
+    static constexpr double maxDelayModSeconds = 0.0625;
 
     void prepare (double sampleRate, int maxBlockSize);
     void reset();
@@ -154,6 +158,11 @@ private:
 
     bool delayLineSilent = true;
 
+    // Delay modulation (VERIFIED, ERGEBNIS-OFFEN-66): a sine that runs freely from prepare(), phase 0 rising; the
+    // delay of each pass is the set time + hub / 2 (1 + sin).
+    double delayModPhase = 0.0;                     // in periods, 0..1
+    juce::SmoothedValue<float> delayModHubSmoothed;
+
     // Echo count mode: the input history (left, right) and a low pass cascade per echo (echo k passes the tone
     // filter k times, as it would with feedback).
     struct EchoHistory
@@ -173,7 +182,17 @@ private:
     std::array<float, (size_t) (maxDelayEchoes * (3 * maxDelayEchoes + 5) / 2)> countKernels {};   // countKernelStart (21)
     std::array<std::pair<int, int>, (size_t) maxDelayEchoes + 1> countKernelRange {};   // taps above 1e-7 of the peak
     float countKernelDelay = -1.0f;
-    int echoHistorySize() const noexcept { return (int) (sampleRate * maxDelaySeconds * maxDelayEchoes) + 2 * maxDelayEchoes + 8; }
+    // With modulation the echo count mode runs as a cascade: line 0 holds the input, line k echo k (k < 20); echo
+    // k reads line k - 1 at the modulated delay, so each pass is modulated again (D_k (t) = tau (t) + D_k-1 (t - tau (t))).
+    // The lines share the memory of the history.
+    int cascadeWrite = 0;
+    juce::int64 cascadeValid = 0;                            // samples written since the cascade started
+    bool countWasModulated = false;
+    int cascadeLength() const noexcept { return (int) (sampleRate * (maxDelaySeconds + 0.025)) + 8; }
+    int echoHistorySize() const noexcept
+    {
+        return juce::jmax ((int) (sampleRate * maxDelaySeconds * maxDelayEchoes) + 2 * maxDelayEchoes + 8, maxDelayEchoes * cascadeLength());
+    }
 
     juce::Reverb reverb;
     juce::dsp::Convolution convolution;

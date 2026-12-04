@@ -235,6 +235,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // Width: the echos alternate between right and left (the first one is louder on the right), as in Stacker.
     addFloat  (layout, ids::pDelayWidth, "Delay Width", Range (0.0f, 1.0f, 0.0f), 0.0f);
     addFloat  (layout, ids::pDelayTone, "Delay Tone", skewed (500.0f, 20000.0f, 4000.0f), 6000.0f, "Hz");
+    // Modulation of the delay time: depth and rate as the controls of Stacker (stacker::delayModHubSeconds, delayModRateHz).
+    addFloat  (layout, ids::pDelayModDepth, "Delay Mod Depth", Range (0.0f, 1.0f, 0.0f), 0.0f);
+    layout.add (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { ids::pDelayModRate, 1 }, "Delay Mod Rate", Range (0.0f, 1.0f, 0.0f), 0.0f,
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float x, int)
+        {
+            const double hz = stacker::delayModRateHz (x);
+            return juce::String (hz, hz < 9.995 ? 2 : 1) + " Hz";
+        })));
     addFloat  (layout, ids::pDelayMix,  "Delay Mix", Range (0.0f, 1.0f, 0.0f), 0.0f);
     addFloat  (layout, ids::pDuck,      "Pump Duck", Range (0.0f, 1.0f, 0.01f), 0.5f);
     addFloat  (layout, ids::pDuckRel,   "Pump Release", skewed (10.0f, 1000.0f, 150.0f), 150.0f, "ms");
