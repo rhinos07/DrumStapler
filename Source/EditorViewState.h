@@ -14,13 +14,14 @@ struct EditorViewState
     static constexpr int master = 4;
 
     enum class Page { edit = 0, fx, mod };
-    enum class Tab { scatter = 0, global, amp, pitch, noise };   // NOISE: only for SY
+    enum class Tab { scatter = 0, global, amp, pitch, noise, modEnv };   // NOISE: only for SY; MOD ENV: the four mod envelopes
     enum class RightPanel { assignments = 0, presets };
 
     int selected = 0;                       // sound channel or master
     int lastSound = 0;                      // AMP, PITCH and NOISE belong to this channel
     Page page = Page::edit;                 // page of the last sound channel; it stays the same for MASTER
     Tab tab = Tab::amp;
+    int modEnvelope = 0;                    // MOD ENV shows mod envelope 1..4 (0..3)
     RightPanel right = RightPanel::presets;
     float scale = 1.0f;                     // size of the window: 0.75 to 2 times 1200 x 800
 
@@ -39,13 +40,13 @@ struct EditorViewState
             return ! isMaster() && lastSound == numSoundChannels - 1;
         return ! isMaster() || (t != Tab::amp && t != Tab::pitch);
     }
-    bool isEnvelopeTab() const noexcept { return tab == Tab::amp || tab == Tab::pitch || tab == Tab::noise; }
+    bool isEnvelopeTab() const noexcept { return tab == Tab::amp || tab == Tab::pitch || tab == Tab::noise || tab == Tab::modEnv; }
 
     void clickChannel (int channel) noexcept
     {
         if (channel == master)
         {
-            if (tab != Tab::scatter)
+            if (tab != Tab::scatter && tab != Tab::modEnv)
                 tab = Tab::scatter;         // AMP, PITCH, NOISE and GLOBAL do not belong to MASTER
             selected = master;
             return;

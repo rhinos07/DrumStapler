@@ -376,17 +376,36 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
         addChildComponent (b);
     }
 
+    for (int k = 0; k < numModEnvelopes; ++k)
+    {
+        auto* b = modEnvButtons.add (new juce::TextButton (juce::String (k + 1)));
+        b->setComponentID ("env-mod-" + juce::String (k + 1));
+        b->setTooltip ("Mod envelope " + juce::String (k + 1) + ": a source of the modulation slots, restarts with each note");
+        b->setColour (juce::TextButton::textColourOnId, theme::darkText);
+        b->setColour (juce::TextButton::buttonOnColourId, textColour);
+        b->onClick = [this, k] { if (onModEnvelopeChosen) onModEnvelopeChosen (k); };
+        addChildComponent (b);
+    }
+
     resetButton.setTooltip ("Sets the shape back to the default");
     resetButton.onClick = [this]
     {
-        const bool isPitch = pitch, isNoiseEnvelope = noise;
-        store ([isPitch, isNoiseEnvelope] (LayerEnvelope& e)
+        const bool isPitch = pitch, isNoiseEnvelope = noise, isModEnvelope = modEnvelope >= 0;
+        store ([isPitch, isNoiseEnvelope, isModEnvelope] (LayerEnvelope& e)
         {
             const auto mode = e.mode;
             const float length = e.lengthMs;
             e = defaultEnvelope (isPitch);
             if (isNoiseEnvelope)
                 e.shape = NoiseEnvelope().shape;
+            if (isModEnvelope)
+            {
+                // Default.sk of Stacker: 0 -> 1 at the middle -> 0.
+                e.shape.numPoints = 3;
+                e.shape.level = { 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+                e.shape.pos = { 0.0f, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+                e.shape.curve.fill (0.5f);
+            }
             e.mode = mode;
             e.lengthMs = length;
         });
@@ -412,7 +431,7 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
         {
             const int step = juce::roundToInt (lengthSlider.getValue());
             auto set = processor.getEnvelopes();
-            set.noise.division = step;
+            divisionEnvelope (set).division = step;
             processor.setEnvelopes (set);
             processor.updateHostDisplay (juce::AudioProcessor::ChangeDetails().withNonParameterStateChanged (true));
             refresh();
@@ -460,23 +479,24 @@ void EnvelopePage::addSimple (int ch, bool isPitchEnvelope, const juce::String& 
 
 LayerEnvelope EnvelopePage::current (const EnvelopeSet& set) const
 {
-    if (! noise)
+    if (! isDivisionEnvelope())
         return pitch ? set.pitch[(size_t) channel] : set.amp[(size_t) channel];
+    const auto& d = divisionEnvelope (set);
     LayerEnvelope e;
-    e.mode = set.noise.mode;
-    e.shape = set.noise.shape;
-    e.lengthMs = (float) (stacker::noiseEnvelopeBeats (set.noise.division) * 60000.0 / processor.getTempo());
+    e.mode = d.mode;
+    e.shape = d.shape;
+    e.lengthMs = (float) (stacker::noiseEnvelopeBeats (d.division) * 60000.0 / processor.getTempo());
     return e;
 }
 
 void EnvelopePage::setLengthRange()
 {
-    lengthIsDivision = noise;
-    if (noise)
+    lengthIsDivision = isDivisionEnvelope();
+    if (lengthIsDivision)
     {
         lengthSlider.setSkewFactor (1.0);
         lengthSlider.setRange (0.0, (double) (numNoiseDivisions - 1), 1.0);
-        lengthSlider.setTooltip ("Length of the noise envelope as a note value of the host tempo");
+        lengthSlider.setTooltip ("Length of the envelope as a note value of the host tempo");
     }
     else
     {
@@ -489,12 +509,13 @@ void EnvelopePage::setLengthRange()
 void EnvelopePage::store (const std::function<void (LayerEnvelope&)>& edit)
 {
     auto set = processor.getEnvelopes();
-    if (noise)
+    if (isDivisionEnvelope())
     {
         auto e = current (set);
         edit (e);
-        set.noise.mode = e.mode == EnvelopeMode::shape ? EnvelopeMode::shape : EnvelopeMode::off;
-        set.noise.shape = e.shape;
+        auto& d = divisionEnvelope (set);
+        d.mode = e.mode == EnvelopeMode::shape ? EnvelopeMode::shape : EnvelopeMode::off;
+        d.shape = e.shape;
     }
     else
         edit (pitch ? set.pitch[(size_t) channel] : set.amp[(size_t) channel]);
@@ -503,12 +524,13 @@ void EnvelopePage::store (const std::function<void (LayerEnvelope&)>& edit)
     refresh();
 }
 
-void EnvelopePage::select (int newChannel, bool pitchEnvelope, bool noiseEnvelope)
+void EnvelopePage::select (int newChannel, bool pitchEnvelope, bool noiseEnvelope, int newModEnvelope)
 {
     channel = juce::jlimit (0, numChannels - 1, newChannel);
-    noise = noiseEnvelope && channel == synthChannel;
-    pitch = pitchEnvelope && ! noise;
-    if (lengthIsDivision != noise)
+    modEnvelope = newModEnvelope >= 0 && newModEnvelope < numModEnvelopes ? newModEnvelope : -1;
+    noise = noiseEnvelope && channel == synthChannel && modEnvelope < 0;
+    pitch = pitchEnvelope && ! noise && modEnvelope < 0;
+    if (lengthIsDivision != isDivisionEnvelope())
         setLengthRange();
     refresh();
 }
@@ -517,7 +539,8 @@ void EnvelopePage::refresh()
 {
     const auto set = processor.getEnvelopes();
     const auto e = current (set);
-    const auto colour = channelColour (channel);
+    const bool division = isDivisionEnvelope();
+    const auto colour = modEnvelope >= 0 ? textColour : channelColour (channel);
     shownMode = e.mode;
     const bool shape = shownMode == EnvelopeMode::shape;
 
@@ -526,28 +549,34 @@ void EnvelopePage::refresh()
         auto* b = modeButtons[i];
         b->setColour (juce::TextButton::buttonOnColourId, colour);
         b->setToggleState (i == (int) shownMode, juce::dontSendNotification);
-        b->setVisible (noise ? (EnvelopeMode) i != EnvelopeMode::simple : isEnvelopeModeAllowed (pitch, channel, (EnvelopeMode) i));
+        b->setVisible (division ? (EnvelopeMode) i != EnvelopeMode::simple : isEnvelopeModeAllowed (pitch, channel, (EnvelopeMode) i));
+    }
+    for (int k = 0; k < modEnvButtons.size(); ++k)
+    {
+        modEnvButtons[k]->setVisible (modEnvelope >= 0);
+        modEnvButtons[k]->setToggleState (k == modEnvelope, juce::dontSendNotification);
     }
     for (auto& c : simpleControls)
-        c.knob->setVisible (! noise && c.channel == channel && c.pitch == pitch
+        c.knob->setVisible (! division && c.channel == channel && c.pitch == pitch
                             && (shownMode == EnvelopeMode::simple || (shape && c.alsoInShape)));
     for (auto* c : std::initializer_list<juce::Component*> { &graph, &hintLabel, &lengthSlider, &resetButton })
         c->setVisible (shape);
 
     const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
-    offLabel.setText ("OFF" + dot + (noise ? "Noise uses DECAY, or the AMP shape" : pitch ? "No pitch envelope" : "Sample plays to its end"),
+    offLabel.setText ("OFF" + dot + (modEnvelope >= 0 ? "The slots of this envelope stay at 0"
+                                     : noise ? "Noise uses DECAY, or the AMP shape" : pitch ? "No pitch envelope" : "Sample plays to its end"),
                       juce::dontSendNotification);
     offLabel.setVisible (shownMode == EnvelopeMode::off);
 
     lengthSlider.setColour (juce::Slider::thumbColourId, colour);
     lengthSlider.setColour (juce::Slider::textBoxTextColourId, colour);
-    lengthSlider.setValue (noise ? (double) set.noise.division : (double) e.lengthMs, juce::dontSendNotification);
+    lengthSlider.setValue (division ? (double) divisionEnvelope (set).division : (double) e.lengthMs, juce::dontSendNotification);
     lengthSlider.updateText();
     resized();      // the visible parts depend on the mode
 
     // While the user drags, the graph has the newest values.
     if (! graph.isDragging())
-        graph.setEnvelope (e, pitch, colour, channel == synthChannel, noise);
+        graph.setEnvelope (e, pitch, colour, channel == synthChannel && modEnvelope < 0, division);
     else
         graph.repaint();
 }
@@ -575,6 +604,14 @@ void EnvelopePage::resized()
     resetButton.setBounds (lengthRow.removeFromRight (56).reduced (0, 1));
     lengthSlider.setBounds (lengthRow.withTrimmedRight (4).reduced (0, 1));
     left.removeFromTop (8);
+    if (modEnvelope >= 0)
+    {
+        auto row = left.removeFromTop (28).reduced (0, 1);
+        const int w = row.getWidth() / juce::jmax (1, modEnvButtons.size());
+        for (auto* b : modEnvButtons)
+            b->setBounds (row.removeFromLeft (w).reduced (1, 0));
+        left.removeFromTop (8);
+    }
 
     // SIMPLE has its controls in the main area, SHAPE has End Freq below the length.
     int numKnobs = 0;

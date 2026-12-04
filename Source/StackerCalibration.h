@@ -516,6 +516,13 @@ inline int modMacroIndex (float source)
     return s >= 4 && s <= 7 ? s - 4 : -1;
 }
 
+// VERIFIED (ERGEBNIS-OFFEN-62, HK12 to HK20): source index round (10 x) 0..3 is mod envelope 1..4 (also 1/6 = 3 and 1/3 = 4).
+inline int modEnvelopeIndex (float source)
+{
+    const int s = (int) std::lround (clamp01 (source) * 10.0f);
+    return s >= 0 && s <= 3 ? s : -1;
+}
+
 // Target number ('Target' * 27) and channel ('Layer' * 5; 3 = synth).
 inline int modTargetIndex (float target) { return (int) std::lround (clamp01 (target) * 27.0f); }
 inline int modChannel (float layer) { return (int) std::lround (clamp01 (layer) * 5.0f); }

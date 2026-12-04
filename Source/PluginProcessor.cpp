@@ -29,6 +29,7 @@ namespace
     const juce::Identifier slotTargetProp ("target");
     const juce::Identifier slotAmountProp ("amount");
     const juce::Identifier slotBipolarProp ("bipolar");
+    const juce::Identifier slotEnvelopeProp ("envelope");   // 1..4: the source is a mod envelope (written only then)
 
     juce::Identifier macroNameProp (int macro) { return juce::Identifier ("name" + juce::String (macro + 1)); }
 
@@ -77,12 +78,14 @@ namespace
         return t;
     }
 
-    juce::ValueTree noiseEnvelopeToTree (const NoiseEnvelope& n)
+    juce::Identifier modEnvelopeTag (int k) { return juce::Identifier ("Mod" + juce::String (k + 1)); }
+
+    juce::ValueTree noiseEnvelopeToTree (const NoiseEnvelope& n, const juce::Identifier& tag = noiseEnvTag)
     {
         LayerEnvelope e;
         e.mode = n.mode;
         e.shape = n.shape;
-        auto t = envelopeToTree (noiseEnvTag, e);
+        auto t = envelopeToTree (tag, e);
         t.removeProperty (envMsProp, nullptr);
         t.removeProperty (envOnProp, nullptr);
         t.setProperty (envDivisionProp, n.division, nullptr);
@@ -602,6 +605,41 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
         S.oscOutGain = stacker::synthAmpGain (envs.stackerSynthAmp);
         S.fx = fxSetup (synthChannel);
     }
+
+    // Mod envelopes: the slots with an envelope as source and the control values of their targets.
+    auto& M = setup.modEnv;
+    M = {};
+    const auto allSlots = getModSlots();
+    for (int i = 0; i < allSlots.num; ++i)
+    {
+        const auto& slot = allSlots.slots[(size_t) i];
+        if (slot.envelope >= 0 && slot.envelope < numModEnvelopes && slot.channel >= 0 && slot.channel < numChannels
+            && isEnvelopeTarget (slot.target))
+            M.slots.add (slot);
+    }
+    if (M.any())
+    {
+        M.macros = mod;
+        for (int k = 0; k < numModEnvelopes; ++k)
+        {
+            M.envelopes[(size_t) k] = envs.mod[(size_t) k];
+            // VERIFIED (HK1, HK4, HK29, HK30): the length follows the host tempo as with the noise envelope.
+            M.lengthSamples[(size_t) k] = juce::jmax (1, (int) std::lround (stacker::noiseEnvelopeBeats (envs.mod[(size_t) k].division)
+                                                                            * 60.0 / getTempo() * sr));
+        }
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            auto& c = M.channels[(size_t) ch];
+            c.lowCutHz = param (channelId (ch, ids::lowCut));
+            c.highCutHz = param (channelId (ch, ids::highCut));
+            c.clipCutoffHz = param (channelId (ch, ids::clipCutoff));
+            c.clipDrive = param (channelId (ch, ids::clipDrive));
+        }
+        M.synthWave = param (ids::synWave);
+        M.synthDrive = param (ids::synDrive);
+        M.noiseColour = param (ids::synNoiseColour);
+        M.noiseToneHz = param (ids::synNoiseTone);
+    }
 }
 
 void DrumStaplerProcessor::handleNoteOn (int note, int velocity)
@@ -862,6 +900,8 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
         envTree.appendChild (envelopeToTree (envelopeTag (true, ch), envs.pitch[(size_t) ch]), nullptr);
     }
     envTree.appendChild (noiseEnvelopeToTree (envs.noise), nullptr);
+    for (int k = 0; k < numModEnvelopes; ++k)
+        envTree.appendChild (noiseEnvelopeToTree (envs.mod[(size_t) k], modEnvelopeTag (k)), nullptr);
     if (envs.stackerSynthAmp < 1.0f)
         envTree.setProperty (stackerSynthAmpProp, envs.stackerSynthAmp, nullptr);
     state.appendChild (envTree, nullptr);
@@ -880,6 +920,8 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
         t.setProperty (slotTargetProp, juce::String (modTargetId (s.target)), nullptr);
         t.setProperty (slotAmountProp, s.amount, nullptr);
         t.setProperty (slotBipolarProp, s.bipolar, nullptr);
+        if (s.envelope >= 0)
+            t.setProperty (slotEnvelopeProp, s.envelope + 1, nullptr);
         macroTree.appendChild (t, nullptr);
     }
     state.appendChild (macroTree, nullptr);
@@ -912,6 +954,8 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
         envs.pitch[(size_t) ch] = envelopeFromTree (envTree.getChildWithName (envelopeTag (true, ch)), true, ch);
     }
     envs.noise = noiseEnvelopeFromTree (envTree.getChildWithName (noiseEnvTag));
+    for (int k = 0; k < numModEnvelopes; ++k)
+        envs.mod[(size_t) k] = noiseEnvelopeFromTree (envTree.getChildWithName (modEnvelopeTag (k)));
     envs.stackerSynthAmp = juce::jlimit (0.0f, 1.0f, (float) envTree.getProperty (stackerSynthAmpProp, 1.0f));
     setEnvelopes (envs);
 
@@ -931,6 +975,8 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
         s.target = modTargetFromId (t.getProperty (slotTargetProp).toString());
         s.amount = juce::jlimit (-1.0f, 1.0f, (float) t.getProperty (slotAmountProp, 0.0f));
         s.bipolar = (bool) t.getProperty (slotBipolarProp, false);
+        const int envelope = (int) t.getProperty (slotEnvelopeProp, 0);
+        s.envelope = envelope >= 1 && envelope <= numModEnvelopes ? envelope - 1 : -1;
         slots.add (s);
     }
     setModSlots (slots);

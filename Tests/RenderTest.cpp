@@ -3785,9 +3785,16 @@ int writeDocsScreenshots (const juce::File& folder)
     slots.add ({ 1, 1, ModTarget::highCut, -0.4f, true });
     slots.add ({ 1, 0, ModTarget::flangerDepth, 0.3f, false });
     slots.add ({ 2, delayModChannel, ModTarget::delayTime, 0.5f, false });
+    slots.add ({ 0, 2, ModTarget::highCut, 0.6f, false, 0 });     // Mod Env 1
     p->setModSlots (slots);
 
     EnvelopeSet envelopes;
+    envelopes.mod[0].mode = EnvelopeMode::shape;
+    envelopes.mod[0].division = 6;
+    envelopes.mod[0].shape.numPoints = 3;
+    envelopes.mod[0].shape.level = { 0.0f, 1.0f, 0.4f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    envelopes.mod[0].shape.pos   = { 0.0f, 0.2f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+    envelopes.mod[0].shape.curve = { 0.3f, 0.7f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
     LayerEnvelope shaped;
     shaped.mode = EnvelopeMode::shape;
     shaped.lengthMs = 800.0f;
@@ -3823,6 +3830,7 @@ int writeDocsScreenshots (const juce::File& folder)
         { "s2-pitch-shape", 1, "tab-pitch",   "page-edit", "right-assignments" },
         { "synth-edit",     3, "tab-amp",     "page-edit", "right-assignments" },
         { "synth-noise",    3, "tab-noise",   "page-edit", "right-assignments" },
+        { "mod-env",        2, "tab-modenv",  "page-edit", "right-assignments" },
         { "master",         View::master, "tab-scatter", "page-edit", "right-assignments" },
         { "scatter",        0, "tab-scatter", "page-edit", "right-assignments" },
         { "global",         0, "tab-global",  "page-edit", "right-presets" } };
@@ -5002,6 +5010,156 @@ void testImpulseSends (const juce::File& outDir)
                    && (int) value (ids::pRoomHiPass) == 2 && (int) value (ids::pRoomTune) == 0
                    && std::abs (value (ids::pRoomStart) - 0.1f) < 1e-4f && std::abs (value (ids::pRoomEnd) - 0.9f) < 1e-4f,
                "import: the sends of each channel, Room Mix = fader 6 (without the send), HiPass, Tune, Start and End");
+    }
+}
+
+void testModEnvelopes (const juce::File& outDir)
+{
+    std::cout << "\n--- Mod envelopes (sources of the modulation slots) ---\n";
+    namespace sc = stacker;
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+
+    check (sc::modEnvelopeIndex (0.0f) == 0 && sc::modEnvelopeIndex (0.1f) == 1 && sc::modEnvelopeIndex (1.0f / 6.0f) == 2
+               && sc::modEnvelopeIndex (1.0f / 3.0f) == 3 && sc::modEnvelopeIndex (0.4f) == -1 && sc::modEnvelopeIndex (0.9f) == -1
+               && sc::modMacroIndex (1.0f / 3.0f) == -1 && std::abs (sc::noiseEnvelopeBeats (8) - 16.0 / 3.0) < 1e-12
+               && std::abs (sc::noiseEnvelopeBeats (3) - 1.0 / 6.0) < 1e-12,
+           "mod envelopes: source round (10 x) 0..3 = Mod 1..4 (1/6 = Mod 3, 1/3 = Mod 4), length as the noise envelope (HK)");
+
+    // Noise on S1 through the high cut at control position 0.25; a slot moves it.
+    const auto noise = writeTestSample (outDir, "modenv_noise.wav", 0.0f, 100.0f, true);
+    auto shape = [] (std::initializer_list<float> levels, int division)
+    {
+        ModEnvelope e;
+        e.mode = EnvelopeMode::shape;
+        e.division = division;
+        e.shape.numPoints = (int) levels.size();
+        int i = 0;
+        for (float l : levels)
+        {
+            e.shape.level[(size_t) i] = l;
+            e.shape.pos[(size_t) i] = levels.size() > 1 ? (float) i / (float) (levels.size() - 1) : 0.0f;
+            ++i;
+        }
+        return e;
+    };
+    auto render = [&] (const ModSlots& slots, const ModEnvelope& env, float macro, double seconds = 0.4)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        p->loadSampleIntoLayer (0, noise);
+        setParam (*p, channelId (0, ids::filterOn), 1.0f);
+        setParam (*p, channelId (0, ids::highCut), sc::filterFrequencyHz (0.25f));
+        setParam (*p, macroId (0), macro);
+        auto envs = p->getEnvelopes();
+        envs.amp[0] = LayerEnvelope { EnvelopeMode::off };
+        envs.mod[0] = env;
+        p->setEnvelopes (envs);
+        p->setModSlots (slots);
+        p->releaseResources();
+        p->prepareToPlay (sr, blockSize);
+        return renderNotes (*p, sr, blockSize, seconds, { 0.0 });
+    };
+    auto distanceDb = [&] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, double from, double to)
+    {
+        double d = 0.0, e = 1e-30;
+        for (int i = (int) (from * sr); i < (int) (to * sr); ++i)
+        {
+            const double x = a.getSample (0, i), y = b.getSample (0, i);
+            d += (x - y) * (x - y);
+            e += y * y;
+        }
+        return 10.0 * std::log10 (d / e + 1e-30);
+    };
+    ModSlot envSlot { 0, 0, ModTarget::highCut, 1.0f, false };
+    envSlot.envelope = 0;
+    ModSlots envSlots, macroSlots, none;
+    envSlots.add (envSlot);
+    macroSlots.add ({ 0, 0, ModTarget::highCut, 1.0f, false });
+    {
+        // A flat envelope at 0.5 is the macro at 0.5 after the start (HK10, HK11); it starts from 0 (HK5).
+        const auto env = render (envSlots, shape ({ 0.5f, 0.5f, 0.5f }, 8), 0.0f);
+        const auto mac = render (macroSlots, ModEnvelope(), 0.5f);
+        const auto off = render (none, ModEnvelope(), 0.0f);
+        const double late = distanceDb (env, mac, 0.02, 0.4);
+        const double start = distanceDb (env, mac, 0.0, 0.0005);
+        check (late < -80.0 && start > -30.0,
+               "mod envelope: flat 0.5 = macro 0.5 after the start (" + juce::String (late, 1) + " dB), different in the first 0.5 ms ("
+                   + juce::String (start, 1) + " dB) (HK5, HK10, HK11)");
+        // BI: 2e - 1 = 0 at e = 0.5, so no movement.
+        auto bi = envSlots;
+        bi.slots[0].bipolar = true;
+        const double biDist = distanceDb (render (bi, shape ({ 0.5f, 0.5f, 0.5f }, 8), 0.0f), off, 0.02, 0.4);
+        check (biDist < -80.0, "mod envelope: BI uses 2e - 1 (" + juce::String (biDist, 1) + " dB) (HK8)");
+    }
+    {
+        // A ramp 0 -> 1 over 1/6 beat (83 ms at 120 BPM) holds 1 after its end = the macro at 1 (HK4, HK9).
+        const auto env = render (envSlots, shape ({ 0.0f, 1.0f }, 3), 0.0f);
+        const auto mac = render (macroSlots, ModEnvelope(), 1.0f);
+        const auto off = render (none, ModEnvelope(), 0.0f);
+        const double held = distanceDb (env, mac, 0.15, 0.4);
+        const double early = distanceDb (env, off, 0.0, 0.002);
+        const double mid = distanceDb (env, mac, 0.03, 0.05);
+        check (held < -80.0 && early < -20.0 && mid > -20.0,
+               "mod envelope: a ramp over 1/6 beat holds its last level (" + juce::String (held, 1) + " dB to the macro at 1), starts at 0 ("
+                   + juce::String (early, 1) + " dB to no slot) (HK4, HK9)");
+    }
+    {
+        // The slots and envelopes are saved with the state.
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setModSlots (envSlots);
+        auto envs = p->getEnvelopes();
+        envs.mod[2] = shape ({ 0.2f, 0.9f, 0.4f }, 6);
+        p->setEnvelopes (envs);
+        juce::MemoryBlock state;
+        p->getStateInformation (state);
+        auto q = std::make_unique<DrumStaplerProcessor>();
+        q->setStateInformation (state.getData(), (int) state.getSize());
+        const auto slots = q->getModSlots();
+        const auto m = q->getEnvelopes().mod[2];
+        check (slots.num == 1 && slots.slots[0].envelope == 0 && slots.slots[0].target == ModTarget::highCut && m.usesShape()
+                   && m.division == 6 && m.shape.numPoints == 3 && std::abs (m.shape.level[1] - 0.9f) < 1e-5f
+                   && ! q->getEnvelopes().mod[0].usesShape(),
+               "mod envelope: slots and envelopes are saved with the state");
+    }
+    {
+        // Import: BPMEnv1..4, the source, a looping envelope and an unsupported target.
+        const auto folder = outDir.getChildFile ("modenv");
+        folder.createDirectory();
+        const auto file = folder.getChildFile ("modenv.sk");
+        auto slot = [] (int n, float source, int layer, int target, const char* depth)
+        {
+            const auto m = "Mod" + juce::String (n);
+            return m + "Switch=\"1\" " + m + "Source=\"" + juce::String (source, 6) + "\" " + m + "Layer=\"" + juce::String (layer / 5.0, 6)
+                   + "\" " + m + "Target=\"" + juce::String (target / 27.0, 6) + "\" " + m + "Depth=\"" + depth + "\" " + m + "Polarity=\"0\" ";
+        };
+        file.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Stacker SampleLayerPath1=\"C:\\Nowhere\\Kick 01.wav\" "
+                              "SynthActive=\"1\" PitchEnv4Switch=\"1\" PitchEnv4HzMode=\"1\" "
+                              "BPMEnv1Switch=\"1\" BPMEnv1Loop=\"0\" BPMEnv1Division=\"0.8\" BPMEnv1EndPoint=\"0.142857\" BPMEnv1Level1=\"0\" "
+                              "BPMEnv1Level2=\"1\" BPMEnv1Time1=\"1\" BPMEnv1Curve1=\"0.2\" "
+                              "BPMEnv3Switch=\"1\" BPMEnv3Loop=\"0\" BPMEnv4Switch=\"1\" BPMEnv4Loop=\"0\" BPMEnv2Switch=\"1\" BPMEnv2Loop=\"1\" "
+                              + slot (1, 0.0f, 0, 26, "1") + slot (2, 1.0f / 6.0f, 3, 1, "0.75") + slot (3, 1.0f / 3.0f, 0, 25, "0.25")
+                              + slot (4, 0.1f, 0, 11, "1") + slot (5, 0.0f, 0, 0, "1") + "/>\n");
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        std::vector<ds::ImportNote> notes;
+        const bool ok = p->importStackerPreset (file, notes);
+        juce::StringArray texts;
+        for (const auto& n : notes)
+            texts.add (n.text);
+        const auto all = texts.joinIntoString (" | ");
+        const auto slots = p->getModSlots();
+        const auto e1 = p->getEnvelopes().mod[0];
+        const bool slotsOk = slots.num == 3 && slots.slots[0].envelope == 0 && slots.slots[0].target == ModTarget::highCut
+                             && slots.slots[1].envelope == 2 && slots.slots[1].channel == synthChannel && slots.slots[1].target == ModTarget::synthWave
+                             && std::abs (slots.slots[1].amount - 0.5f) < 1e-5f && slots.slots[2].envelope == 3
+                             && slots.slots[2].target == ModTarget::lowCut && std::abs (slots.slots[2].amount + 0.5f) < 1e-5f;
+        const bool envOk = e1.usesShape() && e1.division == 8 && e1.shape.numPoints == 2 && std::abs (e1.shape.level[1] - 1.0f) < 1e-6f
+                           && std::abs (e1.shape.curve[0] - 0.2f) < 1e-6f;
+        check (ok && slotsOk && envOk && all.contains ("1 slot(s) with a source other than a macro")
+                   && all.contains ("1 mod envelope slot(s) with a target") && ! all.contains ("Hz mode"),
+               "import: BPMEnv1..4 and their slots (Mod 3, Mod 4 by 1/6 and 1/3), a looping envelope and the Tune target are not "
+               "converted, no Hz mode note (ERGEBNIS-OFFEN-62, -65): " + all);
     }
 }
 
@@ -7372,7 +7530,7 @@ int main (int argc, char* argv[])
   Mod1Switch="1" Mod1Source="0.4" Mod1Layer="0.2" Mod1Target="0.888889" Mod1Depth="1" Mod1Polarity="1"
   Mod2Switch="1" Mod2Source="0.5" Mod2Layer="0.4" Mod2Target="0.925926" Mod2Depth="0.75" Mod2Polarity="0"
   Mod3Switch="1" Mod3Source="0.6" Mod3Layer="0.6" Mod3Target="0.5" Mod3Depth="0.5" Mod3Polarity="0"
-  Mod4Switch="1" Mod4Source="0" Mod4Layer="0" Mod4Target="0.925926" Mod4Depth="0.9" Mod4Polarity="0"
+  Mod4Switch="1" Mod4Source="0.9" Mod4Layer="0" Mod4Target="0.925926" Mod4Depth="0.9" Mod4Polarity="0"
   Mod5Switch="1" Mod5Source="0.7" Mod5Layer="0.6" Mod5Target="0.296296" Mod5Depth="0.9" Mod5Polarity="0"
   Mod6Switch="1" Mod6Source="0.4" Mod6Layer="0.2" Mod6Target="0.444444" Mod6Depth="0.80198" Mod6Polarity="0"
   Mod7Switch="1" Mod7Source="0.4" Mod7Layer="0.4" Mod7Target="0.370370" Mod7Depth="1" Mod7Polarity="0"
@@ -7957,6 +8115,7 @@ int main (int argc, char* argv[])
     testSynthWave (outDir);
     testGate (outDir);
     testImpulseSends (outDir);
+    testModEnvelopes (outDir);
 
     // 9o. Calibration: envelopes
     testCalibrationEnvelopes (outDir, outDir.getChildFile ("stacker"),

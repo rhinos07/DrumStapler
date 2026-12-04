@@ -68,6 +68,7 @@ class LayerFx
 public:
     void prepare (const juce::dsp::ProcessSpec& spec);
     void start (const LayerFxSetup& setup, double sampleRate);
+    void setClip (float drive, float cutoff, double sampleRate) noexcept;   // while the note plays (mod envelopes)
     void process (float& left, float& right) noexcept;
     bool isActive() const noexcept { return digitize.isActive() || eqActive || clipActive || flanger.isActive() || modShift.isActive(); }
     // Samples the effects keep sounding after the input ends (the flanger echoes).

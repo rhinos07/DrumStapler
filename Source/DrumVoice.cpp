@@ -77,6 +77,18 @@ void ChannelFilter::start (const ChannelFilterSetup& setup, double sampleRate)
     }
 }
 
+void ChannelFilter::setCutoffs (float lowCut, float highCut, double sampleRate) noexcept
+{
+    if (! active)
+        return;
+    const float limit = (float) (sampleRate * 0.45);
+    for (int i = 0; i < stages; ++i)
+    {
+        highPass[(size_t) i].setCutoffFrequency (juce::jlimit (20.0f, limit, lowCut));
+        lowPass[(size_t) i].setCutoffFrequency (juce::jlimit (20.0f, limit, highCut));
+    }
+}
+
 void ChannelFilter::process (float& left, float& right) noexcept
 {
     if (! active)
@@ -107,6 +119,7 @@ void DrumVoice::prepare (double newSampleRate, int maxBlockSize)
     synthLayer.filter.prepare (spec);
     scratch.setSize (6, maxBlockSize);
     layerScratch.setSize (2, maxBlockSize);
+    modEnvBuffer.setSize (numModEnvelopes, maxBlockSize);
     kill();
 }
 
@@ -119,6 +132,22 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
     fadeStep = 0.0f;
 
     const float nyquistLimit = (float) (sampleRate * 0.45);
+
+    // VERIFIED (ERGEBNIS-OFFEN-62, HK5, HK11, HK12): at the note start the value runs from 0 with a one-pole
+    // filter, tau = 38.1 samples at 48 kHz (0.79 ms; the same time at every rate is an ESTIMATE). It acts only
+    // at the start: afterwards it follows the envelope within a fraction of a sample.
+    modEnv = setup.modEnv;
+    modEnvT = 0;
+    modEnvValue.fill (0.0f);
+    modEnvSmoothCoef = (float) (1.0 - std::exp (-1.0 / (38.1 / 48000.0 * sampleRate)));
+    modEnvUsed.fill (false);
+    for (int k = 0; k < modEnv.slots.num; ++k)
+        if (const int e = modEnv.slots.slots[(size_t) k].envelope; e >= 0 && e < numModEnvelopes)
+            modEnvUsed[(size_t) e] = true;
+    for (auto& e : modEnv.envelopes)
+        e.sanitise();
+    for (auto& n : modEnv.lengthSamples)
+        n = juce::jmax (1, n);
 
     for (int i = 0; i < numSampleLayers; ++i)
     {
@@ -253,6 +282,27 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>&
         anySend |= sendDelay > 0.0f || sendRoom > 0.0f;
     };
 
+    // With mod envelopes each layer renders in steps of modEnvStep samples; before each step the envelope targets
+    // of its channel are set to the value at that sample.
+    const bool withModEnv = modEnv.any();
+    if (withModEnv)
+        computeModEnvelopes (numSamples);
+    constexpr int modEnvStep = 8;
+    auto renderLayer = [&] (int channel, auto&& renderPart)
+    {
+        auto* l = layerScratch.getWritePointer (0);
+        auto* r = layerScratch.getWritePointer (1);
+        if (! withModEnv)
+            return renderPart (l, r, numSamples);
+        bool running = true;
+        for (int i = 0; i < numSamples && running; i += modEnvStep)
+        {
+            applyModEnvelopes (channel, i);
+            running = renderPart (l + i, r + i, juce::jmin (modEnvStep, numSamples - i));
+        }
+        return running;
+    };
+
     bool anyRunning = false;
     const float fadeNow = fading ? fadeGain : 1.0f;
     for (size_t i = 0; i < sampleLayers.size(); ++i)
@@ -262,7 +312,7 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>&
         {
             float peak = 0.0f;
             layerScratch.clear (0, numSamples);
-            anyRunning |= renderSampleLayer (s, layerScratch.getWritePointer (0), layerScratch.getWritePointer (1), numSamples, peak);
+            anyRunning |= renderLayer ((int) i, [&] (float* l, float* r, int n) { return renderSampleLayer (s, l, r, n, peak); });
             mixLayer (s.setup.sendDelay, s.setup.sendRoom);
             channelPeaks[i] = juce::jmax (channelPeaks[i], peak * fadeNow);
         }
@@ -272,7 +322,7 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>&
     {
         float peak = 0.0f;
         layerScratch.clear (0, numSamples);
-        anyRunning |= renderSynthLayer (synthLayer, layerScratch.getWritePointer (0), layerScratch.getWritePointer (1), numSamples, peak);
+        anyRunning |= renderLayer (synthChannel, [&] (float* l, float* r, int n) { return renderSynthLayer (synthLayer, l, r, n, peak); });
         mixLayer (synthLayer.setup.sendDelay, synthLayer.setup.sendRoom);
         channelPeaks[synthChannel] = juce::jmax (channelPeaks[synthChannel], peak * fadeNow);
     }
@@ -313,6 +363,67 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>&
 
     if (! anyRunning)
         kill();
+}
+
+void DrumVoice::computeModEnvelopes (int numSamples)
+{
+    // VERIFIED (ERGEBNIS-OFFEN-62, HK1 to HK3, HK9): the value follows the noise envelope formula, tracked per
+    // sample; after the last point the last level holds. Off: value 0 (ESTIMATE, no factory preset uses it).
+    for (int k = 0; k < numModEnvelopes; ++k)
+    {
+        if (! modEnvUsed[(size_t) k])
+            continue;
+        const auto& e = modEnv.envelopes[(size_t) k];
+        const double step = 1.0 / (double) modEnv.lengthSamples[(size_t) k];
+        float y = modEnvValue[(size_t) k];
+        float* out = modEnvBuffer.getWritePointer (k);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float x = e.usesShape() ? e.shape.stackerLinearAt ((float) ((double) (modEnvT + i) * step)) : 0.0f;
+            y += modEnvSmoothCoef * (x - y);
+            out[i] = y;
+        }
+        modEnvValue[(size_t) k] = y;
+    }
+    modEnvT += numSamples;
+}
+
+void DrumVoice::applyModEnvelopes (int channel, int index)
+{
+    // VERIFIED (ERGEBNIS-OFFEN-62, HK6 to HK11, HK21 to HK28): the envelope acts like a macro with its running
+    // value e (BI: 2e - 1); it adds to the macros on the same target.
+    ModValues m = modEnv.macros;
+    bool filterMoves = false, clipMoves = false, synthMoves = false;
+    for (int k = 0; k < modEnv.slots.num; ++k)
+    {
+        const auto& slot = modEnv.slots.slots[(size_t) k];
+        if (slot.channel != channel || slot.envelope < 0 || slot.envelope >= numModEnvelopes)
+            continue;
+        const float e = modEnvBuffer.getSample (slot.envelope, index);
+        m.v[(size_t) channel][(size_t) slot.target] += slot.amount * (slot.bipolar ? 2.0f * e - 1.0f : e);
+        filterMoves |= slot.target == ModTarget::lowCut || slot.target == ModTarget::highCut;
+        clipMoves |= slot.target == ModTarget::clipCutoff || slot.target == ModTarget::clipDrive;
+        synthMoves |= slot.target == ModTarget::synthWave || slot.target == ModTarget::synthDrive
+                      || slot.target == ModTarget::noiseColour || slot.target == ModTarget::noiseTone;
+    }
+    const auto& base = modEnv.channels[(size_t) channel];
+    ChannelFilter& filter = channel == synthChannel ? synthLayer.filter : sampleLayers[(size_t) channel].filter;
+    LayerFx& fx = channel == synthChannel ? synthLayer.fx : sampleLayers[(size_t) channel].fx;
+    if (filterMoves)
+        filter.setCutoffs (stacker::modulatedFilterHz (base.lowCutHz, m.get (channel, ModTarget::lowCut)),
+                           stacker::modulatedFilterHz (base.highCutHz, m.get (channel, ModTarget::highCut)), sampleRate);
+    if (clipMoves)
+        fx.setClip (m.unit (channel, ModTarget::clipDrive, base.clipDrive),
+                    m.frequency (channel, ModTarget::clipCutoff, base.clipCutoffHz), sampleRate);
+    if (synthMoves && channel == synthChannel)
+    {
+        auto& p = synthLayer.setup;
+        p.waveHarmonics = (float) stacker::modulatedSynthWaveHarmonics (modEnv.synthWave, m.get (channel, ModTarget::synthWave));
+        p.drive = m.unit (channel, ModTarget::synthDrive, modEnv.synthDrive);
+        p.noiseHold = stacker::noiseColourHoldSamples (m.unit (channel, ModTarget::noiseColour, modEnv.noiseColour), sampleRate);
+        p.noiseTone = stacker::modulatedNoiseFilterHz (modEnv.noiseToneHz, m.get (channel, ModTarget::noiseTone));
+        synthLayer.noiseFilter.setCutoffFrequency (juce::jlimit (20.0f, (float) (sampleRate * 0.45), p.noiseTone));
+    }
 }
 
 bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* right, int numSamples, float& peak)
