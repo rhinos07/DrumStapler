@@ -51,6 +51,7 @@ struct SampleLayerSetup
     bool active = false;
     SampleDataPtr data;
     float gainL = 0.0f, gainR = 0.0f;   // includes level, velocity, pan and scatter
+    float pan = 0.0f, level = 0.0f;     // the Pan control (-1..1, without macros) and the gain before the pan law
     float sendDelay = 0.0f, sendRoom = 0.0f;   // gains of the sends (after the fader)
     double rate = 1.0;                  // file samples per host sample
     double startPos = 0.0;              // in file samples

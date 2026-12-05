@@ -2821,18 +2821,19 @@ void testAssignmentEditor (const juce::File& outDir, const juce::File& sample)
             const bool delay = target == ModTarget::delayTime || target == ModTarget::delayLength;
             for (int ch = 0; ch < 3; ++ch)
                 samplesOk = samplesOk && isChannelTarget (ch, target) == (! synthOnly && ! delay);
-            synthOk = synthOk && isChannelTarget (3, target) == (! delay && target != ModTarget::sampleStart && target != ModTarget::sampleLoop);
+            synthOk = synthOk && isChannelTarget (3, target) == (! delay && target != ModTarget::sampleStart && target != ModTarget::sampleLoop
+                                                                  && target != ModTarget::samplePan);
             delayOk = delayOk && isChannelTarget (delayModChannel, target) == delay;
         }
         check (samplesOk && synthOk && delayOk && ! isChannelTarget (0, ModTarget::none) && ! isChannelTarget (5, ModTarget::tune),
-               "assignment targets: S1-S3 without the synth and delay targets, SY without Start and Loop End, DL only Delay Time and Length");
+               "assignment targets: S1-S3 without the synth and delay targets, SY without Start, Loop End and Pan, DL only Delay Time and Length");
         int envelopeTargets = 0;
         for (const auto t : editorModTargets)
             envelopeTargets += isValidSlot (0, t, true) ? 1 : 0;
-        check (envelopeTargets == 4 && isValidSlot (0, ModTarget::clipDrive, true) && ! isValidSlot (0, ModTarget::tune, true)
+        check (envelopeTargets == 5 && isValidSlot (0, ModTarget::samplePan, true) && isValidSlot (0, ModTarget::clipDrive, true) && ! isValidSlot (0, ModTarget::tune, true)
                    && isValidSlot (3, ModTarget::synthWave, true) && ! isValidSlot (delayModChannel, ModTarget::delayTime, true)
                    && isValidSlot (delayModChannel, ModTarget::delayTime, false),
-               "assignment targets: a mod envelope only on Low/High Cut, Clip Drive/Cutoff (and the synth's Wave, Drive, Noise), never on DL");
+               "assignment targets: a mod envelope only on Pan, Low/High Cut, Clip Drive/Cutoff (and the synth's Wave, Drive, Noise), never on DL");
         std::set<int> listed;
         for (const auto t : editorModTargets)
             listed.insert ((int) t);
@@ -2911,7 +2912,7 @@ void testAssignmentEditor (const juce::File& outDir, const juce::File& sample)
                && slot().on && source->getText() == "PUNCH" && channel->getText() == "S1" && target->getText() == "Tune"
                && juce::roundToInt (depth->getValue()) == 25,
            "assignment editor: ADD creates PUNCH -> S1 Tune +25 % and opens its editor");
-    const juce::StringArray sampleTargets { "Tune", "Start", "Loop End", "Low Cut", "High Cut", "EQ 1 Freq", "EQ 1 Gain", "EQ 2 Freq", "EQ 2 Gain",
+    const juce::StringArray sampleTargets { "Tune", "Start", "Loop End", "Pan", "Low Cut", "High Cut", "EQ 1 Freq", "EQ 1 Gain", "EQ 2 Freq", "EQ 2 Gain",
                                             "Clip Drive", "Clip Cutoff", "Clip Resonance", "Clip Mix", "Flanger Delay", "Flanger Depth",
                                             "Flanger Feedback", "Flanger Mix", "Digitize Bits", "Digitize Rate", "Digitize Mix" };
     check (items (*target) == sampleTargets && items (*source) == juce::StringArray { "PUNCH", "Macro 2", "Macro 3", "Macro 4", "Mod Env 1",
@@ -2939,12 +2940,12 @@ void testAssignmentEditor (const juce::File& outDir, const juce::File& sample)
     choose (*channel, "S3");
     choose (*target, "Flanger Mix");
     choose (*source, "Mod Env 2");
-    check (slot().envelope == 1 && slot().channel == 2 && slot().target == ModTarget::lowCut
-               && items (*target) == juce::StringArray { "Low Cut", "High Cut", "Clip Drive", "Clip Cutoff" }
+    check (slot().envelope == 1 && slot().channel == 2 && slot().target == ModTarget::samplePan
+               && items (*target) == juce::StringArray { "Pan", "Low Cut", "High Cut", "Clip Drive", "Clip Cutoff" }
                && ! items (*channel, true).contains ("DL"),
            "assignment editor: Mod Env 2 offers only its targets (" + items (*target).joinIntoString (", ") + ") and not DL");
     choose (*source, "Macro 3");
-    check (slot().envelope < 0 && slot().macro == 2 && slot().target == ModTarget::lowCut, "assignment editor: back to a macro, the target stays");
+    check (slot().envelope < 0 && slot().macro == 2 && slot().target == ModTarget::samplePan, "assignment editor: back to a macro, the target stays");
 
     //--- Depth, UNI/BI, on/off
     depth->setValue (-60.0, juce::sendNotificationSync);
@@ -2960,7 +2961,7 @@ void testAssignmentEditor (const juce::File& outDir, const juce::File& sample)
     p->dispatchPendingMessages();
     auto* rows = findById (*editor, "assignments-rows");
     check (! editorPanel->isVisible() && rows != nullptr && rows->getNumChildComponents() == 2
-               && rows->getChildComponent (1)->getTitle() == "S3 Low Cut -60 %  (both directions)  (off)",
+               && rows->getChildComponent (1)->getTitle() == "S3 Pan -60 %  (both directions)  (off)",
            "assignment editor: LIST shows the row (" + (rows != nullptr && rows->getNumChildComponents() > 1 ? rows->getChildComponent (1)->getTitle() : juce::String()) + ")");
     clickButton (*editor, "assignment-row-1");
     check (list->getEditedSlot() == 0 && editorPanel->isVisible(), "assignment editor: a click on a row opens its editor");
@@ -6137,6 +6138,32 @@ void testModEnvelopes (const juce::File& outDir)
     envSlots.add (envSlot);
     macroSlots.add ({ 0, 0, ModTarget::highCut, 1.0f, false });
     {
+        // Pan (target 1 on a sample layer): the sum adds to the pan -1..1 (MP1: macro +0.5 -> left -6.02 dB;
+        // HK5: mod envelope flat 1 -> left silent; HK11: flat 0.5 -> left -6.02 dB).
+        auto levels = [&] (const juce::AudioBuffer<float>& b, int ch)
+        {
+            double e = 1e-30;
+            for (int i = (int) (0.05 * sr); i < (int) (0.35 * sr); ++i)
+                e += (double) b.getSample (ch, i) * b.getSample (ch, i);
+            return 10.0 * std::log10 (e);
+        };
+        ModSlots panMacro, panEnv;
+        panMacro.add ({ 0, 0, ModTarget::samplePan, 1.0f, false });
+        ModSlot e1 { 0, 0, ModTarget::samplePan, 1.0f, false };
+        e1.envelope = 0;
+        panEnv.add (e1);
+        const auto off = render (none, ModEnvelope(), 0.0f);
+        const auto mac = render (panMacro, ModEnvelope(), 0.5f);
+        const auto full = render (panEnv, shape ({ 1.0f, 1.0f, 1.0f }, 8), 0.0f);
+        const auto half = render (panEnv, shape ({ 0.5f, 0.5f, 0.5f }, 8), 0.0f);
+        const double macL = levels (mac, 0) - levels (off, 0), macR = levels (mac, 1) - levels (off, 1);
+        const double fullL = levels (full, 0) - levels (off, 0), halfL = levels (half, 0) - levels (off, 0);
+        check (std::abs (macL + 6.02) < 0.05 && std::abs (macR) < 0.05 && fullL < -100.0 && std::abs (halfL + 6.02) < 0.05,
+               "pan macro and mod envelope: the sum adds to the pan (macro 0.5: left " + juce::String (macL, 2) + " dB, right "
+                   + juce::String (macR, 2) + " dB; envelope 1: left " + juce::String (fullL, 1) + " dB; 0.5: " + juce::String (halfL, 2)
+                   + " dB) (MP1, HK5, HK11)");
+    }
+    {
         // A flat envelope at 0.5 is the macro at 0.5 after the start (HK10, HK11); it starts from 0 (HK5).
         const auto env = render (envSlots, shape ({ 0.5f, 0.5f, 0.5f }, 8), 0.0f);
         const auto mac = render (macroSlots, ModEnvelope(), 0.5f);
@@ -6512,7 +6539,7 @@ void testSynthWave (const juce::File& outDir)
            "synth wave macro: 0.375 with +10 % = knob at H 34.54 (" + juce::String (same, 1) + " dB, without macro "
                + juce::String (moved, 1) + " dB), 0.625 with -5 % = sine (" + juce::String (toSine, 1) + " dB)");
 
-    // Import: target 1 on the synth is the waveform; on a sample layer it is not supported.
+    // Import: target 1 on the synth is the waveform, on a sample layer the pan.
     {
         const auto folder = outDir.getChildFile ("wavemacro");
         folder.createDirectory();
@@ -6527,9 +6554,10 @@ void testSynthWave (const juce::File& outDir)
         bool note = false;
         for (const auto& n : notes)
             note = note || n.text.contains ("target that is not supported");
-        check (ok && slots.num == 1 && slots.slots[0].channel == synthChannel && slots.slots[0].target == ModTarget::synthWave
-                   && std::abs (slots.slots[0].amount - 0.2f) < 1e-6f && note,
-               "synth wave macro: import of target 1 on the synth; on a sample layer still not supported");
+        check (ok && slots.num == 2 && slots.slots[0].channel == synthChannel && slots.slots[0].target == ModTarget::synthWave
+                   && std::abs (slots.slots[0].amount - 0.2f) < 1e-6f && slots.slots[1].channel == 0
+                   && slots.slots[1].target == ModTarget::samplePan && std::abs (slots.slots[1].amount - 0.2f) < 1e-6f && ! note,
+               "import of target 1: the waveform on the synth, the pan on a sample layer");
     }
 }
 
