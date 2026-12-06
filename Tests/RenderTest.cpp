@@ -208,6 +208,8 @@ void testHitExport (const juce::File& outDir)
            "hit export: a successful replacement is a complete WAV");
 }
 
+juce::Component* findById (juce::Component& parent, const juce::String& id);
+
 void testFactoryPresets (const juce::File& outDir)
 {
     const juce::StringArray expected { "Punch Kick", "Deep Kick", "Layered Snare", "Clap", "Closed Hat", "Perc Hit" };
@@ -218,6 +220,18 @@ void testFactoryPresets (const juce::File& outDir)
     auto& p = static_cast<DrumStaplerProcessor&> (*instance);
     check (p.getPresetName() == "Punch Kick" && p.getLayerSample (0) != nullptr,
            "factory presets: a new plug-in opens with Punch Kick loaded");
+    {
+        // The EDIT page names the factory sample (it has no file) and an empty layer.
+        std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+        auto text = [&] (const juce::String& pageId)
+        {
+            auto* page = editor != nullptr ? findById (*editor, pageId) : nullptr;
+            auto* label = page != nullptr ? dynamic_cast<juce::Label*> (findById (*page, "sample-file")) : nullptr;
+            return label != nullptr ? label->getText() + " | " + label->getTooltip() : juce::String ("(no label)");
+        };
+        check (text ("edit-S1") == "kick attack | kick attack (factory sample)" && text ("edit-S2") == "No sample | ",
+               "factory presets: the EDIT page shows the name of a factory sample (" + text ("edit-S1") + " / " + text ("edit-S2") + ")");
+    }
 
     for (int i = 0; i < expected.size(); ++i)
     {
