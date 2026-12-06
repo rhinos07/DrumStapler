@@ -141,6 +141,7 @@ public:
     void gate();                       // note-off with the gate on: fades every layer out in 50 ms (stacker::gateSamples)
     void kill();                       // immediate stop
     bool isActive() const noexcept { return active; }
+    bool isFading() const noexcept { return active && fading; }
     int getNote() const noexcept { return note; }
     juce::uint64 getAge() const noexcept { return age; }
     void setAge (juce::uint64 a) noexcept { age = a; }

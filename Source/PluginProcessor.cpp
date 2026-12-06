@@ -232,6 +232,7 @@ void DrumStaplerProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
         v.prepare (sampleRate, preparedBlockSize);
     sendBuffer.setSize (4, preparedBlockSize);
     fx.prepare (sampleRate, preparedBlockSize);
+    refreshAudioSnapshot (true);
     updateEchoHistory();
 }
 
@@ -400,6 +401,7 @@ void DrumStaplerProcessor::setEnvelopes (const EnvelopeSet& set)
     {
         const juce::SpinLock::ScopedLockType sl (envelopeLock);
         envelopes = clean;
+        ++envelopeVersion;
     }
     sendChangeMessage();
 }
@@ -416,6 +418,7 @@ void DrumStaplerProcessor::setModSlots (const ModSlots& slots)
         const juce::SpinLock::ScopedLockType sl (envelopeLock);
         modSlots = slots;
         modSlots.num = juce::jlimit (0, maxModSlots, modSlots.num);
+        ++envelopeVersion;
     }
     sendChangeMessage();
 }
@@ -491,7 +494,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
 {
     const double sr = currentSampleRate;
     const float vel = (float) velocity / 127.0f;
-    const auto envs = getEnvelopes();
+    const auto& envs = audioEnvelopes;   // called on the audio thread
     // The measured velocity curve of Stacker (calibration step 4).
     const float velCurve = stacker::velocityCurve (vel);
     const bool keyTrackAll = param (ids::keyTrack) > 0.5f;
@@ -506,7 +509,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     const float scPitch = param (ids::scPitch);
     const float scSpread = param (ids::scSpread);
     constexpr int numAllLayers = numSampleLayers + 1;
-    const auto mod = evaluateMacros (getModSlots(), { param (macroId (0)), param (macroId (1)),
+    const auto mod = evaluateMacros (audioModSlots, { param (macroId (0)), param (macroId (1)),
                                                       param (macroId (2)), param (macroId (3)) });
 
     // Fixed offset of a layer: in ms, or with Scatter Sync in beats of the host tempo (VERIFIED, ERGEBNIS-OFFEN-66,
@@ -743,7 +746,7 @@ void DrumStaplerProcessor::buildVoiceSetup (int note, int velocity, VoiceSetup& 
     // Mod envelopes: the slots with an envelope as source and the control values of their targets.
     auto& M = setup.modEnv;
     M = {};
-    const auto allSlots = getModSlots();
+    const auto& allSlots = audioModSlots;
     for (int i = 0; i < allSlots.num; ++i)
     {
         const auto& slot = allSlots.slots[(size_t) i];
@@ -782,17 +785,32 @@ void DrumStaplerProcessor::handleNoteOn (int note, int velocity)
         for (auto& v : voices)
             v.choke();
 
-    // Free voice, or steal the oldest one.
+    // At most maxVoices sound at once. When they are all in use, the oldest one fades out over 5 ms (as with choke)
+    // instead of being cut, and the new hit starts at once on a free voice.
+    int sounding = 0;
+    DrumVoice* oldest = nullptr;
+    for (auto& v : voices)
+        if (v.isActive() && ! v.isFading())
+        {
+            ++sounding;
+            if (oldest == nullptr || v.getAge() < oldest->getAge())
+                oldest = &v;
+        }
+    if (sounding >= maxVoices && oldest != nullptr)
+        oldest->choke();
+
     DrumVoice* target = nullptr;
     for (auto& v : voices)
         if (! v.isActive()) { target = &v; break; }
 
+    // Every voice is busy, also the fading ones (many hits within 5 ms): cut the oldest fading voice.
     if (target == nullptr)
     {
-        target = &voices[0];
         for (auto& v : voices)
-            if (v.getAge() < target->getAge())
+            if (v.isFading() && (target == nullptr || v.getAge() < target->getAge()))
                 target = &v;
+        if (target == nullptr)
+            target = oldest != nullptr ? oldest : &voices[0];
         target->kill();
     }
 
@@ -848,7 +866,22 @@ void DrumStaplerProcessor::renderVoices (juce::AudioBuffer<float>& buffer, int s
     }
 }
 
-FxSettings DrumStaplerProcessor::readFxSettings() const
+void DrumStaplerProcessor::refreshAudioSnapshot (bool wait)
+{
+    if (wait)
+        envelopeLock.enter();
+    else if (! envelopeLock.tryEnter())
+        return;   // the message thread is writing: keep the last copy, try again next block
+    if (audioEnvelopeVersion != envelopeVersion)
+    {
+        audioEnvelopes = envelopes;
+        audioModSlots = modSlots;
+        audioEnvelopeVersion = envelopeVersion;
+    }
+    envelopeLock.exit();
+}
+
+FxSettings DrumStaplerProcessor::readMasterFxSettings() const
 {
     FxSettings s;
     s.drive = param (ids::fxDrive);
@@ -863,6 +896,24 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     s.compRelease = param (ids::fxCompRel);
     s.compMakeupDb = param (ids::fxCompMakeup);
     s.compMix = param (ids::fxCompMix);
+    return s;
+}
+
+FxSettings DrumStaplerProcessor::readFxSettings() const
+{
+    std::array<PumpEnvelope, numReturns> pumps;
+    ModSlots slots;
+    {
+        const juce::SpinLock::ScopedLockType sl (envelopeLock);
+        pumps = envelopes.pump;
+        slots = modSlots;
+    }
+    return buildFxSettings (slots, pumps);
+}
+
+FxSettings DrumStaplerProcessor::buildFxSettings (const ModSlots& slots, const std::array<PumpEnvelope, numReturns>& pumps) const
+{
+    FxSettings s = readMasterFxSettings();
     s.delaySeconds = param (ids::pDelaySyncOn) > 0.5f ? delaySyncBeats ((int) param (ids::pDelaySync)) * 60.0 / getTempo()
                                                       : param (ids::pDelayFree) * 0.001;
     s.delaySeconds = juce::jmin (s.delaySeconds, FxChain::maxDelaySeconds);    // VERIFIED: at most 4000 ms
@@ -871,8 +922,8 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     s.delayMix = param (ids::pDelayMix);
 
     // Macros on the master delay (Stacker: mod layer 4). They act all the time, not only at note-on.
-    const auto mod = evaluateMacros (getModSlots(), { param (macroId (0)), param (macroId (1)),
-                                                      param (macroId (2)), param (macroId (3)) });
+    const auto mod = evaluateMacros (slots, { param (macroId (0)), param (macroId (1)),
+                                              param (macroId (2)), param (macroId (3)) });
     s.delaySeconds = stacker::modulatedDelaySeconds (s.delaySeconds, mod.get (delayModChannel, ModTarget::delayTime));
     if (const float lengthSum = mod.get (delayModChannel, ModTarget::delayLength); lengthSum != 0.0f)
     {
@@ -906,11 +957,6 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
     s.roomMix = param (ids::pRoomMix);
     s.impulseHighPass = (int) param (ids::pRoomHiPass);
 
-    std::array<PumpEnvelope, numReturns> pumps;
-    {
-        const juce::SpinLock::ScopedLockType sl (envelopeLock);
-        pumps = envelopes.pump;
-    }
     for (int r = 0; r < numReturns; ++r)
     {
         auto& R = s.returns[(size_t) r];
@@ -946,6 +992,7 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         if (auto pos = ph->getPosition())
             if (auto bpm = pos->getBpm())
                 currentBpm = *bpm;
+    refreshAudioSnapshot (false);
 
     if (const int auditionVel = pendingAudition.exchange (0); auditionVel > 0)
     {
@@ -987,7 +1034,7 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     if (cursor < numSamples)
         renderVoices (buffer, cursor, numSamples - cursor);
 
-    fx.process (buffer, sendBuffer, numSamples, readFxSettings());
+    fx.process (buffer, sendBuffer, numSamples, buildFxSettings (audioModSlots, audioEnvelopes.pump));
     updateMetersAndScope (buffer, numSamples);
     midi.clear();
 }
