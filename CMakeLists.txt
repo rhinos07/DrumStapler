@@ -82,7 +82,13 @@ target_sources(DrumStapler PRIVATE ${DRUMSTAPLER_SOURCES})
 
 # The logo of the interface (logo-fuer-dunkel.svg from ui-konzept/logo/final). The test program
 # builds the editor too, so it links the same data.
-juce_add_binary_data(DrumStaplerData SOURCES Resources/logo-fuer-dunkel.svg)
+juce_add_binary_data(DrumStaplerData SOURCES
+    Resources/logo-fuer-dunkel.svg
+    Resources/factory_presets.xml
+    Resources/kick_attack.wav
+    Resources/snare_body.wav
+    Resources/clap_burst.wav
+    Resources/hat_metal.wav)
 
 target_compile_definitions(DrumStapler PUBLIC
     JUCE_WEB_BROWSER=0

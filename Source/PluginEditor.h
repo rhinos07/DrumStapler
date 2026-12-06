@@ -386,6 +386,8 @@ private:
     juce::TextButton fxActiveButton { "FX ACTIVE" };     // Drive, EQ or Compressor of the master change the sound
     ds::ui::GearButton gearButton;
     juce::ComboBox presetSource;
+    juce::TextButton factoryPresetButton { "Factory presets" };
+    juce::Rectangle<int> presetContentBounds;
     juce::TextButton stackerFolderButton { juce::String::fromUTF8 ("Choose Stacker folder\xe2\x80\xa6") };
     juce::Label stackerFolderHint;
     juce::File rejectedFolder;                  // last chosen folder if it has no presets

@@ -96,6 +96,8 @@ public:
     // Preset files (XML)
     bool savePresetFile (const juce::File& file);
     bool loadPresetFile (const juce::File& file);
+    static juce::StringArray getFactoryPresetNames();
+    bool loadFactoryPreset (const juce::String& name);
     juce::String getPresetName() const { return presetName; }
 
     // Sample Magic Stacker presets (.sk). The import is an approximation; 'notes' lists what was

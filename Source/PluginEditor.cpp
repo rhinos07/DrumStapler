@@ -509,7 +509,8 @@ ChannelStrip::ChannelStrip (DrumStaplerProcessor& p, int ch)
         askForSample = [this] (std::function<void (const juce::File&)> callback)
         {
             auto data = processor.getLayerSample (channel);
-            const auto start = data != nullptr ? data->file.getParentDirectory() : processor.getLibraryFolder();
+            const auto start = data != nullptr && data->file != juce::File() ? data->file.getParentDirectory()
+                                                                             : processor.getLibraryFolder();
             chooser = std::make_unique<juce::FileChooser> ("Choose a sample for " + channelShortName (channel), start, audioWildcard);
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                                   [callback] (const juce::FileChooser& fc) { callback (fc.getResult()); });
@@ -587,8 +588,11 @@ void ChannelStrip::refresh()
     if (isSynth())
         return;
     auto data = processor.getLayerSample (channel);
-    nameButton.setSampleName (data != nullptr ? data->file.getFileNameWithoutExtension().toUpperCase() : "NO SAMPLE");
-    nameButton.setTooltip ((data != nullptr ? data->file.getFullPathName() : juce::String ("Drop a sample on this channel"))
+    nameButton.setSampleName (data != nullptr ? data->displayName().toUpperCase() : "NO SAMPLE");
+    const auto description = data == nullptr ? juce::String ("Drop a sample on this channel")
+                            : (data->factoryId.isNotEmpty() ? data->displayName() + " (factory sample)"
+                                                            : data->file.getFullPathName());
+    nameButton.setTooltip (description
                            + "\nClick: open the channel. Click again: change between EDIT and FX.");
 }
 
@@ -648,7 +652,8 @@ void ChannelStrip::filesDropped (const juce::StringArray& files, int, int)
 void ChannelStrip::step (int direction)
 {
     auto data = processor.getLayerSample (channel);
-    const auto folder = data != nullptr ? data->file.getParentDirectory() : processor.getLibraryFolder();
+    const auto folder = data != nullptr && data->file != juce::File() ? data->file.getParentDirectory()
+                                                                      : processor.getLibraryFolder();
     const auto files = listAudioFilesInFolder (folder);
     if (files.isEmpty())
         return;
@@ -662,7 +667,8 @@ void ChannelStrip::step (int direction)
 void ChannelStrip::randomSample()
 {
     auto data = processor.getLayerSample (channel);
-    const auto folder = data != nullptr ? data->file.getParentDirectory() : processor.getLibraryFolder();
+    const auto folder = data != nullptr && data->file != juce::File() ? data->file.getParentDirectory()
+                                                                      : processor.getLibraryFolder();
     const auto files = listAudioFilesInFolder (folder);
     if (! files.isEmpty())
         processor.loadSampleIntoLayer (channel, files[juce::Random::getSystemRandom().nextInt (files.size())]);
@@ -1377,7 +1383,8 @@ void DrumStaplerEditor::layoutContent()
     savePresetButton.setBounds (presetRow.removeFromRight (64));
     presetSource.setBounds (presetRow.removeFromLeft (150));
     panel.removeFromTop (6);
-    presetTree.setBounds (panel);
+    presetContentBounds = panel;
+    factoryPresetButton.setBounds (panel.withHeight (24));
     panel.removeFromTop (8);
     stackerFolderButton.setBounds (panel.removeFromTop (28).withWidth (200));
     panel.removeFromTop (8);
@@ -1553,7 +1560,7 @@ void DrumStaplerEditor::updateHeading()
         if (view.selected != synthChannel)
         {
             const auto data = processor.getLayerSample (view.selected);
-            name = data != nullptr ? data->file.getFileNameWithoutExtension().toUpperCase() : juce::String ("NO SAMPLE");
+            name = data != nullptr ? data->displayName().toUpperCase() : juce::String ("NO SAMPLE");
         }
         text = channelShortName (view.selected) + dot + name + dot + (view.page == EditorViewState::Page::fx ? "FX" : view.page == EditorViewState::Page::mod ? "MOD" : "EDIT");
         colour = channelColour (view.selected);
@@ -1714,6 +1721,17 @@ void DrumStaplerEditor::createPresetPanel()
     };
     root.addChildComponent (presetSource);
 
+    factoryPresetButton.setComponentID ("right-factory-presets");
+    factoryPresetButton.onClick = [this]
+    {
+        juce::PopupMenu menu;
+        const juce::Component::SafePointer<DrumStaplerEditor> safe (this);
+        for (const auto& name : DrumStaplerProcessor::getFactoryPresetNames())
+            menu.addItem (name, [safe, name] { if (safe != nullptr) safe->processor.loadFactoryPreset (name); });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (factoryPresetButton).withDeletionCheck (*this));
+    };
+    root.addChildComponent (factoryPresetButton);
+
     askForFolder = [this] (const juce::String& title, const juce::File& start, FolderCallback callback)
     {
         chooser = std::make_unique<juce::FileChooser> (title, start);
@@ -1766,6 +1784,8 @@ void DrumStaplerEditor::updatePresetPanel()
 
     presetSource.setVisible (shown);
     savePresetButton.setVisible (shown);
+    factoryPresetButton.setVisible (shown && ! showsStackerPresets());
+    presetTree.setBounds (showsStackerPresets() ? presetContentBounds : presetContentBounds.withTrimmedTop (30));
     presetTree.setVisible (shown && hasRoot);
     stackerFolderButton.setVisible (shown && ! hasRoot);
     stackerFolderHint.setVisible (shown && ! hasRoot);
@@ -1878,7 +1898,9 @@ void DrumStaplerEditor::stepPreset (int direction)
     juce::Array<juce::File> presets;
     for (const auto& entry : juce::RangedDirectoryIterator (presetRoot, true, "*.dspreset;*.sk"))
         presets.add (entry.getFile());
-    if (presets.isEmpty())
+    const auto factory = showsStackerPresets() ? juce::StringArray() : DrumStaplerProcessor::getFactoryPresetNames();
+    const int count = factory.size() + presets.size();
+    if (count == 0)
         return;
 
     struct ByPath
@@ -1890,12 +1912,15 @@ void DrumStaplerEditor::stepPreset (int direction)
     } sorter;
     presets.sort (sorter);
 
-    int index = -1;
+    int index = factory.indexOf (processor.getPresetName());
     for (int i = 0; i < presets.size(); ++i)
         if (presets[i].getFileNameWithoutExtension() == processor.getPresetName())
-            index = i;
-    index = index < 0 ? 0 : (index + direction + presets.size()) % presets.size();
-    processor.loadPresetFile (presets[index]);
+            index = factory.size() + i;
+    index = index < 0 ? 0 : (index + direction + count) % count;
+    if (index < factory.size())
+        processor.loadFactoryPreset (factory[index]);
+    else
+        processor.loadPresetFile (presets[index - factory.size()]);
 }
 
 void DrumStaplerEditor::savePreset()

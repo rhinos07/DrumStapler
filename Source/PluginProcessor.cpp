@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "StackerCalibration.h"
+#include "BinaryData.h"
 
 using namespace ds;
 
@@ -12,6 +13,7 @@ namespace
     const juce::Identifier impulseProp ("impulse");
     const juce::Identifier libraryProp ("library");
     const juce::Identifier presetProp ("preset");
+    const juce::String factorySamplePrefix ("factory:");
     const juce::Identifier envelopesTag ("Envelopes");
     const juce::Identifier envOnProp ("on");
     const juce::Identifier envModeProp ("mode");
@@ -147,6 +149,14 @@ namespace
     }
 
     juce::Identifier layerProp (int layer) { return juce::Identifier ("layer" + juce::String (layer + 1)); }
+
+    const juce::XmlElement& factoryPresets()
+    {
+        static const auto presets = juce::XmlDocument::parse (juce::String::fromUTF8 (BinaryData::factory_presets_xml,
+                                                                                    BinaryData::factory_presets_xmlSize));
+        jassert (presets != nullptr);
+        return *presets;
+    }
 
     juce::PropertiesFile::Options settingsOptions()
     {
@@ -942,7 +952,9 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int i = 0; i < numSampleLayers; ++i)
     {
         auto data = getLayerSample (i);
-        files.setProperty (layerProp (i), data != nullptr ? data->file.getFullPathName() : juce::String(), nullptr);
+        const auto path = data == nullptr ? juce::String() : data->file.getFullPathName();
+        const auto reference = data != nullptr && data->factoryId.isNotEmpty() ? factorySamplePrefix + data->factoryId : path;
+        files.setProperty (layerProp (i), reference, nullptr);
     }
     files.setProperty (impulseProp, impulseFile.getFullPathName(), nullptr);
     files.setProperty (libraryProp, libraryFolder.getFullPathName(), nullptr);
@@ -1061,9 +1073,6 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     // default of a new parameter must therefore keep the sound of older presets.
     apvts.replaceState (state);
 
-    if (! files.isValid())
-        return;
-
     const juce::String lib = files.getProperty (libraryProp).toString();
     if (lib.isNotEmpty() && ! libraryFolder.isDirectory())
         libraryFolder = juce::File (lib);
@@ -1072,8 +1081,10 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
 
     for (int i = 0; i < numSampleLayers; ++i)
     {
-        const auto file = resolveFile (files.getProperty (layerProp (i)).toString());
-        if (! loadSampleIntoLayer (i, file))
+        const auto path = files.getProperty (layerProp (i)).toString();
+        if (path.startsWith (factorySamplePrefix))
+            storeSample (i, loadFactorySample (formatManager, path.substring (factorySamplePrefix.length())));
+        else if (! loadSampleIntoLayer (i, resolveFile (path)))
             clearLayer (i);
     }
 
@@ -1167,6 +1178,29 @@ bool DrumStaplerProcessor::loadPresetFile (const juce::File& file)
     return true;
 }
 
+juce::StringArray DrumStaplerProcessor::getFactoryPresetNames()
+{
+    juce::StringArray names;
+    for (auto* preset : factoryPresets().getChildIterator())
+        names.add (preset->getChildByName (filesTag)->getStringAttribute (presetProp));
+    return names;
+}
+
+bool DrumStaplerProcessor::loadFactoryPreset (const juce::String& name)
+{
+    for (auto* preset : factoryPresets().getChildIterator())
+    {
+        if (preset->getChildByName (filesTag)->getStringAttribute (presetProp) != name)
+            continue;
+
+        juce::MemoryBlock state;
+        copyXmlToBinary (*preset, state);
+        setStateInformation (state.getData(), (int) state.getSize());
+        return true;
+    }
+    return false;
+}
+
 //==============================================================================
 juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::MemoryBlock& state, double sampleRate,
                                                                 double maxSeconds, int velocity)
@@ -1257,5 +1291,7 @@ juce::AudioProcessorEditor* DrumStaplerProcessor::createEditor()
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new DrumStaplerProcessor();
+    auto processor = std::make_unique<DrumStaplerProcessor>();
+    processor->loadFactoryPreset ("Punch Kick");
+    return processor.release();
 }

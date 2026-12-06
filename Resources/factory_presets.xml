@@ -1,0 +1,84 @@
+<FactoryPresets>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-8"/>
+    <PARAM id="S_fstart" value="165"/>
+    <PARAM id="S_fend" value="51"/>
+    <PARAM id="S_pdecay" value="24"/>
+    <PARAM id="S_decay" value="210"/>
+    <PARAM id="S_click" value="0.03"/>
+    <PARAM id="S_drive" value="0.12"/>
+    <PARAM id="L1_gain" value="-10"/>
+    <Files preset="Punch Kick" layer1="factory:kick_attack"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-8"/>
+    <PARAM id="S_fstart" value="98"/>
+    <PARAM id="S_fend" value="39"/>
+    <PARAM id="S_pdecay" value="38"/>
+    <PARAM id="S_attack" value="1.5"/>
+    <PARAM id="S_decay" value="570"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_drive" value="0.05"/>
+    <Files preset="Deep Kick"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-5"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-5"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_decay" value="145"/>
+    <PARAM id="S_noise" value="0.8"/>
+    <PARAM id="S_ndecay" value="155"/>
+    <PARAM id="S_nmode" value="2"/>
+    <PARAM id="S_ntone" value="3800"/>
+    <PARAM id="S_nwidth" value="0.24"/>
+    <Files preset="Layered Snare" layer1="factory:snare_body"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-11"/>
+    <PARAM id="L1_pan" value="-0.22"/>
+    <PARAM id="L2_gain" value="-12"/>
+    <PARAM id="L2_pan" value="0.24"/>
+    <PARAM id="L2_offset" value="11"/>
+    <PARAM id="L3_gain" value="-9"/>
+    <PARAM id="L3_offset" value="24"/>
+    <PARAM id="L3_tune" value="-3"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_gain" value="-16"/>
+    <PARAM id="S_noise" value="0.63"/>
+    <PARAM id="S_ndecay" value="105"/>
+    <PARAM id="S_nmode" value="2"/>
+    <PARAM id="S_ntone" value="2150"/>
+    <PARAM id="S_offset" value="25"/>
+    <Files preset="Clap" layer1="factory:clap_burst" layer2="factory:clap_burst" layer3="factory:clap_burst"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="L1_fon" value="1"/>
+    <PARAM id="L1_hp" value="4900"/>
+    <PARAM id="L1_lp" value="13900"/>
+    <Files preset="Closed Hat" layer1="factory:hat_metal"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-7"/>
+    <PARAM id="S_fstart" value="635"/>
+    <PARAM id="S_fend" value="274"/>
+    <PARAM id="S_pdecay" value="16"/>
+    <PARAM id="S_decay" value="165"/>
+    <PARAM id="S_wavepos" value="0.77"/>
+    <PARAM id="S_click" value="0.10"/>
+    <PARAM id="S_fon" value="1"/>
+    <PARAM id="S_lp" value="11400"/>
+    <PARAM id="MAC_1" value="0.2"/>
+    <Macros name1="Shade">
+      <Slot macro="0" channel="3" target="highCut" amount="-0.95" bipolar="0"/>
+    </Macros>
+    <Files preset="Perc Hit"/>
+  </DrumStapler>
+</FactoryPresets>
