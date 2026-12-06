@@ -13,6 +13,7 @@
 #include <tuple>
 #include <complex>
 #include <iostream>
+#include <thread>
 
 using namespace ds;
 
@@ -5702,6 +5703,61 @@ void testImpulseSends (const juce::File& outDir)
         ir.setSample (0, 100, 0.5f);
         ir.setSample (1, 300, 0.25f);
         DrumStaplerProcessor::writeWavFile (ir, 44100.0, irFile);
+    }
+    {
+        FxChain chain;
+        const bool initialLoad = chain.loadImpulse (irFile);
+        chain.prepare (sr, blockSize);
+        check (initialLoad && chain.currentImpulseSize() == 2000, "impulse handoff: loaded before the first block");
+
+        std::atomic<bool> running { true }, finite { true };
+        std::atomic<int> observedSize { -1 };
+        std::thread audio ([&]
+        {
+            FxSettings settings;
+            settings.roomMix = 1.0f;
+            settings.duck = 0.0f;
+            juce::AudioBuffer<float> output (2, blockSize), sends (4, blockSize);
+            sends.clear();
+            sends.setSample (2, 0, 0.5f);
+            sends.setSample (3, 0, 0.5f);
+            while (running.load())
+            {
+                output.clear();
+                chain.process (output, sends, blockSize, settings);
+                if (! analyse (output).finite)
+                    finite.store (false);
+                observedSize.store (chain.currentImpulseSize());
+                juce::Thread::sleep (1);
+            }
+        });
+
+        auto waitForSize = [&] (int size)
+        {
+            for (int attempt = 0; attempt < 400; ++attempt)
+            {
+                if (observedSize.load() == size)
+                    return true;
+                juce::Thread::sleep (5);
+            }
+            return false;
+        };
+        const bool started = waitForSize (2000);
+        ImpulseShape shape;
+        shape.end = 0.75f;
+        chain.setImpulseShape (shape);
+        shape.end = 0.5f;
+        chain.setImpulseShape (shape);
+        const bool reshaped = waitForSize (1000);
+        const bool removed = ! chain.loadImpulse ({}) && waitForSize (0);
+        const bool restored = chain.loadImpulse (irFile) && waitForSize (2000);
+        running.store (false);
+        audio.join();
+
+        check (started && reshaped && removed && restored && finite.load(),
+               "impulse handoff: reshape, remove and reload during audio processing");
+        chain.prepare (44100.0, blockSize);
+        check (chain.currentImpulseSize() == 2000, "impulse handoff: a host rate change preserves the impulse sample count");
     }
     // Send B gets a unit impulse at sample 0; the dry signal is silent. Returns the output.
     auto runReturn = [&] (ImpulseShape shape, int highPass, int total)
