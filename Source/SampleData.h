@@ -25,9 +25,15 @@ struct SampleData
 
 using SampleDataPtr = std::shared_ptr<const SampleData>;
 
-// Loads a WAV/AIFF/FLAC/OGG file. Returns nullptr if the file cannot be read.
-// Files longer than maxSeconds are truncated.
-SampleDataPtr loadSampleFile (juce::AudioFormatManager& formats, const juce::File& file, double maxSeconds = 30.0);
+// Limits for every load, independent of what the file header claims.
+constexpr double minSampleFileRate = 1000.0;
+constexpr double maxSampleFileRate = 768000.0;
+constexpr juce::int64 maxSampleFrames = 30 * 384000;   // 30 s at 384 kHz, about 88 MB in stereo
+
+// Loads a WAV/AIFF/FLAC/OGG file. Returns nullptr if the file cannot be read; error, if given, then says why.
+// Files longer than maxSeconds (or maxSampleFrames) are truncated.
+SampleDataPtr loadSampleFile (juce::AudioFormatManager& formats, const juce::File& file, double maxSeconds = 30.0,
+                              juce::String* error = nullptr);
 SampleDataPtr loadFactorySample (juce::AudioFormatManager& formats, const juce::String& id);
 
 // Returns the audio files in the folder, sorted by name.

@@ -126,6 +126,7 @@ void ChannelFilter::process (float& left, float& right) noexcept
 
 void DrumVoice::prepare (double newSampleRate, int maxBlockSize)
 {
+    maxBlockSize = juce::jmax (1, maxBlockSize);
     sampleRate = newSampleRate;
     gateLength = stacker::gateSamples (sampleRate);
     juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) maxBlockSize, 2 };
@@ -301,7 +302,16 @@ void DrumVoice::render (juce::AudioBuffer<float>& out, juce::AudioBuffer<float>&
     if (! active || numSamples <= 0)
         return;
 
-    jassert (numSamples <= scratch.getNumSamples());
+    // Never write past the scratch buffers: a longer block is rendered in pieces of the prepared size.
+    const int maxBlock = scratch.getNumSamples();
+    if (numSamples > maxBlock)
+    {
+        if (maxBlock <= 0)
+            return;
+        for (int done = 0; done < numSamples; done += maxBlock)
+            render (out, sends, startSample + done, juce::jmin (maxBlock, numSamples - done), channelPeaks);
+        return;
+    }
     scratch.clear (0, numSamples);
     bool anySend = false;
 

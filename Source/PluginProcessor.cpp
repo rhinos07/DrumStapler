@@ -225,12 +225,13 @@ float DrumStaplerProcessor::param (const juce::String& id) const
 void DrumStaplerProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
+    // A host may prepare with a block size of 0; voices, sends and effects all use the same size of at least 1.
     preparedBlockSize = juce::jmax (1, samplesPerBlock);
     sampleClock = 0;
     for (auto& v : voices)
-        v.prepare (sampleRate, samplesPerBlock);
+        v.prepare (sampleRate, preparedBlockSize);
     sendBuffer.setSize (4, preparedBlockSize);
-    fx.prepare (sampleRate, samplesPerBlock);
+    fx.prepare (sampleRate, preparedBlockSize);
     updateEchoHistory();
 }
 
@@ -284,12 +285,12 @@ void DrumStaplerProcessor::storeSample (int layer, SampleDataPtr data)
     sendChangeMessage();
 }
 
-bool DrumStaplerProcessor::loadSampleIntoLayer (int layer, const juce::File& file)
+bool DrumStaplerProcessor::loadSampleIntoLayer (int layer, const juce::File& file, juce::String* error)
 {
     if (! juce::isPositiveAndBelow (layer, numSampleLayers))
         return false;
 
-    auto data = loadSampleFile (formatManager, file);
+    auto data = loadSampleFile (formatManager, file, 30.0, error);
     if (data == nullptr)
         return false;
 
@@ -421,19 +422,38 @@ void DrumStaplerProcessor::setModSlots (const ModSlots& slots)
 
 juce::String DrumStaplerProcessor::getMacroName (int macro) const
 {
+    const juce::ScopedLock lock (namesLock);
     return macroNames[(size_t) juce::jlimit (0, numMacros - 1, macro)];
 }
 
 void DrumStaplerProcessor::setMacroName (int macro, const juce::String& name)
 {
-    macroNames[(size_t) juce::jlimit (0, numMacros - 1, macro)] = name.trim().isEmpty() ? "Macro " + juce::String (macro + 1)
-                                                                                         : name.trim();
+    const auto newName = name.trim().isEmpty() ? "Macro " + juce::String (macro + 1) : name.trim();
+    {
+        const juce::ScopedLock lock (namesLock);
+        macroNames[(size_t) juce::jlimit (0, numMacros - 1, macro)] = newName;
+    }
     sendChangeMessage();
+}
+
+juce::File DrumStaplerProcessor::getLibraryFolder() const
+{
+    const juce::ScopedLock lock (namesLock);
+    return libraryFolder;
+}
+
+juce::File DrumStaplerProcessor::getStackerFolder() const
+{
+    const juce::ScopedLock lock (namesLock);
+    return stackerFolder;
 }
 
 void DrumStaplerProcessor::setLibraryFolder (const juce::File& folder)
 {
-    libraryFolder = folder;
+    {
+        const juce::ScopedLock lock (namesLock);
+        libraryFolder = folder;
+    }
     audioIndexValid = false;
     settings->setValue ("libraryFolder", folder.getFullPathName());
     settings->saveIfNeeded();
@@ -442,11 +462,14 @@ void DrumStaplerProcessor::setLibraryFolder (const juce::File& folder)
 
 void DrumStaplerProcessor::setStackerFolder (const juce::File& folder)
 {
-    stackerFolder = folder;
+    {
+        const juce::ScopedLock lock (namesLock);
+        stackerFolder = folder;
+    }
     audioIndexValid = false;
     settings->setValue ("stackerFolder", folder.getFullPathName());
     settings->saveIfNeeded();
-    if (! libraryFolder.isDirectory() && folder.getChildFile ("AudioFiles").isDirectory())
+    if (! getLibraryFolder().isDirectory() && folder.getChildFile ("AudioFiles").isDirectory())
         setLibraryFolder (folder.getChildFile ("AudioFiles"));
     sendChangeMessage();
 }
@@ -1017,10 +1040,11 @@ juce::File DrumStaplerProcessor::resolveFile (const juce::String& path, bool& am
 
     // The project may come from another computer: search the library folder by file name. Never pick one of
     // several files of the same name at random: prefer the one in a folder of the same name, else none.
-    if (! libraryFolder.isDirectory())
+    const auto library = getLibraryFolder();
+    if (! library.isDirectory())
         return f;
     juce::Array<juce::File> matches;
-    for (const auto& entry : juce::RangedDirectoryIterator (libraryFolder, true, f.getFileName(), juce::File::findFiles))
+    for (const auto& entry : juce::RangedDirectoryIterator (library, true, f.getFileName(), juce::File::findFiles))
         matches.add (entry.getFile());
     if (matches.size() == 1)
         return matches.getFirst();
@@ -1051,7 +1075,7 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     }
     const auto impulse = getImpulseFile();
     files.setProperty (impulseProp, impulse != juce::File() ? impulse.getFullPathName() : getMissingImpulse().reference, nullptr);
-    files.setProperty (libraryProp, libraryFolder.getFullPathName(), nullptr);
+    files.setProperty (libraryProp, getLibraryFolder().getFullPathName(), nullptr);
     const auto selection = getPresetSelection();
     files.setProperty (presetProp, selection.name, nullptr);
     if (selection.filePath.isNotEmpty())
@@ -1085,7 +1109,7 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.removeChild (state.getChildWithName (macrosTag), nullptr);
     juce::ValueTree macroTree (macrosTag);
     for (int m = 0; m < numMacros; ++m)
-        macroTree.setProperty (macroNameProp (m), macroNames[(size_t) m], nullptr);
+        macroTree.setProperty (macroNameProp (m), getMacroName (m), nullptr);
     const auto slots = getModSlots();
     for (int i = 0; i < slots.num; ++i)
     {
@@ -1147,8 +1171,13 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     const auto macroTree = state.getChildWithName (macrosTag);
     state.removeChild (macroTree, nullptr);
     ModSlots slots;
-    for (int m = 0; m < numMacros; ++m)
-        macroNames[(size_t) m] = macroTree.getProperty (macroNameProp (m), "Macro " + juce::String (m + 1)).toString();
+    {
+        std::array<juce::String, numMacros> names;
+        for (int m = 0; m < numMacros; ++m)
+            names[(size_t) m] = macroTree.getProperty (macroNameProp (m), "Macro " + juce::String (m + 1)).toString();
+        const juce::ScopedLock lock (namesLock);
+        macroNames = names;
+    }
     for (const auto& t : macroTree)
     {
         if (! t.hasType (slotTag))
@@ -1172,8 +1201,12 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     apvts.replaceState (state);
 
     const juce::String lib = files.getProperty (libraryProp).toString();
-    if (lib.isNotEmpty() && ! libraryFolder.isDirectory())
-        libraryFolder = juce::File (lib);
+    if (lib.isNotEmpty())
+    {
+        const juce::ScopedLock lock (namesLock);
+        if (! libraryFolder.isDirectory())
+            libraryFolder = juce::File (lib);
+    }
 
     setPresetSelection ({ files.getProperty (presetProp, "Default").toString(),
                           files.getProperty (presetFileProp).toString(),

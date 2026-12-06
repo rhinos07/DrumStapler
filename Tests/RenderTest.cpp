@@ -7237,6 +7237,137 @@ void testCountHistoryThreads()
                                          + juce::String (pending) + " -> " + juce::String (done) + " samples)");
 }
 
+// Issue #81: a host preparation with block size 0 gives every voice, the sends and the effects a size of at least 1;
+// later blocks of 1 and 512 samples render without writing past a buffer.
+void testZeroBlockPreparation()
+{
+    std::unique_ptr<juce::AudioProcessor> instance (createPluginFilter());
+    auto& p = static_cast<DrumStaplerProcessor&> (*instance);
+    p.prepareToPlay (48000.0, 0);
+    const auto tiny = analyse (renderNotes (p, 48000.0, 1, 0.05, { 0.0 }));
+    const auto large = analyse (renderNotes (p, 48000.0, 512, 0.5, { 0.0, 0.1 }));
+    check (tiny.finite && tiny.peak > 0.0f && large.finite && large.peak > 0.0f,
+           "zero block preparation: blocks of 1 and 512 samples after a preparation with 0 render (peaks "
+               + juce::String (tiny.peak, 3) + ", " + juce::String (large.peak, 3) + ")");
+}
+
+namespace
+{
+// Writes a short valid WAV, then changes the sample rate and/or data size in its header.
+juce::File writeDamagedWav (const juce::File& file, std::optional<juce::uint32> rate, std::optional<juce::uint32> dataBytes)
+{
+    juce::AudioBuffer<float> b (2, 1000);
+    for (int i = 0; i < b.getNumSamples(); ++i)
+        for (int ch = 0; ch < 2; ++ch)
+            b.setSample (ch, i, 0.5f * std::sin (0.05f * (float) i));
+    file.deleteFile();
+    DrumStaplerProcessor::writeWavFile (b, 48000.0, file);
+    juce::MemoryBlock bytes;
+    file.loadFileAsData (bytes);
+    auto* d = static_cast<char*> (bytes.getData());
+    auto find = [&] (const char* id) -> int
+    {
+        for (int i = 12; i + 8 <= (int) bytes.getSize(); ++i)
+            if (std::memcmp (d + i, id, 4) == 0)
+                return i;
+        return -1;
+    };
+    const int fmt = find ("fmt "), data = find ("data");
+    if (rate.has_value() && fmt >= 0)
+    {
+        const juce::uint32 r = juce::ByteOrder::swapIfBigEndian (*rate);
+        std::memcpy (d + fmt + 12, &r, 4);
+    }
+    if (dataBytes.has_value() && data >= 0)
+    {
+        const juce::uint32 n = juce::ByteOrder::swapIfBigEndian (*dataBytes);
+        std::memcpy (d + data + 4, &n, 4);
+    }
+    file.replaceWithData (bytes.getData(), bytes.getSize());
+    return file;
+}
+}
+
+// Issue #82: every load is limited by a fixed frame count, and a header with an implausible rate is refused with a reason.
+void testDamagedSampleHeaders (const juce::File& outDir)
+{
+    const auto folder = outDir.getChildFile ("damagedwav");
+    folder.createDirectory();
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    auto load = [&formats] (const juce::File& f, juce::String& error) -> ds::SampleDataPtr
+    {
+        try
+        {
+            return ds::loadSampleFile (formats, f, 30.0, &error);
+        }
+        catch (...)
+        {
+            error = "exception";
+            return nullptr;
+        }
+    };
+
+    juce::String okError, rateError, lengthError, bothError, wideError;
+    const auto ok = load (writeDamagedWav (folder.getChildFile ("ok.wav"), std::nullopt, std::nullopt), okError);
+    const auto hugeRate = load (writeDamagedWav (folder.getChildFile ("rate.wav"), 4000000000u, std::nullopt), rateError);
+    const auto hugeLength = load (writeDamagedWav (folder.getChildFile ("length.wav"), std::nullopt, 0xfffffff0u), lengthError);
+    const auto both = load (writeDamagedWav (folder.getChildFile ("both.wav"), 4000000000u, 0xfffffff0u), bothError);
+    const auto wide = load (writeDamagedWav (folder.getChildFile ("wide.wav"), 700000u, 0xfffffff0u), wideError);
+
+    check (ok != nullptr && ok->numFrames() == 1000, "damaged samples: an intact file loads all 1000 frames");
+    check (hugeRate == nullptr && rateError.contains ("sample rate") && both == nullptr && bothError.contains ("sample rate"),
+           "damaged samples: a header rate of 4 GHz is refused with a reason, also with a huge length (" + rateError + ")");
+    check (hugeLength != nullptr && hugeLength->numFrames() <= (int) (30.0 * 48000.0) && lengthError.isEmpty(),
+           "damaged samples: a length beyond the file stays within 30 s (" + juce::String (hugeLength != nullptr ? hugeLength->numFrames() : -1)
+               + " frames)");
+    check (wide != nullptr && wide->numFrames() <= (int) ds::maxSampleFrames && wideError.isEmpty(),
+           "damaged samples: a high rate with a huge length stays within the fixed frame limit ("
+               + juce::String (wide != nullptr ? wide->numFrames() : -1) + " of " + juce::String (ds::maxSampleFrames) + ")");
+
+    DrumStaplerProcessor p;
+    juce::String error;
+    const bool loaded = p.loadSampleIntoLayer (0, folder.getChildFile ("rate.wav"), &error);
+    check (! loaded && error.contains ("sample rate"), "damaged samples: the layer load reports why (" + error + ")");
+    folder.deleteRecursively();
+}
+
+// Issue #83: macro names and folders survive state saves and restores on one thread while another renames macros and
+// reads the folders. ThreadSanitizer shows races here; a normal build checks that the names stay whole.
+void testNamesThreads()
+{
+    DrumStaplerProcessor p;
+    for (int m = 0; m < ds::numMacros; ++m)
+        p.setMacroName (m, "State " + juce::String (m + 1));
+    juce::MemoryBlock state;
+    p.getStateInformation (state);
+
+    std::atomic<bool> stop { false };
+    std::atomic<int> badNames { 0 };
+    std::thread host ([&p, &state, &stop]
+    {
+        for (int i = 0; i < 300 && ! stop.load(); ++i)
+        {
+            juce::MemoryBlock saved;
+            p.getStateInformation (saved);
+            p.setStateInformation (state.getData(), (int) state.getSize());
+        }
+    });
+    for (int i = 0; i < 3000; ++i)
+    {
+        const int m = i % ds::numMacros;
+        p.setMacroName (m, "Editor name with some length " + juce::String (i));
+        const auto name = p.getMacroName (m);
+        if (! (name.startsWith ("Editor name with some length ") || name.startsWith ("State ")))
+            ++badNames;
+        juce::ignoreUnused (p.getLibraryFolder().getFullPathName(), p.getStackerFolder().getFullPathName());
+    }
+    stop = true;
+    host.join();
+    check (badNames.load() == 0, "macro names: renames during state saves and restores on another thread stay whole ("
+                                     + juce::String (badNames.load()) + " broken)");
+}
+
 void testDelayEchoCount (const juce::File& outDir)
 {
     auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
@@ -9986,6 +10117,9 @@ int main (int argc, char* argv[])
     testSaveFileNames (outDir);
     testDelayFeedbackLimit();
     testCountHistoryThreads();
+    testZeroBlockPreparation();
+    testDamagedSampleHeaders (outDir);
+    testNamesThreads();
     testDigitize (outDir);
     testStartMacro (outDir);
     testSynthWave (outDir);
