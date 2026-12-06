@@ -157,14 +157,20 @@ jobs:
           - name: ASan and UBSan (Debug)
             key: asan
             build_type: Debug
+            cc: gcc
+            cxx: g++
             flags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
             env: "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1"
           - name: ThreadSanitizer
             key: tsan
             build_type: RelWithDebInfo
+            # Clang: the ThreadSanitizer of GCC 11 does not intercept pthread_cond_clockwait, which
+            # std::condition_variable uses on this glibc. It then misses that a wait releases its mutex and reports
+            # false deadlocks and double locks in JUCE's WaitableEvent.
+            cc: clang
+            cxx: clang++
             flags: "-fsanitize=thread -fno-omit-frame-pointer"
-            # The suppressions cover one false report in JUCE's timer thread (see the file).
-            env: "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1:suppressions=.github/tsan-suppressions.txt"
+            env: "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1"
 
     steps:
       - uses: actions/checkout@v5
@@ -181,6 +187,7 @@ jobs:
       - name: Configure
         run: >
           cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
           -DCMAKE_C_FLAGS="${{ matrix.flags }}" -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
           -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.flags }}"
 
