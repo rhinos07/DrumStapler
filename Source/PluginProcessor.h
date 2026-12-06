@@ -62,7 +62,7 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     // Samples (call from the message thread). Loading or removing a sample also ends a missing reference (relink).
-    bool loadSampleIntoLayer (int layer, const juce::File& file);
+    bool loadSampleIntoLayer (int layer, const juce::File& file, juce::String* error = nullptr);
     void clearLayer (int layer);
     ds::SampleDataPtr getLayerSample (int layer) const;
 
@@ -102,7 +102,7 @@ public:
     juce::File getImpulseFile() const;
 
     // Folder of the old sample library; used as start folder in the browser.
-    juce::File getLibraryFolder() const { return libraryFolder; }
+    juce::File getLibraryFolder() const;
     void setLibraryFolder (const juce::File& folder);
 
     // Plays one hit from the editor (pad button).
@@ -134,7 +134,7 @@ public:
     bool hasImportStatus() const;
 
     // Root folder of the Stacker installation (contains "AudioFiles" and "Presets").
-    juce::File getStackerFolder() const { return stackerFolder; }
+    juce::File getStackerFolder() const;
     void setStackerFolder (const juce::File& folder);
     static juce::File getPresetFolder();
 
@@ -231,8 +231,10 @@ private:
     std::array<MissingMedia, ds::numSampleLayers> missingSamples;
     MissingMedia missingImpulse;
     juce::File impulseFile;
-    juce::File libraryFolder;
-    juce::File stackerFolder;
+    // Macro names and folders: written by state restore (any thread) and the editor, read by both.
+    mutable juce::CriticalSection namesLock;
+    juce::File libraryFolder;                   // guarded by namesLock
+    juce::File stackerFolder;                   // guarded by namesLock
 
     // Audio files below the library and Stacker folders by lower-case file name (built on demand).
     mutable std::map<juce::String, juce::Array<juce::File>> audioIndex;
@@ -241,7 +243,7 @@ private:
     mutable juce::SpinLock envelopeLock;
     ds::EnvelopeSet envelopes;
     ds::ModSlots modSlots;                      // guarded by envelopeLock
-    std::array<juce::String, ds::numMacros> macroNames { "Macro 1", "Macro 2", "Macro 3", "Macro 4" };
+    std::array<juce::String, ds::numMacros> macroNames { "Macro 1", "Macro 2", "Macro 3", "Macro 4" };   // guarded by namesLock
 
     std::array<ds::DrumVoice, ds::maxVoices> voices;
     juce::uint64 voiceCounter = 0;

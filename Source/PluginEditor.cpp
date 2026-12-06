@@ -661,9 +661,22 @@ bool ChannelStrip::isInterestedInFileDrag (const juce::StringArray& files)
 void ChannelStrip::filesDropped (const juce::StringArray& files, int, int)
 {
     dragOver = false;
+    juce::String error, failed;
+    bool loaded = false;
     for (const auto& f : files)
-        if (processor.loadSampleIntoLayer (channel, juce::File (f)))
+    {
+        if (! isSupportedAudioFile (juce::File (f)))
+            continue;
+        if (processor.loadSampleIntoLayer (channel, juce::File (f), &error))
+        {
+            loaded = true;
             break;
+        }
+        failed = f;
+    }
+    if (! loaded && failed.isNotEmpty())
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "DrumStapler",
+                                                "Cannot load " + juce::File (failed).getFileName() + ":\n" + error);
     repaint();
 }
 
@@ -697,9 +710,10 @@ void ChannelStrip::chooseFile()
     const juce::Component::SafePointer<ChannelStrip> safe (this);
     askForSample ([safe] (const juce::File& file)
     {
-        if (safe != nullptr && file.existsAsFile() && ! safe->processor.loadSampleIntoLayer (safe->channel, file))
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                    "DrumStapler", "Cannot read this file:\n" + file.getFullPathName());
+        juce::String error;
+        if (safe != nullptr && file.existsAsFile() && ! safe->processor.loadSampleIntoLayer (safe->channel, file, &error))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "DrumStapler",
+                                                    "Cannot read this file:\n" + file.getFullPathName() + "\n\n" + error);
     });
 }
 

@@ -249,7 +249,7 @@ juce::File DrumStaplerProcessor::findAudioByName (const juce::String& normalised
     if (! audioIndexValid)
     {
         audioIndex.clear();
-        for (const auto& base : { libraryFolder, stackerFolder })
+        for (const auto& base : { getLibraryFolder(), getStackerFolder() })
             if (base.isDirectory())
                 for (const auto& entry : juce::RangedDirectoryIterator (base, true, "*", juce::File::findFiles))
                 {
@@ -293,7 +293,7 @@ juce::File DrumStaplerProcessor::resolveStackerPath (const juce::String& rawPath
     const auto relative = normalised.fromFirstOccurrenceOf ("AudioFiles/", false, true);
     if (relative.isNotEmpty())
     {
-        for (const auto& base : { stackerFolder.getChildFile ("AudioFiles"), libraryFolder })
+        for (const auto& base : { getStackerFolder().getChildFile ("AudioFiles"), getLibraryFolder() })
             if (base.isDirectory())
             {
                 const auto candidate = base.getChildFile (relative);
