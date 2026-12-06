@@ -344,6 +344,8 @@ private:
     void savePreset();
     void stepPreset (int direction);
     void exportWav();
+    // Writes the file at once, or asks first when it exists and the save dialog asked about another name.
+    void confirmOverwrite (const juce::File& checkedByDialog, const juce::File& file, std::function<void (const juce::File&)> write);
 
     DrumStaplerProcessor& processor;
     ds::ui::DrumLookAndFeel lookAndFeel;

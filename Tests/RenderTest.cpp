@@ -8,6 +8,7 @@
 #include "Flanger.h"
 #include "EnvelopeEditor.h"
 #include "DrumVoice.h"
+#include "FileNames.h"
 #include <map>
 #include <set>
 #include <tuple>
@@ -6946,6 +6947,104 @@ void testStartMacro (const juce::File& outDir)
     }
 }
 
+// Issue #84: a typed name with dots keeps them, the extension is only appended when it is missing, and a final
+// name other than the one the dialog checked needs its own overwrite question.
+void testSaveFileNames (const juce::File& outDir)
+{
+    const auto folder = outDir.getChildFile ("savenames");
+    folder.deleteRecursively();
+    folder.createDirectory();
+    juce::StringArray wrong;
+    auto expect = [&] (const juce::String& typed, const juce::String& ext, const juce::String& want)
+    {
+        const auto got = ds::withExtensionIfMissing (folder.getChildFile (typed), ext).getFileName();
+        if (got != want)
+            wrong.add (typed + " -> " + got);
+    };
+    expect ("Kick v1.2", "dspreset", "Kick v1.2.dspreset");
+    expect ("Kick v1.2.dspreset", "dspreset", "Kick v1.2.dspreset");
+    expect ("Kick", "dspreset", "Kick.dspreset");
+    expect ("Snare 1.5 dB", "wav", "Snare 1.5 dB.wav");
+    expect ("Snare.WAV", "wav", "Snare.WAV");
+    expect ("Hat.final", "wav", "Hat.final.wav");
+
+    // The dialog asked about "Kick v1.2"; "Kick v1.2.dspreset" exists, so it needs a question. A name the dialog
+    // checked itself, or a new file, does not.
+    const auto typed = folder.getChildFile ("Kick v1.2");
+    const auto finalFile = ds::withExtensionIfMissing (typed, "dspreset");
+    finalFile.replaceWithText ("x");
+    const bool asks = ds::needsOverwriteQuestion (typed, finalFile);
+    const bool sameNoAsk = ! ds::needsOverwriteQuestion (finalFile, finalFile);
+    const bool newNoAsk = ! ds::needsOverwriteQuestion (folder.getChildFile ("New"), folder.getChildFile ("New.wav"));
+    check (wrong.isEmpty() && asks && sameNoAsk && newNoAsk,
+           "save names: dots in a name are kept, the extension is only added when missing, and a changed final name that "
+           "exists asks again (" + wrong.joinIntoString (", ") + ")");
+    folder.deleteRecursively();
+}
+
+// Issue #85: the feedback that reaches the delay line stays below 1 at the top of the control.
+void testDelayFeedbackLimit()
+{
+    ds::FxSettings s;
+    s.delaySeconds = 0.01;      // 480 samples
+    s.delayFeedback = 1.0f;
+    s.delayMix = 1.0f;
+    s.delayTone = 20000.0f;     // no tone filter: the loop gain is the feedback itself
+    s.delayWidth = 0.0f;
+    s.duck = 0.0f;
+    auto prepared = [&s]
+    {
+        auto chain = std::make_unique<ds::FxChain>();
+        chain->prepare (48000.0, 512);
+        juce::AudioBuffer<float> lead (2, 4800);
+        lead.clear();
+        processWithSends (*chain, lead, lead.getNumSamples(), s);
+        return chain;
+    };
+
+    // One hit: each echo is the feedback times the one before.
+    auto chain = prepared();
+    juce::AudioBuffer<float> b (2, 4000);
+    b.clear();
+    b.setSample (0, 0, 1.0f);
+    b.setSample (1, 0, 1.0f);
+    processWithSends (*chain, b, b.getNumSamples(), s);
+    const double ratio = (double) b.getSample (0, 960) / (double) b.getSample (0, 480);
+
+    // Repeated hits at the top of the control, then silence: finite, and decaying after the last hit.
+    auto loud = prepared();
+    const int sr = 48000, hits = 40, gap = 2400;
+    juce::AudioBuffer<float> run (2, hits * gap + 3 * sr);
+    run.clear();
+    for (int h = 0; h < hits; ++h)
+        for (int c = 0; c < 2; ++c)
+            run.setSample (c, h * gap, 1.0f);
+    for (int pos = 0; pos < run.getNumSamples(); pos += 512)
+    {
+        const int n = juce::jmin (512, run.getNumSamples() - pos);
+        juce::AudioBuffer<float> part (run.getArrayOfWritePointers(), 2, pos, n);
+        processWithSends (*loud, part, n, s);
+    }
+    const int end = hits * gap;
+    auto rms = [&run] (int from, int length)
+    {
+        double e = 0.0;
+        for (int i = from; i < from + length; ++i)
+            e += (double) run.getSample (0, i) * run.getSample (0, i);
+        return std::sqrt (e / length);
+    };
+    const double afterHits = rms (end, sr / 2), atEnd = rms (run.getNumSamples() - sr / 2, sr / 2);
+    bool finite = true;
+    for (int i = 0; i < run.getNumSamples(); ++i)
+        finite = finite && std::isfinite (run.getSample (0, i));
+    const float limit = ds::stacker::maxDelayFeedback();
+    check (ratio < 1.0 && std::abs (ratio - (double) limit) < 1.0e-5 && finite && atEnd < afterHits && limit < 1.0f
+               && ds::stacker::delayFeedback (1.0f) < limit,
+           "delay feedback: at the top of the control the loop gain is " + juce::String (ratio, 6)
+               + " (Stacker's limit), repeated hits stay finite and decay after the last (" + juce::String (afterHits, 4) + " -> "
+               + juce::String (atEnd, 4) + "); imports stay below the limit");
+}
+
 // Issue #66: the Count history changes only together with the sample rate, and switching to Count takes it at once.
 void testCountHistoryThreads()
 {
@@ -9763,6 +9862,8 @@ int main (int argc, char* argv[])
     testFlanger (outDir);
     testModShift (outDir);
     testDelayEchoCount (outDir);
+    testSaveFileNames (outDir);
+    testDelayFeedbackLimit();
     testCountHistoryThreads();
     testDigitize (outDir);
     testStartMacro (outDir);
