@@ -75,6 +75,15 @@ jobs:
           codesign --force --deep -s - build/DrumStapler_artefacts/Release/AU/DrumStapler.component
           codesign --force --deep -s - build/DrumStapler_artefacts/Release/Standalone/DrumStapler.app
 
+      # macOS finds an Audio Unit only when it is installed: pluginval and auval check the installed copy.
+      - name: Install Audio Unit (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/DrumStapler_artefacts/Release/AU/DrumStapler.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -a > /dev/null 2>&1 || true
+
       - name: Validate plug-ins (pluginval)
         shell: bash
         run: |
@@ -90,7 +99,7 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then run=(xvfb-run -a); fi
           mkdir -p test-output/pluginval
           formats=(build/DrumStapler_artefacts/Release/VST3/DrumStapler.vst3)
-          if [ -d build/DrumStapler_artefacts/Release/AU ]; then formats+=(build/DrumStapler_artefacts/Release/AU/DrumStapler.component); fi
+          if [ "$RUNNER_OS" = "macOS" ]; then formats+=("$HOME/Library/Audio/Plug-Ins/Components/DrumStapler.component"); fi
           for plugin in "${formats[@]}"; do
             echo "::group::pluginval $plugin"
             "${run[@]}" "$exe" --strictness-level 5 --validate-in-process --timeout-ms 300000 \
@@ -102,9 +111,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           set -o pipefail
-          mkdir -p ~/Library/Audio/Plug-Ins/Components test-output
-          cp -R build/DrumStapler_artefacts/Release/AU/DrumStapler.component ~/Library/Audio/Plug-Ins/Components/
-          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          mkdir -p test-output
           auval -v aumu Dstp Crst 2>&1 | tee test-output/auval.log
 
       - name: Upload validation output
@@ -156,7 +163,8 @@ jobs:
             key: tsan
             build_type: RelWithDebInfo
             flags: "-fsanitize=thread -fno-omit-frame-pointer"
-            env: "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1"
+            # The suppressions cover one false report in JUCE's timer thread (see the file).
+            env: "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1:suppressions=.github/tsan-suppressions.txt"
 
     steps:
       - uses: actions/checkout@v5

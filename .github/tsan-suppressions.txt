@@ -1,0 +1,7 @@
+# ThreadSanitizer suppressions for the sanitizer job in build.yml.
+#
+# JUCE's Timer::TimerThread signals its WaitableEvent when the shared timer thread is destroyed. Its std::mutex is
+# initialised statically, so ThreadSanitizer on Linux does not see it being created; when the heap block once held
+# a mutex that was destroyed, it reports "double lock of a mutex ... already destroyed" for a mutex that is alive.
+# Only this mutex report in this function is suppressed; data races and other mutex reports stay on.
+mutex:juce::WaitableEvent::signal
