@@ -175,6 +175,19 @@ With a Stacker installation, `--scan <Stacker folder> <csv>` imports and renders
 `--docs-screenshots <folder>` writes the screenshots of `docs/screenshots` (test tones and an example import only).
 The tests and the scan change the saved DrumStapler folders; keep a copy of the settings file if you need them.
 
+For a strict factory-preset check, run the scan wrapper with Python 3.10 or later:
+
+```bash
+python3 Tests/scan_stacker.py build/DrumStaplerTest_artefacts/Release/DrumStaplerTest \
+  "/path/to/Stacker" scan.csv --expect 1219 --baseline previous-scan.csv
+```
+
+Omit `--baseline` for the first run. The wrapper exits with an error for an empty scan, a wrong preset
+count, failed imports, missing files, non-finite output, or a peak below −40 dB. The optional baseline
+comparison reports added and removed presets, changed import notes and peak or RMS changes of at least
+3 dB by default. Review level differences by ear, since some presets contain randomized noise.
+Keep the scan reports local if they contain private preset or sample names.
+
 ## Project structure
 
 | File | Content |
