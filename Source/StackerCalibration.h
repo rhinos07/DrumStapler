@@ -653,6 +653,10 @@ inline float modulatedDelayFeedback (float length, float sum)
 {
     return (float) std::pow (std::clamp (0.999 * (double) clamp01 (length) + (double) sum, 0.0, 0.9999), 0.42);
 }
+// The highest feedback Stacker reaches (the macro limit above, 0.9999^0.42 = 0.999958). The Feedback control of
+// DrumStapler goes to 1; the loop never gets above this, so echoes always decay (issue #85). Imports reach at most
+// 0.999^0.42 = 0.99958 and are not changed.
+inline float maxDelayFeedback() { return (float) std::pow (0.9999, 0.42); }
 
 // VERIFIED. Scatter time range: 10 + 990 S(x, 4.5); 6 displayed values (the unit is not shown, the
 // manual says 1,000 ms). The default 0.378664 gives 60 ms. ESTIMATE: the offset of a layer is

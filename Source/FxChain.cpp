@@ -435,6 +435,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
 
         if (useDelay && ! countMode)
             delayLineSilent = false;
+        // The loop gain stays below 1 for every control and macro position (issue #85).
+        const float feedback = juce::jlimit (0.0f, stacker::maxDelayFeedback(), s.delayFeedback);
 
         float* dlL = delayLine.getWritePointer (0);
         float* dlR = delayLine.getWritePointer (1);
@@ -693,9 +695,9 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
                 // Width (calibration, packages 23, 24, 39, 40): echo k is L = M (1 - w c), R = M (1 + w c) with
                 // c = +1, -1, +1 ... (the first echo is louder on the right); the middle stays the same. The side
                 // part runs in its own line and changes its sign with each pass.
-                dlL[delayWrite] = inL + toneState[0] * s.delayFeedback;
-                dlR[delayWrite] = inR + toneState[1] * s.delayFeedback;
-                dlW[delayWrite] = s.delayWidth * 0.5f * (inL + inR) - toneState[2] * s.delayFeedback;
+                dlL[delayWrite] = inL + toneState[0] * feedback;
+                dlR[delayWrite] = inR + toneState[1] * feedback;
+                dlW[delayWrite] = s.delayWidth * 0.5f * (inL + inR) - toneState[2] * feedback;
                 delayWrite = (delayWrite + 1) % delayLen;
 
                 wetL[i] += (toneState[0] - toneState[2]) * s.delayMix;
