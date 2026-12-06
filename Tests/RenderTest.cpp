@@ -157,6 +157,56 @@ juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int bl
     return out;
 }
 
+void testHitExport (const juce::File& outDir)
+{
+    constexpr double sr = 48000.0;
+    const auto sample = outDir.getChildFile ("export test sample.wav");
+    juce::AudioBuffer<float> impulse (1, 200);
+    impulse.clear();
+    impulse.setSample (0, 0, 0.6f);
+    impulse.setSample (0, 40, 0.3f);
+
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    const bool ready = DrumStaplerProcessor::writeWavFile (impulse, sr, sample) && p->loadSampleIntoLayer (0, sample);
+    check (ready, "hit export: test sample loads");
+    if (! ready)
+        return;
+
+    setParam (*p, layerId (0, ids::pan), 1.0f);
+    setParam (*p, channelId (0, ids::sendDelay), 1.0f);
+    setParam (*p, ids::pDelaySyncOn, 1.0f);
+    setParam (*p, ids::pDelaySync, 19.0f); // two beats, or two seconds at 60 BPM
+    setParam (*p, ids::pDelayMode, 1.0f);
+    setParam (*p, ids::pDelayMix, 0.75f);
+    setParam (*p, ids::pDelayTone, 20000.0f);
+    setParam (*p, ids::pDelayEchoes, 3.0f);
+    juce::MemoryBlock state;
+    p->getStateInformation (state);
+
+    const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, 60.0);
+    const int lastEcho = (int) (6.0 * sr);
+    check (hit.getNumSamples() > lastEcho && hit.getNumSamples() < 7.0 * sr
+           && hit.getMagnitude (1, lastEcho, hit.getNumSamples() - lastEcho) > 0.01f,
+           "hit export: a tempo-synced echo after six seconds survives silence between the echoes");
+
+    setParam (*p, ids::pDelayMix, 0.0f);
+    p->getStateInformation (state);
+    const auto dry = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110);
+    check (dry.getNumSamples() < (int) (0.1 * sr) && analyse (dry).peak > 0.01f,
+           "hit export: a short dry hit is still trimmed");
+
+    const auto target = outDir.getChildFile ("existing export.wav");
+    check (target.replaceWithText ("previous export")
+           && ! DrumStaplerProcessor::writeWavFile (dry, 0.0, target) && target.loadFileAsString() == "previous export",
+           "hit export: a rejected write preserves the previous file");
+    juce::WavAudioFormat wav;
+    const bool written = DrumStaplerProcessor::writeWavFile (dry, sr, target);
+    auto input = target.createInputStream();
+    std::unique_ptr<juce::AudioFormatReader> reader (input != nullptr ? wav.createReaderFor (input.release(), true) : nullptr);
+    check (written && reader != nullptr && reader->lengthInSamples == dry.getNumSamples(),
+           "hit export: a successful replacement is a complete WAV");
+}
+
 void testFactoryPresets (const juce::File& outDir)
 {
     const juce::StringArray expected { "Punch Kick", "Deep Kick", "Layered Snare", "Clap", "Closed Hat", "Perc Hit" };
@@ -8768,6 +8818,7 @@ int main (int argc, char* argv[])
     // 5b. Parameters that are missing in older states
     testMissingParameters (outDir);
     testFactoryPresets (outDir);
+    testHitExport (outDir);
 
     // 6. Preset file
     {
