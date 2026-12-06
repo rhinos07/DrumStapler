@@ -274,14 +274,56 @@ bool DrumStaplerProcessor::loadSampleIntoLayer (int layer, const juce::File& fil
     if (data == nullptr)
         return false;
 
+    setMissingSample (layer, {});
     storeSample (layer, std::move (data));
     return true;
 }
 
 void DrumStaplerProcessor::clearLayer (int layer)
 {
-    if (juce::isPositiveAndBelow (layer, numSampleLayers))
-        storeSample (layer, nullptr);
+    if (! juce::isPositiveAndBelow (layer, numSampleLayers))
+        return;
+    setMissingSample (layer, {});
+    storeSample (layer, nullptr);
+}
+
+DrumStaplerProcessor::MissingMedia DrumStaplerProcessor::getMissingSample (int layer) const
+{
+    if (! juce::isPositiveAndBelow (layer, numSampleLayers))
+        return {};
+    const juce::ScopedLock lock (missingLock);
+    return missingSamples[(size_t) layer];
+}
+
+DrumStaplerProcessor::MissingMedia DrumStaplerProcessor::getMissingImpulse() const
+{
+    const juce::ScopedLock lock (missingLock);
+    return missingImpulse;
+}
+
+bool DrumStaplerProcessor::hasMissingMedia() const
+{
+    const juce::ScopedLock lock (missingLock);
+    return missingImpulse.isMissing()
+           || std::any_of (missingSamples.begin(), missingSamples.end(), [] (const MissingMedia& m) { return m.isMissing(); });
+}
+
+void DrumStaplerProcessor::setMissingSample (int layer, MissingMedia missing)
+{
+    {
+        const juce::ScopedLock lock (missingLock);
+        missingSamples[(size_t) layer] = std::move (missing);
+    }
+    sendChangeMessage();
+}
+
+void DrumStaplerProcessor::setMissingImpulse (MissingMedia missing)
+{
+    {
+        const juce::ScopedLock lock (missingLock);
+        missingImpulse = std::move (missing);
+    }
+    sendChangeMessage();
 }
 
 SampleDataPtr DrumStaplerProcessor::getLayerSample (int layer) const
@@ -309,6 +351,9 @@ bool DrumStaplerProcessor::loadImpulse (const juce::File& file)
         ok = fx.loadImpulse (file, impulseShapeFromParams());
         impulseFile = ok ? file : juce::File();
     }
+    // A new impulse, or removing it, ends a missing reference; a failed load of a file keeps it.
+    if (ok || file == juce::File())
+        setMissingImpulse ({});
     sendChangeMessage();
     return ok;
 }
@@ -941,8 +986,9 @@ void DrumStaplerProcessor::updateMetersAndScope (const juce::AudioBuffer<float>&
 }
 
 //==============================================================================
-juce::File DrumStaplerProcessor::resolveFile (const juce::String& path) const
+juce::File DrumStaplerProcessor::resolveFile (const juce::String& path, bool& ambiguous) const
 {
+    ambiguous = false;
     if (path.isEmpty())
         return {};
 
@@ -950,12 +996,25 @@ juce::File DrumStaplerProcessor::resolveFile (const juce::String& path) const
     if (f.existsAsFile())
         return f;
 
-    // The project may come from another computer: search the library folder by file name.
-    if (libraryFolder.isDirectory())
-        for (const auto& entry : juce::RangedDirectoryIterator (libraryFolder, true, f.getFileName(), juce::File::findFiles))
-            return entry.getFile();
-
-    return f;
+    // The project may come from another computer: search the library folder by file name. Never pick one of
+    // several files of the same name at random: prefer the one in a folder of the same name, else none.
+    if (! libraryFolder.isDirectory())
+        return f;
+    juce::Array<juce::File> matches;
+    for (const auto& entry : juce::RangedDirectoryIterator (libraryFolder, true, f.getFileName(), juce::File::findFiles))
+        matches.add (entry.getFile());
+    if (matches.size() == 1)
+        return matches.getFirst();
+    if (matches.isEmpty())
+        return f;
+    juce::Array<juce::File> sameFolder;
+    for (const auto& m : matches)
+        if (m.getParentDirectory().getFileName() == f.getParentDirectory().getFileName())
+            sameFolder.add (m);
+    if (sameFolder.size() == 1)
+        return sameFolder.getFirst();
+    ambiguous = true;
+    return {};
 }
 
 void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
@@ -967,11 +1026,12 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int i = 0; i < numSampleLayers; ++i)
     {
         auto data = getLayerSample (i);
-        const auto path = data == nullptr ? juce::String() : data->file.getFullPathName();
+        const auto path = data == nullptr ? getMissingSample (i).reference : data->file.getFullPathName();
         const auto reference = data != nullptr && data->factoryId.isNotEmpty() ? factorySamplePrefix + data->factoryId : path;
         files.setProperty (layerProp (i), reference, nullptr);
     }
-    files.setProperty (impulseProp, getImpulseFile().getFullPathName(), nullptr);
+    const auto impulse = getImpulseFile();
+    files.setProperty (impulseProp, impulse != juce::File() ? impulse.getFullPathName() : getMissingImpulse().reference, nullptr);
     files.setProperty (libraryProp, libraryFolder.getFullPathName(), nullptr);
     const auto selection = getPresetSelection();
     files.setProperty (presetProp, selection.name, nullptr);
@@ -1103,13 +1163,29 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     for (int i = 0; i < numSampleLayers; ++i)
     {
         const auto path = files.getProperty (layerProp (i)).toString();
+        bool ambiguous = false;
         if (path.startsWith (factorySamplePrefix))
+        {
+            setMissingSample (i, {});
             storeSample (i, loadFactorySample (formatManager, path.substring (factorySamplePrefix.length())));
-        else if (! loadSampleIntoLayer (i, resolveFile (path)))
+        }
+        else if (! loadSampleIntoLayer (i, resolveFile (path, ambiguous)))
+        {
+            // Keep the reference: saving again must not erase it, and the file may come back.
             clearLayer (i);
+            if (path.isNotEmpty())
+                setMissingSample (i, { path, ambiguous });
+        }
     }
 
-    loadImpulse (resolveFile (files.getProperty (impulseProp).toString()));
+    const auto impulsePath = files.getProperty (impulseProp).toString();
+    bool impulseAmbiguous = false;
+    if (! loadImpulse (resolveFile (impulsePath, impulseAmbiguous)))
+    {
+        loadImpulse ({});
+        if (impulsePath.isNotEmpty())
+            setMissingImpulse ({ impulsePath, impulseAmbiguous });
+    }
     updateEchoHistory();
 }
 
@@ -1251,7 +1327,8 @@ bool DrumStaplerProcessor::loadFactoryPreset (const juce::String& name)
 
 //==============================================================================
 juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::MemoryBlock& state, double sampleRate,
-                                                                std::optional<double> maxSeconds, int velocity, double bpm)
+                                                                std::optional<double> maxSeconds, int velocity, double bpm,
+                                                                const DrumStaplerProcessor* source, bool* complete)
 {
     constexpr int blockSize = 512;
     constexpr double maxAutomaticSeconds = 120.0; // a user sound can contain a loop or infinite feedback
@@ -1260,6 +1337,17 @@ juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::Mem
     proc.setPlayConfigDetails (0, 2, sampleRate, blockSize);
     proc.prepareToPlay (sampleRate, blockSize);
     proc.setStateInformation (state.getData(), (int) state.getSize());
+
+    // The files may have moved since the source loaded them: render what the source plays from memory.
+    if (source != nullptr)
+        for (int i = 0; i < numSampleLayers; ++i)
+            if (auto data = source->getLayerSample (i); data != nullptr && proc.getLayerSample (i) != data)
+            {
+                proc.setMissingSample (i, {});
+                proc.storeSample (i, std::move (data));
+            }
+    if (complete != nullptr)
+        *complete = ! proc.hasMissingMedia();
 
     juce::AudioBuffer<float> block (2, blockSize);
     juce::MidiBuffer midi;

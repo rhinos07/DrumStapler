@@ -6931,6 +6931,126 @@ void testStartMacro (const juce::File& outDir)
     }
 }
 
+// Issue #65: a missing sample or impulse keeps its reference through open and save, the library search never picks
+// one of several same-named files at random, and the offline render keeps what plays from memory.
+void testMissingMedia (const juce::File& outDir)
+{
+    const auto root = outDir.getChildFile ("missingmedia");
+    root.deleteRecursively();
+    const auto library = root.getChildFile ("Library");
+    const auto project = root.getChildFile ("Project");
+    project.createDirectory();
+    auto writeTone = [] (const juce::File& f, float level)
+    {
+        f.getParentDirectory().createDirectory();
+        juce::AudioBuffer<float> b (2, 4800);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            for (int c = 0; c < 2; ++c)
+                b.setSample (c, i, level * (float) std::sin (0.05 * i) * (1.0f - (float) i / (float) b.getNumSamples()));
+        return DrumStaplerProcessor::writeWavFile (b, 48000.0, f);
+    };
+    const auto kick = project.getChildFile ("Kicks").getChildFile ("Kick.wav");
+    const auto ir = project.getChildFile ("Room.wav");
+    writeTone (kick, 0.5f);
+    writeTone (ir, 0.3f);
+
+    auto stateOf = [] (DrumStaplerProcessor& p) { juce::MemoryBlock b; p.getStateInformation (b); return b; };
+    auto savedPaths = [] (const juce::MemoryBlock& b)
+    {
+        auto xml = juce::AudioProcessor::getXmlFromBinary (b.getData(), (int) b.getSize());
+        auto* files = xml != nullptr ? xml->getChildByName ("Files") : nullptr;
+        return files != nullptr ? files->getStringAttribute ("layer1") + " | " + files->getStringAttribute ("impulse") : juce::String();
+    };
+
+    DrumStaplerProcessor original;
+    original.setLibraryFolder (library);
+    const bool loaded = original.loadSampleIntoLayer (0, kick) && original.loadImpulse (ir);
+    const auto state = stateOf (original);
+    const auto wanted = savedPaths (state);
+
+    // Missing: open, save again, the references stay; the editor sees them as missing.
+    const auto hidden = root.getChildFile ("Hidden");
+    hidden.createDirectory();
+    kick.moveFileTo (hidden.getChildFile ("Kick.wav"));
+    ir.moveFileTo (hidden.getChildFile ("Room.wav"));
+    DrumStaplerProcessor reopened;
+    reopened.setLibraryFolder (library);
+    reopened.setStateInformation (state.getData(), (int) state.getSize());
+    const auto resaved = stateOf (reopened);
+    const bool kept = reopened.getLayerSample (0) == nullptr && reopened.getMissingSample (0).reference == kick.getFullPathName()
+                      && reopened.getMissingImpulse().reference == ir.getFullPathName() && savedPaths (resaved) == wanted;
+
+    // Restored: the saved copy plays again.
+    hidden.getChildFile ("Kick.wav").moveFileTo (kick);
+    hidden.getChildFile ("Room.wav").moveFileTo (ir);
+    DrumStaplerProcessor restored;
+    restored.setStateInformation (resaved.getData(), (int) resaved.getSize());
+    const bool back = restored.getLayerSample (0) != nullptr && restored.getImpulseFile() == ir && ! restored.hasMissingMedia();
+    check (loaded && wanted.contains ("Kick.wav") && kept && back,
+           "missing media: open and save keep the sample and IR references; restoring the files plays the saved copy ("
+               + savedPaths (resaved) + ")");
+
+    // Relink: loading a sample or removing it ends the missing reference.
+    kick.moveFileTo (hidden.getChildFile ("Kick.wav"));
+    DrumStaplerProcessor relink;
+    relink.setLibraryFolder (library);
+    relink.setStateInformation (state.getData(), (int) state.getSize());
+    const bool wasMissing = relink.getMissingSample (0).isMissing();
+    const bool relinked = relink.loadSampleIntoLayer (0, hidden.getChildFile ("Kick.wav")) && ! relink.getMissingSample (0).isMissing()
+                          && savedPaths (stateOf (relink)).startsWith (hidden.getChildFile ("Kick.wav").getFullPathName());
+    relink.setStateInformation (state.getData(), (int) state.getSize());
+    relink.clearLayer (0);
+    check (wasMissing && relinked && ! relink.getMissingSample (0).isMissing() && savedPaths (stateOf (relink)).startsWith (" |"),
+           "missing media: loading a sample relinks the layer, removing it ends the reference");
+
+    // Moved: one file of that name in the library is found.
+    library.getChildFile ("Drums").createDirectory();
+    hidden.getChildFile ("Kick.wav").moveFileTo (library.getChildFile ("Drums").getChildFile ("Kick.wav"));
+    DrumStaplerProcessor moved;
+    moved.setLibraryFolder (library);
+    moved.setStateInformation (state.getData(), (int) state.getSize());
+    const bool foundMoved = moved.getLayerSample (0) != nullptr && ! moved.getMissingSample (0).isMissing();
+
+    // Same name: two files of that name and neither in a folder "Kicks": none is picked, the reference stays.
+    writeTone (library.getChildFile ("Snares").getChildFile ("Kick.wav"), 0.9f);
+    DrumStaplerProcessor twins;
+    twins.setLibraryFolder (library);
+    twins.setStateInformation (state.getData(), (int) state.getSize());
+    const auto twinMissing = twins.getMissingSample (0);
+    const bool notPicked = twins.getLayerSample (0) == nullptr && twinMissing.ambiguous && twinMissing.reference == kick.getFullPathName();
+
+    // A file in a folder of the same name ("Kicks") decides.
+    writeTone (library.getChildFile ("Kicks").getChildFile ("Kick.wav"), 0.7f);
+    DrumStaplerProcessor sameFolder;
+    sameFolder.setLibraryFolder (library);
+    sameFolder.setStateInformation (state.getData(), (int) state.getSize());
+    const auto picked = sameFolder.getLayerSample (0);
+    check (foundMoved && notPicked && picked != nullptr && picked->file.getParentDirectory().getFileName() == "Kicks",
+           "missing media: a moved file is found by name; of several same-named files only one in a folder of the same name is taken");
+
+    // Offline render: the files are gone after loading. With the source the hit keeps the sample from memory and
+    // says that the IR is missing; without it the layer is silent.
+    library.deleteRecursively();
+    writeTone (kick, 0.5f);
+    writeTone (ir, 0.3f);
+    DrumStaplerProcessor live;
+    live.loadSampleIntoLayer (0, kick);
+    live.loadImpulse (ir);
+    const auto liveState = stateOf (live);
+    kick.deleteFile();
+    auto peakOf = [] (const juce::AudioBuffer<float>& b) { return b.getMagnitude (0, b.getNumSamples()); };
+    bool completeKept = false, completeLost = true;
+    const auto withSource = DrumStaplerProcessor::renderHitOffline (liveState, 48000.0, 0.2, 110, 120.0, &live, &completeKept);
+    ir.deleteFile();
+    bool completeNoIr = true;
+    DrumStaplerProcessor::renderHitOffline (liveState, 48000.0, 0.2, 110, 120.0, &live, &completeNoIr);
+    const auto withoutSource = DrumStaplerProcessor::renderHitOffline (liveState, 48000.0, 0.2, 110, 120.0, nullptr, &completeLost);
+    check (peakOf (withSource) > 0.01f && completeKept && ! completeNoIr && ! completeLost,
+           "missing media: the offline render keeps the sample that plays from memory and reports a missing IR (peak "
+               + juce::String (peakOf (withSource), 3) + ", without source " + juce::String (peakOf (withoutSource), 3) + ")");
+    root.deleteRecursively();
+}
+
 void testDelayEchoCount (const juce::File& outDir)
 {
     auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
@@ -9673,6 +9793,7 @@ int main (int argc, char* argv[])
     testFlanger (outDir);
     testModShift (outDir);
     testDelayEchoCount (outDir);
+    testMissingMedia (outDir);
     testDigitize (outDir);
     testStartMacro (outDir);
     testSynthWave (outDir);
