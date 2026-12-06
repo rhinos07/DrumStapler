@@ -61,10 +61,22 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Samples (call from the message thread)
+    // Samples (call from the message thread). Loading or removing a sample also ends a missing reference (relink).
     bool loadSampleIntoLayer (int layer, const juce::File& file);
     void clearLayer (int layer);
     ds::SampleDataPtr getLayerSample (int layer) const;
+
+    // A sample or impulse response that a restored state names but that could not be opened. The reference stays
+    // in the state (getStateInformation) until media is loaded or removed on that slot, so saving does not erase it.
+    struct MissingMedia
+    {
+        juce::String reference;    // the path as saved
+        bool ambiguous = false;    // the library has several files of that name; none was picked
+        bool isMissing() const noexcept { return reference.isNotEmpty(); }
+    };
+    MissingMedia getMissingSample (int layer) const;
+    MissingMedia getMissingImpulse() const;
+    bool hasMissingMedia() const;
 
     // Multi-point amp and pitch envelopes. They are part of the state, not host parameters.
     ds::EnvelopeSet getEnvelopes() const;
@@ -136,8 +148,11 @@ public:
     float getScopeBin (int index) const { return scope[(size_t) index].load(); }
 
     // Renders one hit offline. Without a fixed duration, stop after the voices and effects fall silent.
+    // With 'source' the render keeps the samples that source has in memory, even if their files are gone since.
+    // 'complete' is false when the render lacks media of the sound: a missing sample or impulse response.
     static juce::AudioBuffer<float> renderHitOffline (const juce::MemoryBlock& state, double sampleRate,
-                                                      std::optional<double> maxSeconds, int velocity, double bpm = 120.0);
+                                                      std::optional<double> maxSeconds, int velocity, double bpm = 120.0,
+                                                      const DrumStaplerProcessor* source = nullptr, bool* complete = nullptr);
     static bool writeWavFile (const juce::AudioBuffer<float>& buffer, double sampleRate, const juce::File& file);
 
     juce::AudioProcessorValueTreeState apvts;
@@ -189,7 +204,11 @@ private:
     std::int64_t sampleClock = 0;
     void updateMetersAndScope (const juce::AudioBuffer<float>& buffer, int numSamples);
     void storeSample (int layer, ds::SampleDataPtr data);
-    juce::File resolveFile (const juce::String& path) const;
+    // The file of a saved path: the path itself, else a file of that name in the library folder. With several
+    // such files the one in a folder of the same name wins; if that does not decide, none is picked (ambiguous).
+    juce::File resolveFile (const juce::String& path, bool& ambiguous) const;
+    void setMissingSample (int layer, MissingMedia missing);
+    void setMissingImpulse (MissingMedia missing);
     juce::File resolveStackerPath (const juce::String& path) const;
     juce::File findAudioByName (const juce::String& normalisedPath) const;
     void resetAllParameters();
@@ -208,6 +227,9 @@ private:
     juce::CriticalSection graveyardLock;
 
     mutable juce::CriticalSection impulseFileLock;
+    mutable juce::CriticalSection missingLock;
+    std::array<MissingMedia, ds::numSampleLayers> missingSamples;
+    MissingMedia missingImpulse;
     juce::File impulseFile;
     juce::File libraryFolder;
     juce::File stackerFolder;

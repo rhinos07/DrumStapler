@@ -1,6 +1,13 @@
 #include "ChannelPages.h"
 #include "PluginEditor.h"
 
+// Tooltip of a sample or impulse response that the project names but that could not be opened.
+static juce::String missingMediaTooltip (const juce::String& reference, bool ambiguous, const juce::String& loadCommand)
+{
+    return juce::String (ambiguous ? "Several files of this name are in the library; none was picked.\n" : "The file was not found.\n")
+           + reference + "\nThe project keeps this reference. " + loadCommand + " links a file again.";
+}
+
 using namespace ds;
 using namespace ds::ui;
 
@@ -239,6 +246,13 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
 void SampleEditPage::refresh()
 {
     const auto data = processor.getLayerSample (channel);
+    const auto missing = processor.getMissingSample (channel);
+    if (data == nullptr && missing.isMissing())
+    {
+        fileLabel.setText ("Missing: " + juce::File (missing.reference).getFileName(), juce::dontSendNotification);
+        fileLabel.setTooltip (missingMediaTooltip (missing.reference, missing.ambiguous, "Load Sample..."));
+        return;
+    }
     // A factory sample has no file: show its name, as the channel strip does.
     const bool factory = data != nullptr && data->factoryId.isNotEmpty();
     fileLabel.setText (data == nullptr ? juce::String ("No sample") : factory ? data->displayName() : data->file.getFileName(),
@@ -568,6 +582,14 @@ void MasterPage::refresh()
 {
     const auto f = processor.getImpulseFile();
     const bool loaded = f.existsAsFile();
+    const auto missing = processor.getMissingImpulse();
+    if (! loaded && missing.isMissing())
+    {
+        impulseLabel.setText ("Missing IR: " + juce::File (missing.reference).getFileNameWithoutExtension(), juce::dontSendNotification);
+        impulseLabel.setTooltip (missingMediaTooltip (missing.reference, missing.ambiguous, "Load IR"));
+        removeImpulseButton.setEnabled (true);   // removing ends the missing reference
+        return;
+    }
     impulseLabel.setText (loaded ? f.getFileNameWithoutExtension() : juce::String ("No IR: algorithmic room"), juce::dontSendNotification);
     impulseLabel.setTooltip (loaded ? f.getFullPathName() : juce::String());
     removeImpulseButton.setEnabled (loaded);

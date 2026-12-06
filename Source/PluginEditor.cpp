@@ -2,6 +2,14 @@
 #include "FileNames.h"
 #include <BinaryData.h>
 
+// An export without some media of the sound (a missing sample or impulse response) is written, but not silently.
+static void showIncompleteRender()
+{
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "DrumStapler",
+                                            "The rendered hit is incomplete: a sample or the impulse response of this sound "
+                                            "was not found. Load the missing files to render the full sound.");
+}
+
 using namespace ds;
 using namespace ds::ui;
 
@@ -510,7 +518,9 @@ ChannelStrip::ChannelStrip (DrumStaplerProcessor& p, int ch)
         askForSample = [this] (std::function<void (const juce::File&)> callback)
         {
             auto data = processor.getLayerSample (channel);
+            const auto missing = juce::File (processor.getMissingSample (channel).reference);
             const auto start = data != nullptr && data->file != juce::File() ? data->file.getParentDirectory()
+                               : missing.getParentDirectory().isDirectory() ? missing.getParentDirectory()
                                                                              : processor.getLibraryFolder();
             chooser = std::make_unique<juce::FileChooser> ("Choose a sample for " + channelShortName (channel), start, audioWildcard);
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
@@ -589,8 +599,15 @@ void ChannelStrip::refresh()
     if (isSynth())
         return;
     auto data = processor.getLayerSample (channel);
-    nameButton.setSampleName (data != nullptr ? data->displayName().toUpperCase() : "NO SAMPLE");
-    const auto description = data == nullptr ? juce::String ("Drop a sample on this channel")
+    const auto missing = processor.getMissingSample (channel);
+    const bool isMissing = data == nullptr && missing.isMissing();
+    nameButton.setSampleName (data != nullptr ? data->displayName().toUpperCase()
+                              : isMissing ? "MISSING: " + juce::File (missing.reference).getFileNameWithoutExtension().toUpperCase()
+                                          : juce::String ("NO SAMPLE"));
+    const auto description = isMissing ? (missing.ambiguous ? "Several files of this name are in the library; none was picked: "
+                                                            : "Sample not found: ")
+                                             + missing.reference + "\nLoad Sample... links a file again."
+                            : data == nullptr ? juce::String ("Drop a sample on this channel")
                             : (data->factoryId.isNotEmpty() ? data->displayName() + " (factory sample)"
                                                             : data->file.getFullPathName());
     nameButton.setTooltip (description
@@ -614,7 +631,7 @@ juce::PopupMenu ChannelStrip::createChannelMenu()
             safe->chooseFile();
     });
     menu.addSeparator();
-    menu.addItem ("Remove Sample", processor.getLayerSample (channel) != nullptr, false, [safe]
+    menu.addItem ("Remove Sample", processor.getLayerSample (channel) != nullptr || processor.getMissingSample (channel).isMissing(), false, [safe]
     {
         if (safe != nullptr)
             safe->processor.clearLayer (safe->channel);
@@ -965,7 +982,10 @@ void DragHitBox::mouseDrag (const juce::MouseEvent& e)
     juce::MemoryBlock state;
     processor.getStateInformation (state);
     const double sr = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
-    const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, processor.getTempo());
+    bool complete = true;
+    const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, processor.getTempo(), &processor, &complete);
+    if (! complete)
+        showIncompleteRender();
 
     const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DrumStapler");
     folder.createDirectory();
@@ -2014,10 +2034,14 @@ void DrumStaplerEditor::exportWav()
                                   juce::MemoryBlock state;
                                   processor.getStateInformation (state);
                                   const double sr = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
-                                  const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, processor.getTempo());
+                                  bool complete = true;
+                                  const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, processor.getTempo(),
+                                                                                           &processor, &complete);
                                   if (! DrumStaplerProcessor::writeWavFile (hit, sr, file))
                                       juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                                               "DrumStapler", "Cannot write the WAV file.");
+                                  else if (! complete)
+                                      showIncompleteRender();
                               });
                           });
 }
