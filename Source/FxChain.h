@@ -102,10 +102,10 @@ public:
     bool loadImpulse (const juce::File& file, ImpulseShape shape = {});
     // Loads the impulse again when the shape changed. Call from the message thread.
     void setImpulseShape (ImpulseShape shape);
-    bool hasImpulse() const noexcept { return impulseLoaded.load(); }
+    bool hasImpulse() const noexcept { return impulseRequested.load(); }
 
-    // Size of the impulse that the audio thread currently uses (0 = not loaded yet).
-    int currentImpulseSize() const { return convolution.getCurrentIRSize(); }
+    // Call on the processing thread or while processing is stopped.
+    int currentImpulseSize() const { return usingImpulse ? convolution.getCurrentIRSize() : 0; }
 
     // The echo count mode keeps the input of the last 20 x 4 s. That memory is only taken when a preset uses the
     // mode: call this from the message thread (not while prepare runs). The mode stays silent until it is there.
@@ -114,7 +114,9 @@ public:
 private:
     void updateEq (const FxSettings& s);
     void processChunk (juce::AudioBuffer<float>& buffer, const float* const* sends, int numSamples, const FxSettings& settings);
-    void loadImpulseShape();
+    void queueImpulseShape();
+    void queueImpulse (juce::AudioBuffer<float>&&);
+    void applyPendingImpulse();
 
     // Filter, EQ band and pump of one return channel.
     struct ReturnStrip
@@ -197,10 +199,14 @@ private:
 
     juce::Reverb reverb;
     juce::dsp::Convolution convolution;
-    std::atomic<bool> impulseLoaded { false };
-    juce::AudioBuffer<float> impulseSource;         // the whole file (message thread)
+    juce::CriticalSection impulseSourceLock;        // used by file/shape updates and prepare, never by process
+    juce::AudioBuffer<float> impulseSource;
     ImpulseShape impulseShape;
-    double impulseRate = 0.0;                       // host rate of the loaded impulse
+    std::atomic<bool> impulseRequested { false };
+    juce::SpinLock pendingImpulseLock;
+    juce::AudioBuffer<float> pendingImpulse;        // an empty update removes the impulse
+    bool impulseUpdatePending = false;
+    bool usingImpulse = false;                     // owned by the processing thread while playback is active
     // Send B waits stacker::impulseLatencySamples before the convolution.
     juce::AudioBuffer<float> impulseDelay;
     int impulseDelayPos = 0;

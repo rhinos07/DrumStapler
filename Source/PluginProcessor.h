@@ -84,7 +84,7 @@ public:
 
     // Impulse response for the room (call from the message thread)
     bool loadImpulse (const juce::File& file);
-    juce::File getImpulseFile() const { return impulseFile; }
+    juce::File getImpulseFile() const;
 
     // Folder of the old sample library; used as start folder in the browser.
     juce::File getLibraryFolder() const { return libraryFolder; }
@@ -191,6 +191,7 @@ private:
     std::vector<ds::SampleDataPtr> graveyard;   // old samples; released on the message thread
     juce::CriticalSection graveyardLock;
 
+    mutable juce::CriticalSection impulseFileLock;
     juce::File impulseFile;
     juce::File libraryFolder;
     juce::File stackerFolder;
