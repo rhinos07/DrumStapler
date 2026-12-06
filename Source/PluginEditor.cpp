@@ -1771,7 +1771,7 @@ bool DrumStaplerEditor::showsStackerPresets() const { return presetSource.getSel
 juce::File DrumStaplerEditor::currentPresetRoot() const
 {
     if (! showsStackerPresets())
-        return DrumStaplerProcessor::getPresetFolder();
+        return userPresetFolder();
 
     const auto folder = processor.getStackerFolder();
     const auto presets = folder.getChildFile ("Presets");
@@ -1890,7 +1890,7 @@ void DrumStaplerEditor::timerCallback()
 void DrumStaplerEditor::fileDoubleClicked (const juce::File& file)
 {
     if (file.existsAsFile() && ! processor.loadPresetFile (file))
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "DrumStapler", "Cannot read the preset.");
+        showMessage ("Cannot read the preset " + file.getFileName() + ".");
 }
 
 void DrumStaplerEditor::stepPreset (int direction)
@@ -1916,20 +1916,50 @@ void DrumStaplerEditor::stepPreset (int direction)
     } sorter;
     presets.sort (sorter);
 
-    int index = factory.indexOf (processor.getPresetName());
-    for (int i = 0; i < presets.size(); ++i)
-        if (presets[i].getFileNameWithoutExtension() == processor.getPresetName())
+    const auto selection = processor.getPresetSelection();
+    int index = -1;
+    if (selection.factory)
+    {
+        index = factory.indexOf (selection.name);
+    }
+    else if (juce::File::isAbsolutePath (selection.filePath))
+    {
+        if (const int fileIndex = presets.indexOf (juce::File (selection.filePath)); fileIndex >= 0)
+            index = factory.size() + fileIndex;
+    }
+    else if (selection.filePath.isEmpty())
+    {
+        // Older projects only store the name. Use it when it identifies a single entry.
+        index = factory.indexOf (selection.name);
+        for (int i = 0; i < presets.size(); ++i)
+        {
+            if (presets[i].getFileNameWithoutExtension() != selection.name)
+                continue;
+            if (index >= 0)
+            {
+                index = -1;
+                break;
+            }
             index = factory.size() + i;
-    index = index < 0 ? 0 : (index + direction + count) % count;
-    if (index < factory.size())
-        processor.loadFactoryPreset (factory[index]);
-    else
-        processor.loadPresetFile (presets[index - factory.size()]);
+        }
+    }
+
+    const int currentIndex = index;
+    for (int attempts = 0; attempts < count; ++attempts)
+    {
+        index = index < 0 ? (direction < 0 ? count - 1 : 0) : (index + direction + count) % count;
+        if (index == currentIndex)
+            return; // keep the current edits when the other entries could not be loaded
+        if (index < factory.size() ? processor.loadFactoryPreset (factory[index])
+                                   : processor.loadPresetFile (presets[index - factory.size()]))
+            return;
+    }
+    showMessage ("No readable presets in this source.");
 }
 
 void DrumStaplerEditor::savePreset()
 {
-    const auto start = DrumStaplerProcessor::getPresetFolder().getChildFile (processor.getPresetName() + ".dspreset");
+    const auto start = userPresetFolder().getChildFile (processor.getPresetName() + ".dspreset");
     chooser = std::make_unique<juce::FileChooser> ("Save preset", start, "*.dspreset");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)

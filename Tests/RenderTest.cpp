@@ -2523,6 +2523,66 @@ void testAutoSwitchOn (const juce::File& outDir, const juce::File& sample)
     check (shots, "screenshots before and after switching on");
 }
 
+void testPresetNavigation (const juce::File& outDir)
+{
+    const auto folder = outDir.getChildFile ("preset navigation");
+    folder.createDirectory();
+    const auto own = folder.getChildFile ("Punch Kick.dspreset");
+    const auto invalid = folder.getChildFile ("A Unreadable.dspreset");
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    const bool ready = p->loadFactoryPreset ("Punch Kick");
+    setParam (*p, ids::synGain, -19.0f);
+    if (! ready || ! p->savePresetFile (own) || ! invalid.replaceWithText ("<OtherInstrument/>"))
+    {
+        check (false, "preset navigation: fixtures created");
+        return;
+    }
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p->createEditor());
+    static_cast<DrumStaplerEditor&> (*editor).userPresetFolder = [folder] { return folder; };
+    auto next = [&] { clickButton (*editor, "preset-next"); };
+    auto previous = [&] { clickButton (*editor, "preset-previous"); };
+    auto factory = [&] (const juce::String& name)
+    {
+        const auto selection = p->getPresetSelection();
+        return selection.name == name && selection.factory && selection.filePath.isEmpty();
+    };
+    auto userPunch = [&]
+    {
+        const auto selection = p->getPresetSelection();
+        return selection.name == "Punch Kick" && ! selection.factory && selection.filePath == own.getFullPathName()
+               && std::abs (p->apvts.getRawParameterValue (ids::synGain)->load() + 19.0f) < 0.01f;
+    };
+
+    p->loadFactoryPreset ("Punch Kick");
+    next();
+    const bool factoryNext = factory ("Deep Kick");
+    previous();
+    const bool factoryPrevious = factory ("Punch Kick");
+    previous();
+    const bool selectsUser = userPunch();
+
+    juce::MemoryBlock project, afterReject;
+    p->getStateInformation (project);
+    const bool rejected = ! p->loadPresetFile (invalid);
+    p->getStateInformation (afterReject);
+    check (rejected && afterReject == project && userPunch(), "preset navigation: invalid native XML keeps the loaded sound and name");
+
+    next();
+    const bool userNext = factory ("Punch Kick");
+    p->setStateInformation (project.getData(), (int) project.getSize());
+    const bool restored = userPunch();
+    previous();
+    const bool skipsBadFile = factory ("Perc Hit");
+    check (factoryNext && factoryPrevious && selectsUser && userNext && restored && skipsBadFile,
+           "preset navigation: both Punch Kicks cycle independently, restore their source and skip an unreadable file");
+
+    const auto xml = juce::XmlDocument::parse (own);
+    const auto* files = xml != nullptr ? xml->getChildByName ("Files") : nullptr;
+    check (files != nullptr && ! files->hasAttribute ("presetFile") && ! files->hasAttribute ("factoryPreset"),
+           "preset navigation: a saved preset does not embed its browser location");
+}
+
 // Macros, assignments and the preset area (stage A, step 5). The expected texts are written here again
 // on purpose; they do not come from the code of the editor.
 void testMacrosAndPresets (const juce::File& outDir, const juce::File& sample)
@@ -9539,6 +9599,7 @@ int main (int argc, char* argv[])
 
     // 9h. Macros, assignments and the preset area
     testMacrosAndPresets (outDir, kick);
+    testPresetNavigation (outDir);
     testAssignmentEditor (outDir, kick);
 
     // 9i. MASTER, SCATTER and GLOBAL

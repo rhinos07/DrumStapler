@@ -311,6 +311,7 @@ public:
     juce::PopupMenu createImportMenu();
     std::function<void (juce::PopupMenu)> showPresetMenu, showImportMenu;
     std::function<void()> saveAction, exportAction;
+    std::function<juce::File()> userPresetFolder = DrumStaplerProcessor::getPresetFolder;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
