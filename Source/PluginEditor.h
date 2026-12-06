@@ -234,9 +234,11 @@ public:
     explicit ScopeView (DrumStaplerProcessor& p);
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
-    std::function<void()> onClick;
+    void mouseUp (const juce::MouseEvent&) override;
+    std::function<void()> onClick, onRelease;
 private:
     DrumStaplerProcessor& processor;
+    bool pressed = false;
 };
 
 // Drag this box into the DAW to get the current hit as a WAV file.
@@ -384,6 +386,7 @@ private:
     ds::ui::ScopeView scopeView;
     ds::ui::IconButton presetMenuButton, prevPreset, nextPreset;
     juce::TextButton savePresetButton { "Save" }, playButton { "PLAY" };
+    bool playButtonDown = false;
     juce::Label presetLabel;
     ds::ui::StatusButton importStatus;
     ds::ui::IconButton helpButton;

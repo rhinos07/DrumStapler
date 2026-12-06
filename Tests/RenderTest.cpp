@@ -7368,6 +7368,68 @@ void testNamesThreads()
                                      + juce::String (badNames.load()) + " broken)");
 }
 
+// PLAY works like a key: its release is a note-off. With Gate on a held synth stops after the release; with Gate off
+// the release changes nothing.
+void testAuditionRelease()
+{
+    const double sr = 48000.0;
+    const int blockSize = 512;
+    auto make = [&] (bool gateOn)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        p->setPlayConfigDetails (0, 2, sr, blockSize);
+        p->prepareToPlay (sr, blockSize);
+        setParam (*p, ids::gate, gateOn ? 1.0f : 0.0f);
+        setParam (*p, ids::choke, 0.0f);
+        for (int layer = 0; layer < numSampleLayers; ++layer)
+            p->clearLayer (layer);
+        setParam (*p, ids::synOn, 1.0f);
+        setParam (*p, ids::synClick, 0.0f);
+        setParam (*p, ids::synNoise, 0.0f);
+        setParam (*p, ids::synStartFreq, 300.0f);
+        setParam (*p, ids::synEndFreq, 300.0f);
+        auto envs = p->getEnvelopes();
+        LayerEnvelope e;
+        e.mode = EnvelopeMode::shape;
+        e.lengthMs = 10000.0f;
+        e.shape.numPoints = 3;
+        e.shape.level = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        e.shape.pos = { 0.0f, 0.99f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        envs.amp[synthChannel] = e;
+        p->setEnvelopes (envs);
+        p->setTestSeed (7);
+        return p;
+    };
+    // Press, hold 0.2 s, optionally release, then 0.5 s more; returns the peak while held and at the end.
+    auto run = [&] (bool gateOn, bool release, juce::AudioBuffer<float>* keep = nullptr)
+    {
+        auto p = make (gateOn);
+        p->triggerAudition (110);
+        const auto held = renderNotes (*p, sr, blockSize, 0.2, {});
+        if (release)
+            p->releaseAudition();
+        const auto after = renderNotes (*p, sr, blockSize, 0.5, {});
+        if (keep != nullptr)
+            *keep = after;
+        const auto tail = analyse (juce::AudioBuffer<float> (const_cast<float* const*> (after.getArrayOfReadPointers()), 2,
+                                                             after.getNumSamples() - (int) (0.2 * sr), (int) (0.2 * sr)));
+        return std::pair<float, float> { analyse (held).peak, tail.peak };
+    };
+    const auto gated = run (true, true);
+    const auto heldOn = run (true, false);
+    juce::AudioBuffer<float> withRelease, without;
+    run (false, true, &withRelease);
+    run (false, false, &without);
+    bool same = withRelease.getNumSamples() == without.getNumSamples();
+    for (int ch = 0; ch < 2 && same; ++ch)
+        for (int i = 0; i < without.getNumSamples() && same; ++i)
+            same = juce::exactlyEqual (withRelease.getSample (ch, i), without.getSample (ch, i));
+    check (gated.first > 0.05f && gated.second < 1.0e-4f && heldOn.second > 0.05f && same,
+           "PLAY as a key: with Gate on the release stops a held synth (peak " + juce::String (gated.first, 3) + " -> "
+               + juce::String (gated.second, 7) + ", without release " + juce::String (heldOn.second, 3)
+               + "); with Gate off the release changes nothing");
+}
+
 void testDelayEchoCount (const juce::File& outDir)
 {
     auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
@@ -10120,6 +10182,7 @@ int main (int argc, char* argv[])
     testZeroBlockPreparation();
     testDamagedSampleHeaders (outDir);
     testNamesThreads();
+    testAuditionRelease();
     testDigitize (outDir);
     testStartMacro (outDir);
     testSynthWave (outDir);

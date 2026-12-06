@@ -42,7 +42,7 @@ Every MIDI note triggers the full stack. With all key track switches off, all no
 
 Other functions:
 
-- **PLAY** or a click on the scope plays one hit (velocity 110) at the root note without MIDI input.
+- **PLAY** or a click on the scope plays one hit (velocity 110) at the root note without MIDI input. It works like a key: releasing the mouse is a note-off, so with gate on the sound lasts as long as you hold the button.
 - **DRAG HIT** renders the current sound and lets you drag it as a WAV file into the DAW.
 - **Export WAV** writes the current sound to a WAV file (24 bit, tail trimmed at −80 dB).
 - Tooltips name the function and the current value. **Shift + drag** moves a control five times more finely;

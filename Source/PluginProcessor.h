@@ -106,7 +106,9 @@ public:
     void setLibraryFolder (const juce::File& folder);
 
     // Plays one hit from the editor (pad button).
+    // PLAY works like a key: the note starts on press and gets its note-off on release (it counts with Gate on).
     void triggerAudition (int velocity) { pendingAudition.store (juce::jlimit (1, 127, velocity)); }
+    void releaseAudition() { pendingAuditionOff.store (true); }
 
     // Preset files (XML)
     bool savePresetFile (const juce::File& file);
@@ -259,6 +261,7 @@ private:
     ds::ImpulseShape impulseShapeFromParams() const;
     std::atomic<double> currentBpm { 120.0 };   // tempo of the host; 120 without one
     std::atomic<int> pendingAudition { 0 };
+    std::atomic<bool> pendingAuditionOff { false };
 
     std::array<float, ds::numChannels> blockPeaks {};
     std::array<std::atomic<float>, ds::numChannels> channelPeaks {};
