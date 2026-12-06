@@ -1,0 +1,41 @@
+# DrumStapler user guide
+
+DrumStapler layers up to three samples (**S1–S3**) with a drum synth (**SY**). A MIDI note triggers the whole stack. You can play the instrument in a DAW or open the standalone app.
+
+## Install and open
+
+Download and unpack the ZIP for your system from [GitHub Releases](https://github.com/rhinos07/DrumStapler/releases).
+
+| Platform | Installation |
+|---|---|
+| Windows | Copy `DrumStapler.vst3` to `C:\Program Files\Common Files\VST3\`. |
+| macOS | Copy `DrumStapler.vst3` to `~/Library/Audio/Plug-Ins/VST3/`. For a host that uses Audio Units, copy `DrumStapler.component` to `~/Library/Audio/Plug-Ins/Components/`. The builds are ad-hoc signed. If macOS blocks them, follow the [macOS installation steps](../README.md#macos). |
+| Linux | Copy `DrumStapler.vst3` to `~/.vst3/`. |
+
+In Ableton Live 12, enable VST3 system folders in **Settings → Plug-Ins** and rescan if DrumStapler is missing. In the browser, find DrumStapler under **Plug-Ins** and drag it onto a MIDI track. Create a short MIDI clip with a few notes, or click **PLAY** in the plug-in to audition a single hit.
+
+## Build a kick from two layers
+
+![Sample layer S1 with its edit page and amp envelope](screenshots/s1-edit.png)
+
+1. **Load a sample.** Drop a short kick WAV or AIFF onto **S1**. Click the **S1** channel name to open its controls. Use the channel fader to set its level and **START** to move past any silence before the transient.
+2. **Add a synth body.** Open **SY**, enable the synth and choose a sine-like oscillator wave. With **SY** selected, use a short **AMP** envelope. In **PITCH**, start higher and fall quickly to the low note. Solo **SY** while tuning it, then use its fader to blend it with **S1**.
+3. **Play the stack.** Use **PLAY** or the MIDI clip to hear both layers. Try starting with the synth quiet and bringing it in until the kick has the low-end weight you want.
+4. **Save and export.** Use **Save Preset** in the preset menu. Use **DRAG HIT** to drag a rendered WAV onto an audio track, or choose **Export WAV** to save it to disk.
+
+## Find the effects and modulation
+
+- Select a channel and open **FX** to edit its Clip Filter and EQ. Open **MOD** for Digitize, Flanger and Mod Shift.
+- Set **Delay Send** and **Room Send** in a layer's **EDIT** page. On **MASTER**, use **SPACE** for delay and room controls and **MASTER → FX** for the return filters, EQ and pump. **Delay Mix** and **Room Mix** control the return levels.
+- In **ASSIGNMENTS**, click **ADD**, choose a macro or one of **MOD 1–4**, and select a channel, target and depth. For a first test, assign Macro 1 to S1 high cut, then move the macro while replaying the clip.
+
+The [feature reference](../README.md#features) lists the controls for each page. The [screenshot index](screenshots/README.md) shows where to find them.
+
+## Import a Stacker preset
+
+1. Open the gear menu and choose the existing Stacker folder containing `AudioFiles` and `Presets`.
+2. In **PRESETS**, choose **Stacker** as the source, then double-click a preset.
+3. Click the import status below the preset name to inspect any notes. It points out missing media, approximated settings and settings the importer could not convert. Compare the sound with your original if you rely on the match.
+4. Use **Save** to keep an editable DrumStapler preset.
+
+DrumStapler uses your existing Stacker media. The download includes no Stacker presets, samples or impulse responses. See the [Stacker import reference](../README.md#stacker-presets) for conversion details.
