@@ -31,11 +31,11 @@ In Ableton Live 12, enable VST3 system folders in **Settings → Plug-Ins** and 
 
 The [feature reference](../README.md#features) lists the controls for each page. The [screenshot index](screenshots/README.md) shows where to find them.
 
-## Import a Stacker preset
+## Import legacy presets (.sk)
 
-1. Open the gear menu and choose the existing Stacker folder containing `AudioFiles` and `Presets`.
+1. Open the gear menu and choose the existing library folder containing `AudioFiles` and `Presets`.
 2. In **PRESETS**, choose **Stacker** as the source, then double-click a preset.
 3. Click the import status below the preset name to inspect any notes. It points out missing media, approximated settings and settings the importer could not convert. Compare the sound with your original if you rely on the match.
 4. Use **Save** to keep an editable DrumStapler preset.
 
-DrumStapler uses your existing Stacker media. The download includes no Stacker presets, samples or impulse responses. See the [Stacker import reference](../README.md#stacker-presets) for conversion details.
+Imported presets use samples and impulse responses from your existing installation. See the [import reference](../README.md#stacker-presets) for conversion details.
