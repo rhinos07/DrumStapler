@@ -201,6 +201,8 @@ DrumStaplerProcessor::DrumStaplerProcessor()
     if (! libraryFolder.isDirectory() && stackerFolder.getChildFile ("AudioFiles").isDirectory())
         libraryFolder = stackerFolder.getChildFile ("AudioFiles");
 
+    apvts.addParameterListener (ids::pDelayMode, this);
+
 #if ! DRUMSTAPLER_HEADLESS_TEST
     startTimer (2000);
 #endif
@@ -208,6 +210,8 @@ DrumStaplerProcessor::DrumStaplerProcessor()
 
 DrumStaplerProcessor::~DrumStaplerProcessor()
 {
+    apvts.removeParameterListener (ids::pDelayMode, this);
+    cancelPendingUpdate();
     stopTimer();
 }
 
@@ -234,6 +238,21 @@ void DrumStaplerProcessor::updateEchoHistory()
 {
     if ((int) param (ids::pDelayMode) == 1)
         fx.ensureEchoHistory();
+}
+
+void DrumStaplerProcessor::parameterChanged (const juce::String& parameterID, float newValue)
+{
+    if (parameterID != ids::pDelayMode || (int) std::lround (newValue) != 1)
+        return;
+    if (juce::MessageManager::existsAndIsCurrentThread())
+        updateEchoHistory();
+    else
+        triggerAsyncUpdate();
+}
+
+void DrumStaplerProcessor::handleAsyncUpdate()
+{
+    updateEchoHistory();
 }
 
 void DrumStaplerProcessor::releaseResources()

@@ -108,8 +108,11 @@ public:
     int currentImpulseSize() const { return usingImpulse ? convolution.getCurrentIRSize() : 0; }
 
     // The echo count mode keeps the input of the last 20 x 4 s. That memory is only taken when a preset uses the
-    // mode: call this from the message thread (not while prepare runs). The mode stays silent until it is there.
+    // mode. Call from any thread except the audio thread; it is serialised with prepare(). The mode stays silent
+    // until the memory is there.
     void ensureEchoHistory();
+    // For tests: the size of the published history in samples (0 without one). Not for the audio thread.
+    int echoHistorySamples() const;
 
 private:
     void updateEq (const FxSettings& s);
@@ -173,7 +176,10 @@ private:
         std::vector<float> left, right;
         int size = 0;
     };
-    std::unique_ptr<EchoHistory> echoHistoryStore;           // owned and replaced only on the message thread
+    // The store and the published pointer change only under echoHistoryLock (prepare, ensureEchoHistory), never on
+    // the audio thread. prepare() runs while processing is stopped, so it may drop a history of another rate.
+    juce::CriticalSection echoHistoryLock;
+    std::unique_ptr<EchoHistory> echoHistoryStore;
     std::atomic<EchoHistory*> echoHistory { nullptr };
     int historyWrite = 0;
     juce::int64 historyValid = 0;                            // samples written since the mode started
