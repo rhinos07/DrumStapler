@@ -20,7 +20,8 @@ A new DrumStapler instance opens with **Punch Kick** loaded. Play a MIDI note or
 Open **PRESETS → DrumStapler → Factory presets** to choose **Punch Kick**, **Deep Kick**, **Layered Snare**,
 **Clap**, **Closed Hat**, or **Perc Hit**. Try turning **Shade** on Perc Hit to hear how a macro changes the sound.
 
-The factory samples are built into DrumStapler. Saved projects and user presets can recall those samples on another
+The factory samples are built into DrumStapler and are public domain (CC0), as are the factory presets: use them
+and the hits you render in your own music without restriction. Saved projects and user presets can recall those samples on another
 computer with the same or a newer version of the plug-in.
 
 ## Build a kick from two layers
