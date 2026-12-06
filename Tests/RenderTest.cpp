@@ -7040,7 +7040,8 @@ void testModShift (const juce::File& outDir)
            "mod shift: ring at mix 0.5 keeps the dry line at -6 dB and gives both sidebands at -12 dB ("
                + juce::String (db (ring[0]), 2) + " / " + juce::String (db (ring[1]), 2) + " / " + juce::String (db (ring[2]), 2) + " dB)");
 
-    // The carrier is a sine (silent at 0 Hz, RC5) and starts at the given phase of the free-running clock.
+    // The carrier is a sine (silent at 0 Hz, RC5) and starts one sample after the given phase of the free-running
+    // clock (Stacker's carrier is one sample ahead: RB2, RQ6, RY7 with Stacker's pre-roll).
     {
         ds::ModShiftSetup q;
         q.on = true; q.mix = 1.0f; q.carrierHz = 0.0f;
@@ -7052,7 +7053,9 @@ void testModShift (const juce::File& outDir)
         m.start (q, sr);
         float l1 = 1.0f, r1 = 1.0f;
         m.process (l1, r1);
-        check (l0 == 0.0f && std::abs (l1 - 1.0f) < 1e-6f, "mod shift: sine carrier, silent at 0 Hz; starts at the phase of the free-running clock");
+        const double ahead = std::sin (2.0 * 3.141592653589793 * (0.25 + 100.0 / sr));
+        check (l0 == 0.0f && std::abs (l1 - ahead) < 1e-6,
+               "mod shift: sine carrier, silent at 0 Hz; one sample ahead of the free-running clock (" + juce::String (l1, 7) + ")");
     }
 
     // Stacker's network (ERGEBNIS-OFFEN-54, RP-phasennetz.csv): with the carrier at cos 1 the impulse response is the
