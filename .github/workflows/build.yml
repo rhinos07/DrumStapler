@@ -106,13 +106,21 @@ jobs:
         shell: bash
         run: |
           notes="docs/releases/${GITHUB_REF_NAME}.md"
+          title="$GITHUB_REF_NAME"
           if [[ -f "$notes" ]]; then
             echo "path=$notes" >> "$GITHUB_OUTPUT"
+            # The release title is the first top-level heading of the notes, else the tag name.
+            heading=$(sed -n 's/^# \(.*[^[:space:]]\)[[:space:]]*$/\1/p' "$notes" | head -n 1)
+            if [[ -n "$heading" ]]; then
+              title="$heading"
+            fi
           fi
+          echo "title=$title" >> "$GITHUB_OUTPUT"
 
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
+          name: ${{ steps.notes.outputs.title }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           body_path: ${{ steps.notes.outputs.path }}
           generate_release_notes: ${{ steps.notes.outputs.path == '' }}
