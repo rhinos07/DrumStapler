@@ -1203,10 +1203,12 @@ bool DrumStaplerProcessor::loadFactoryPreset (const juce::String& name)
 
 //==============================================================================
 juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::MemoryBlock& state, double sampleRate,
-                                                                double maxSeconds, int velocity)
+                                                                std::optional<double> maxSeconds, int velocity, double bpm)
 {
     constexpr int blockSize = 512;
+    constexpr double maxAutomaticSeconds = 120.0; // a user sound can contain a loop or infinite feedback
     DrumStaplerProcessor proc;
+    proc.currentBpm = bpm;
     proc.setPlayConfigDetails (0, 2, sampleRate, blockSize);
     proc.prepareToPlay (sampleRate, blockSize);
     proc.setStateInformation (state.getData(), (int) state.getSize());
@@ -1214,8 +1216,10 @@ juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::Mem
     juce::AudioBuffer<float> block (2, blockSize);
     juce::MidiBuffer midi;
 
-    // The convolution loads the impulse on a background thread. Wait until it is in use.
-    if (proc.fx.hasImpulse())
+    const auto settings = proc.readFxSettings();
+    const bool usesImpulse = settings.roomMix > 0.001f && proc.fx.hasImpulse();
+    // The convolution loads the impulse on a background thread. Wait only if the return will be heard.
+    if (usesImpulse)
     {
         // Until the file is in use the convolution has an impulse of 1 sample; then it fades over 0.05 s.
         for (int tries = 0; tries < 200 && proc.fx.currentImpulseSize() <= 1; ++tries)
@@ -1228,9 +1232,18 @@ juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::Mem
         proc.fx.reset();
     }
 
-    const int total = (int) (maxSeconds * sampleRate);
-    juce::AudioBuffer<float> result (2, total);
-    result.clear();
+    const int total = juce::jmax (1, (int) (maxSeconds.value_or (maxAutomaticSeconds) * sampleRate));
+    const float threshold = juce::Decibels::decibelsToGain (-80.0f);
+    // An echo or a delayed tap can return after silence. Wait at least one full gap before stopping.
+    double quietSeconds = 0.1;
+    if (settings.delayMix > 0.001f && settings.delaySeconds > 0.0005)
+        quietSeconds = juce::jmax (quietSeconds, settings.delaySeconds + settings.delayModHub);
+    if (usesImpulse)
+        quietSeconds = juce::jmax (quietSeconds, (proc.fx.currentImpulseSize() + stacker::impulseLatencySamples) / sampleRate);
+    const int quietLimit = (int) std::ceil (quietSeconds * sampleRate) + blockSize;
+    int quietSamples = 0;
+    int rendered = 0;
+    juce::AudioBuffer<float> result (2, maxSeconds.has_value() ? total : juce::jmin (total, 4 * (int) sampleRate));
 
     for (int pos = 0; pos < total; pos += blockSize)
     {
@@ -1241,17 +1254,28 @@ juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::Mem
 
         block.setSize (2, n, false, false, true);
         proc.processBlock (block, midi);
+        rendered = pos + n;
+        if (rendered > result.getNumSamples())
+            result.setSize (2, juce::jmin (total, juce::jmax (rendered, 2 * result.getNumSamples())), true);
         for (int ch = 0; ch < 2; ++ch)
             result.copyFrom (ch, pos, block, ch, 0, n);
+
+        if (! maxSeconds.has_value())
+        {
+            const bool voicesActive = std::any_of (proc.voices.begin(), proc.voices.end(),
+                                                   [] (const DrumVoice& voice) { return voice.isActive(); });
+            quietSamples = voicesActive || block.getMagnitude (0, n) > threshold ? 0 : quietSamples + n;
+            if (quietSamples >= quietLimit)
+                break;
+        }
     }
 
     // Trim the silent tail (below -80 dB) and add a short fade out.
-    const float threshold = juce::Decibels::decibelsToGain (-80.0f);
     int last = 0;
     for (int ch = 0; ch < 2; ++ch)
     {
         const auto* d = result.getReadPointer (ch);
-        for (int i = total - 1; i > last; --i)
+        for (int i = rendered - 1; i > last; --i)
             if (std::abs (d[i]) > threshold) { last = i; break; }
     }
     const int fade = juce::jmin (last + 1, (int) (0.005 * sampleRate));
@@ -1266,8 +1290,14 @@ juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::Mem
 
 bool DrumStaplerProcessor::writeWavFile (const juce::AudioBuffer<float>& buffer, double sampleRate, const juce::File& file)
 {
-    file.deleteFile();
-    std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+    if (! std::isfinite (sampleRate) || sampleRate <= 0.0 || buffer.getNumChannels() == 0
+        || buffer.getNumSamples() == 0 || file.isDirectory())
+        return false;
+
+    juce::TemporaryFile temporary (file);
+    auto fileStream = temporary.getFile().createOutputStream();
+    auto* statusStream = fileStream.get();
+    std::unique_ptr<juce::OutputStream> stream (std::move (fileStream));
     if (stream == nullptr)
         return false;
 
@@ -1280,7 +1310,12 @@ bool DrumStaplerProcessor::writeWavFile (const juce::AudioBuffer<float>& buffer,
     if (writer == nullptr)
         return false;
 
-    return writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+    if (! writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples())
+        || ! writer->flush() || statusStream->getStatus().failed())
+        return false;
+
+    writer.reset();  // Close the WAV before replacing the target, especially on Windows.
+    return temporary.overwriteTargetFileWithTemporary();
 }
 
 //==============================================================================

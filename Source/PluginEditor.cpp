@@ -954,29 +954,33 @@ void DragHitBox::paint (juce::Graphics& g)
 
 void DragHitBox::mouseDrag (const juce::MouseEvent& e)
 {
-    if (dragging || e.getDistanceFromDragStart() < 6)
+    if (dragging || attemptedThisGesture || e.getDistanceFromDragStart() < 6)
         return;
 
+    attemptedThisGesture = true;
     dragging = true;
     repaint();
 
     juce::MemoryBlock state;
     processor.getStateInformation (state);
     const double sr = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
-    const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, 4.0, 110);
+    const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, processor.getTempo());
 
     const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("DrumStapler");
     folder.createDirectory();
     const auto file = folder.getNonexistentChildFile (juce::File::createLegalFileName (processor.getPresetName()), ".wav");
 
-    if (DrumStaplerProcessor::writeWavFile (hit, sr, file))
-        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this,
-                                                                    [this] { dragging = false; repaint(); });
-    else
+    const auto finish = [safe = juce::Component::SafePointer<DragHitBox> (this)]
     {
-        dragging = false;
-        repaint();
-    }
+        if (safe != nullptr)
+        {
+            safe->dragging = false;
+            safe->repaint();
+        }
+    };
+    if (! DrumStaplerProcessor::writeWavFile (hit, sr, file)
+        || ! juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this, finish))
+        finish();
 }
 
 //==============================================================================
@@ -1958,7 +1962,7 @@ void DrumStaplerEditor::exportWav()
                               juce::MemoryBlock state;
                               processor.getStateInformation (state);
                               const double sr = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
-                              const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, 4.0, 110);
+                              const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, processor.getTempo());
                               if (! DrumStaplerProcessor::writeWavFile (hit, sr, file))
                                   juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                                           "DrumStapler", "Cannot write the WAV file.");
