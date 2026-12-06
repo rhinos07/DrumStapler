@@ -952,6 +952,10 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         handleNoteOn ((int) param (ids::rootNote), auditionVel);
         fx.noteStarted (0);
     }
+    // The release of PLAY is a note-off: like every note-off it gates all sounding voices when Gate is on.
+    if (pendingAuditionOff.exchange (false) && param (ids::gate) > 0.5f)
+        for (auto& v : voices)
+            v.gate();
 
     int cursor = 0;
     for (const auto meta : midi)

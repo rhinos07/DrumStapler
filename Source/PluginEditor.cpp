@@ -938,8 +938,15 @@ ScopeView::ScopeView (DrumStaplerProcessor& p) : processor (p)
 
 void ScopeView::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.mods.isLeftButtonDown() && ! e.mods.isPopupMenu() && onClick != nullptr)
+    pressed = e.mods.isLeftButtonDown() && ! e.mods.isPopupMenu() && onClick != nullptr;
+    if (pressed)
         onClick();
+}
+
+void ScopeView::mouseUp (const juce::MouseEvent&)
+{
+    if (std::exchange (pressed, false) && onRelease != nullptr)
+        onRelease();
 }
 
 void ScopeView::paint (juce::Graphics& g)
@@ -1220,8 +1227,18 @@ DrumStaplerEditor::DrumStaplerEditor (DrumStaplerProcessor& p)
     prevPreset.onClick       = [this] { stepPreset (-1); };
     nextPreset.onClick       = [this] { stepPreset (+1); };
     savePresetButton.onClick = [this] { saveAction(); };
+    // PLAY is a key: the note starts on press and is released with the mouse (a note-off, heard with Gate on).
+    // From the keyboard (Space/Return) it plays without a note-off, as before.
+    playButton.setTriggeredOnMouseDown (true);
     playButton.onClick       = [this] { processor.triggerAudition (110); };
+    playButton.onStateChange = [this]
+    {
+        const bool down = playButton.isDown();
+        if (std::exchange (playButtonDown, down) && ! down)
+            processor.releaseAudition();
+    };
     scopeView.onClick        = [this] { processor.triggerAudition (110); };     // the same sound as PLAY
+    scopeView.onRelease      = [this] { processor.releaseAudition(); };
     scopeView.setComponentID ("scope");
     masterPage->onExport     = [this] { exportAction(); };
     root.addAndMakeVisible (dragHit);
