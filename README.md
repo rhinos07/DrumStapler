@@ -1,9 +1,8 @@
 # DrumStapler
 
-DrumStapler is a drum layering instrument plugin (VST3, AU on macOS, and Standalone).
-It is a replacement for the discontinued *Sample Magic Stacker* workflow: it can load the
-WAV/AIFF samples and impulse responses of an existing Stacker installation.
-It does not contain any Stacker code or content.
+DrumStapler is a drum layering instrument with three sample layers, a synth layer, and per-layer effects.
+Shape your own drum hits and drag them into your DAW as WAV files.
+Available as VST3, Audio Unit on macOS, and a standalone app.
 
 ![DrumStapler with sample layer S1 open](docs/screenshots/s1-edit.png)
 
@@ -13,30 +12,30 @@ Start with the [DrumStapler user guide](docs/USER-GUIDE.md) to install the plugi
 
 ## Features
 
-The user interface follows the places of Stacker, with its own look: the mixer at the top, the selected
-channel in the middle, the time-based editors at the bottom, the macros always visible, and assignments or
-presets at the right. The window can be scaled from 75 to 200 % (resize corner, or the gear menu).
+The mixer is at the top, the selected channel is in the middle, and the time-based editors are at the bottom.
+The macros stay visible, and the right panel shows assignments or presets. The window can be scaled from
+75 to 200 % using the resize corner or the gear menu.
 
 | Area | Function |
 |---|---|
 | **Channel strip** (S1, S2, S3, SY) | Fader with level meter, **M**ute and **S**olo, Pan, Tune. Sample layers have a bar with a menu (**Load Sample...**, **Remove Sample**), previous and next sample in the folder, and a dice for a random sample. Drop files from Explorer or Finder on a strip. |
 | **Channel name** | A click opens the channel in the middle, a second click changes between **EDIT** and **FX**. A right-click opens the channel menu. |
 | **EDIT** | Samples: sample bar, start, **END** (in % of the file), velocity, reverse, key track, pan, tune, fine, **NORMALISE** (the peak of the file to 0 dB), **STEREO** (matrix, phase L and R), **WIDTH** (width, mono below) **DELAY** (left/right in samples) and **LOOP** (on/off, loop end in % of the file, repeats; the loop jumps back to the start and plays on to the end point after the last repeat, 0 = endless; an endless loop with its loop end at or before the start is silent). Synth: power, **OSC** (wave, level, drive, click) and **NOISE** (level, decay, filter, tone, resonance, colour, width), pan, tune, velocity, key track. |
-| **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel, with the slope 12, 24 or 48 dB (the resonance acts only with 12 dB). With MASTER, **FX** shows the return channels of the delay and the room (channels 5 and 6 of Stacker): low and high cut filter, one EQ band and the **PUMP** (depth, loop; **Envelope...** opens its envelope in MOD ENV), all behind the delay and the room. |
+| **FX** | Clip Filter (filter type, cutoff, resonance, pre/post, model, drive, mix) and the 2-band EQ of the channel. Next to EDIT and FX: the low and high cut filter of the channel, with the slope 12, 24 or 48 dB (the resonance acts only with 12 dB). With MASTER, **FX** shows the delay and room returns: low and high cut filter, one EQ band and the **PUMP** (depth, loop; **Envelope...** opens its envelope in MOD ENV), all behind the delay and the room. |
 | **MOD** | Digitize of the channel: bits, rate (sample hold), noise and mix. Flanger of the channel: mode (Normal or Through-Zero), delay, depth, feedback with a negative switch, mix, retrigger, shape (sine, triangle, saw up and down, square, random steps), period or a note value with sync and triplet, start phase. Mod Shift of the channel: a ring modulator or a frequency shifter (only the upper sideband) with a sine carrier from a frequency control or a fixed MIDI note, and mix. |
-| **EDIT** | Each channel has **DELAY SEND** and **ROOM SEND** under MIX AND TUNING, as the sends of Stacker (post-fader). Delay Mix and Room Mix on MASTER are the faders of the returns. |
+| **EDIT** | Each channel has **DELAY SEND** and **ROOM SEND** under MIX AND TUNING, with post-fader routing. Delay Mix and Room Mix on MASTER are the faders of the returns. |
 | **AMP / PITCH** | The envelopes of the last opened channel: **SIMPLE** (a few knobs), **SHAPE** (up to 8 points with curves and length) or **OFF** (a sample plays to its end; no pitch envelope). The synth has no OFF. |
-| **NOISE** | Only for SY: the own envelope of the synth noise, as in Stacker. **SHAPE**: up to 8 points with curves; the length is a note value of the host tempo (1/128T to 4/1T). **OFF**: the noise uses its decay, or follows the AMP shape. |
+| **NOISE** | A dedicated envelope for the synth noise on SY. **SHAPE**: up to 8 points with curves; the length is a note value of the host tempo (1/128T to 4/1T). **OFF**: the noise uses its decay, or follows the AMP shape. |
 | **SCATTER** | The fixed start offset of each channel (**SYNC**: in beats of the host tempo), and **HUMANIZE**: variation per hit (time, spread, level, pitch), added to the fixed offsets. |
 | **GLOBAL** | The filters of all channels in the middle; below velocity of each channel, key track for all or single layers, choke, gate (a note-off fades all sounding voices out in 50 ms), root note. |
 | **MASTER** | A click on MASTER shows the master effects: drive, 3-band EQ, compressor, and **SPACE** with the delay (**SYNC** on: 22 note values of the host tempo; off: free time in ms; **MODE** Feedback: the echos fade with the feedback, or Count: 1 to 20 echos, then silence, with **SHAPE** in place of Feedback (middle: all at full level; left: the level falls, right: it rises); **WIDTH**: the echos alternate between right and left; **DEPTH** and **RATE** modulate the delay time with a free-running sine, 0.01 to 10 Hz; at most 4 s between echos), ducking, room and **IMPULSE RESPONSE** (Load, Remove, **HIGH PASS** off / 252 Hz / 813 Hz, **SPEED** half / normal / double, **START** and **END** cut the file); Export WAV. **FX ACTIVE** below the preset name shows when drive, EQ or compressor change the sound. |
-| **MOD ENV** | The four mod envelopes (MOD 1-4 of Stacker), chosen with **1** to **4**: **SHAPE** with up to 8 points and curves, the length a note value of the host tempo; **OFF**: their slots stay at 0; **LOOP**: the envelope starts again after its length as long as the note plays. They restart with each note and move low cut, high cut, Clip Filter cutoff and drive, and the synth wave, drive, noise colour and tone like a macro with their running value. **Delay Pump** and **Room Pump** are the envelopes of the return pumps: the level of the return is 1 − depth · (1 − envelope); **OFF**: no pump. |
-| **Macros** | Four knobs, always visible. Rename with a double-click on the name, a right-click or the small menu. **ASSIGNMENTS** at the right lists what each macro and mod envelope moves. Click a row to edit source, channel, target, depth, UNI/BI and on/off; **ADD** creates an assignment (up to 9, as in Stacker). Each channel offers only its own targets. |
-| **Presets** | Preset bar with a menu (**Save Preset...**, **Export WAV...**, **Show Preset List**), previous, next and the name. **PRESETS** at the right: source DrumStapler or Stacker, list (double-click to load), Save. |
-| **Gear menu** | Sample library and Stacker folder with their paths; window size. |
-| **?** | The page *Coming from Stacker* with the differences. |
+| **MOD ENV** | Use **1** to **4** to select a modulation envelope. **SHAPE** with up to 8 points and curves, the length a note value of the host tempo; **OFF**: their slots stay at 0; **LOOP**: the envelope starts again after its length as long as the note plays. They restart with each note and move low cut, high cut, Clip Filter cutoff and drive, and the synth wave, drive, noise colour and tone like a macro with their running value. **Delay Pump** and **Room Pump** are the envelopes of the return pumps: the level of the return is 1 − depth · (1 − envelope); **OFF**: no pump. |
+| **Macros** | Four knobs, always visible. Rename with a double-click on the name, a right-click or the small menu. **ASSIGNMENTS** at the right lists what each macro and mod envelope moves. Click a row to edit source, channel, target, depth, UNI/BI and on/off; **ADD** creates an assignment (up to 9). Each channel offers only its own targets. |
+| **Presets** | Preset bar with a menu (**Save Preset...**, **Export WAV...**, **Show Preset List**), previous, next and the name. **PRESETS** at the right: choose the preset source, double-click a preset to load it, or use **Save**. |
+| **Gear menu** | Sample library, legacy preset folder and window size. |
+| **?** | Help for users importing legacy presets. |
 
-Moving a control of the filter, EQ, Clip Filter or synth switches the unit on, as in Stacker. Automation,
+Moving a control of the filter, EQ, Clip Filter or synth switches the unit on. Automation,
 loading, import, macros and undo do not switch anything on. A click on a unit title switches it on or off.
 
 Every MIDI note triggers the full stack. With all key track switches off, all notes give the same sound.
@@ -52,7 +51,7 @@ Other functions:
 - The sample library folder is kept for all instances.
   When a project is opened on another computer and a sample path does not exist,
   DrumStapler searches the library folder for a file with the same name.
-- The EQ of each layer has a gain of ±15.6 dB and a Q of 0.03 to 8 (before: ±12 dB, 0.25 to 8), as in Stacker.
+- The EQ of each layer has a gain of ±15.6 dB and a Q of 0.03 to 8 (before: ±12 dB, 0.25 to 8).
   Presets and projects keep their EQ values. Host automation of EQ gain or Q that was written with an older
   version now gives other values, because the host stores the position within the range.
 - In the DAW, the parameters keep their former names, so that existing automation keeps working
@@ -60,7 +59,7 @@ Other functions:
 
 ## Stacker presets
 
-DrumStapler can load Sample Magic Stacker presets (`.sk`).
+DrumStapler can import legacy `.sk` presets and load samples and impulse responses from an existing installation.
 
 1. On Windows, DrumStapler finds the Stacker installation in `C:\ProgramData\Sample Magic\Stacker` automatically.
    On other systems, or for another location, choose it in the gear menu with **Choose Stacker Folder...**,
