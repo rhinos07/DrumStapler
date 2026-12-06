@@ -1,4 +1,5 @@
 #include "MacroPage.h"
+#include "ValueText.h"
 #include "PluginEditor.h"
 
 using namespace ds;
@@ -148,6 +149,14 @@ MacroControl::MacroControl (DrumStaplerProcessor& p, int m) : processor (p), mac
     addAndMakeVisible (knob);
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, macroId (macro), knob);
     knob.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+    knob.valueFromTextFunction = [this] (const juce::String& text)   // typed in %, as shown
+    {
+        if (ds::isShownText (knob, text))
+            return knob.getValue();
+        juce::String suffix;
+        const auto v = ds::parseLeadingNumber (text, suffix);
+        return v.has_value() && ! std::isinf (*v) ? juce::jlimit (0.0, 1.0, *v / 100.0) : knob.getValue();
+    };
     knob.updateText();
 
     name.setComponentID ("macro-name-" + number);
@@ -347,6 +356,14 @@ AssignmentList::AssignmentList (DrumStaplerProcessor& p) : processor (p)
     depthSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 24);
     depthSlider.setRange (-100.0, 100.0, 1.0);
     depthSlider.setTextValueSuffix (" %");
+    depthSlider.valueFromTextFunction = [this] (const juce::String& text)
+    {
+        if (ds::isShownText (depthSlider, text))
+            return depthSlider.getValue();
+        juce::String suffix;
+        const auto v = ds::parseLeadingNumber (text, suffix);
+        return v.has_value() && ! std::isinf (*v) ? *v : depthSlider.getValue();
+    };
     depthSlider.setDoubleClickReturnValue (true, 0.0);
     depthSlider.setColour (juce::Slider::thumbColourId, macroColour);
     depthSlider.onValueChange = [this]

@@ -202,6 +202,8 @@ DrumStaplerProcessor::DrumStaplerProcessor()
         libraryFolder = stackerFolder.getChildFile ("AudioFiles");
 
     apvts.addParameterListener (ids::pDelayMode, this);
+    for (auto* id : { &ids::pRoomTune, &ids::pRoomStart, &ids::pRoomEnd })
+        apvts.addParameterListener (*id, this);
 
 #if ! DRUMSTAPLER_HEADLESS_TEST
     startTimer (2000);
@@ -211,6 +213,8 @@ DrumStaplerProcessor::DrumStaplerProcessor()
 DrumStaplerProcessor::~DrumStaplerProcessor()
 {
     apvts.removeParameterListener (ids::pDelayMode, this);
+    for (auto* id : { &ids::pRoomTune, &ids::pRoomStart, &ids::pRoomEnd })
+        apvts.removeParameterListener (*id, this);
     cancelPendingUpdate();
     stopTimer();
 }
@@ -234,6 +238,48 @@ void DrumStaplerProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
     fx.prepare (sampleRate, preparedBlockSize);
     refreshAudioSnapshot (true);
     updateEchoHistory();
+    hostTailSeconds.store (tailSecondsFor (readFxSettings()));
+}
+
+double DrumStaplerProcessor::tailSecondsFor (const FxSettings& s) const
+{
+    constexpr double minSeconds = 2.0, maxSeconds = 120.0, hitSeconds = 0.5;
+    const double level = std::log (1.0e-4);   // -80 dB, as the WAV export
+    // Round trips of a loop with gain g until -80 dB.
+    auto passes = [level] (double g)
+    {
+        g = std::abs (g);
+        return g > 1.0e-6 ? std::ceil (level / std::log (std::min (g, 0.999999))) : 0.0;
+    };
+    double flanger = 0.0;
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        if (param (channelId (ch, ids::flOn)) < 0.5f)
+            continue;
+        const double delayMs = param (channelId (ch, ids::flDelay)), depth = param (channelId (ch, ids::flDepth));
+        const double longestMs = (int) param (channelId (ch, ids::flMode)) == 1 ? delayMs * (1.0 + depth)
+                                                                              : delayMs + Flanger::hubMs * depth;
+        const double g = stacker::flangerFeedbackGain (juce::jlimit (0.0f, 0.999f, param (channelId (ch, ids::flFeedback))),
+                                                       param (channelId (ch, ids::flNegative)) > 0.5f);
+        flanger = std::max (flanger, std::min ((passes (g) + 1.0) * std::max (longestMs, 0.02) * 0.001, 10.0));
+    }
+    double returns = 0.0;
+    if (s.delayMix > 0.001f && s.delaySeconds > 0.0005)
+    {
+        const double gap = s.delaySeconds + s.delayModHub;
+        returns = s.delayEchoes > 0 ? s.delayEchoes * gap
+                                    : (passes (juce::jlimit (0.0f, stacker::maxDelayFeedback(), s.delayFeedback)) + 1.0) * gap;
+    }
+    if (s.roomMix > 0.001f)
+    {
+        const double sr = currentSampleRate > 0.0 ? currentSampleRate : 44100.0;
+        if (fx.hasImpulse())
+            returns = std::max (returns, (fx.impulseLength() + stacker::impulseLatencySamples) / sr);
+        else
+            // juce::Reverb: comb feedback 0.7 + 0.28 room size, the longest comb 1617 + 23 samples at 44.1 kHz.
+            returns = std::max (returns, passes (0.7 + 0.28 * s.roomSize) * (1617.0 + 23.0) / 44100.0);
+    }
+    return juce::jlimit (minSeconds, maxSeconds, hitSeconds + flanger + returns);
 }
 
 void DrumStaplerProcessor::updateEchoHistory()
@@ -244,6 +290,17 @@ void DrumStaplerProcessor::updateEchoHistory()
 
 void DrumStaplerProcessor::parameterChanged (const juce::String& parameterID, float newValue)
 {
+    if (parameterID == ids::pRoomTune || parameterID == ids::pRoomStart || parameterID == ids::pRoomEnd)
+    {
+        if (juce::MessageManager::existsAndIsCurrentThread())
+            fx.setImpulseShape (impulseShapeFromParams());
+        else if (! isNonRealtime())   // offline processBlock applies it
+        {
+            impulseShapeChanged.store (true);
+            triggerAsyncUpdate();
+        }
+        return;
+    }
     if (parameterID != ids::pDelayMode || (int) std::lround (newValue) != 1)
         return;
     if (juce::MessageManager::existsAndIsCurrentThread())
@@ -255,6 +312,14 @@ void DrumStaplerProcessor::parameterChanged (const juce::String& parameterID, fl
 void DrumStaplerProcessor::handleAsyncUpdate()
 {
     updateEchoHistory();
+    if (impulseShapeChanged.exchange (false))
+        fx.setImpulseShape (impulseShapeFromParams());
+}
+
+void DrumStaplerProcessor::setNonRealtime (bool nonRealtime) noexcept
+{
+    juce::AudioProcessor::setNonRealtime (nonRealtime);
+    fx.setSynchronousImpulse (nonRealtime);
 }
 
 void DrumStaplerProcessor::releaseResources()
@@ -480,7 +545,6 @@ void DrumStaplerProcessor::setStackerFolder (const juce::File& folder)
 void DrumStaplerProcessor::timerCallback()
 {
     updateEchoHistory();
-    fx.setImpulseShape (impulseShapeFromParams());
 
     // Release samples that no voice uses any more.
     const juce::ScopedLock gl (graveyardLock);
@@ -993,6 +1057,9 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             if (auto bpm = pos->getBpm())
                 currentBpm = *bpm;
     refreshAudioSnapshot (false);
+    // Offline the shape of the impulse follows the parameters exactly from this block on (see parameterChanged).
+    if (isNonRealtime() && fx.hasImpulse())
+        fx.setImpulseShape (impulseShapeFromParams());
 
     if (const int auditionVel = pendingAudition.exchange (0); auditionVel > 0)
     {
@@ -1034,7 +1101,9 @@ void DrumStaplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     if (cursor < numSamples)
         renderVoices (buffer, cursor, numSamples - cursor);
 
-    fx.process (buffer, sendBuffer, numSamples, buildFxSettings (audioModSlots, audioEnvelopes.pump));
+    const auto fxSettings = buildFxSettings (audioModSlots, audioEnvelopes.pump);
+    fx.process (buffer, sendBuffer, numSamples, fxSettings);
+    hostTailSeconds.store (tailSecondsFor (fxSettings));
     updateMetersAndScope (buffer, numSamples);
     midi.clear();
 }
@@ -1437,6 +1506,7 @@ juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::Mem
     constexpr double maxAutomaticSeconds = 120.0; // a user sound can contain a loop or infinite feedback
     DrumStaplerProcessor proc;
     proc.currentBpm = bpm;
+    proc.setNonRealtime (true);
     proc.setPlayConfigDetails (0, 2, sampleRate, blockSize);
     proc.prepareToPlay (sampleRate, blockSize);
     proc.setStateInformation (state.getData(), (int) state.getSize());
@@ -1504,8 +1574,14 @@ juce::AudioBuffer<float> DrumStaplerProcessor::renderHitOffline (const juce::Mem
             const bool voicesActive = std::any_of (proc.voices.begin(), proc.voices.end(),
                                                    [] (const DrumVoice& voice) { return voice.isActive(); });
             quietSamples = voicesActive || block.getMagnitude (0, n) > threshold ? 0 : quietSamples + n;
+            // A later echo can follow a silent one (Width and pan, a pump): stop only when the delay holds
+            // nothing that can still come back (issue #68).
             if (quietSamples >= quietLimit)
-                break;
+            {
+                if (! proc.fx.delayHoldsSignal (threshold))
+                    break;
+                quietSamples = 0;
+            }
         }
     }
 

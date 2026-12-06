@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ValueText.h"
 #include "FileNames.h"
 #include <BinaryData.h>
 
@@ -61,11 +62,23 @@ namespace
             unit = p->getLabel();
             slider.setTooltip (p->getName (64));
 
-            // Choice parameters show the name of the choice.
+            // Choice parameters show the name of the choice; typing a name (or its number) selects it.
             if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p))
             {
                 const auto names = choice->choices;
                 slider.textFromValueFunction = [names] (double v) { return names[juce::jlimit (0, names.size() - 1, juce::roundToInt (v))]; };
+                slider.valueFromTextFunction = [names, &slider] (const juce::String& text)
+                {
+                    if (ds::isShownText (slider, text))
+                        return slider.getValue();
+                    for (int i = 0; i < names.size(); ++i)
+                        if (names[i].equalsIgnoreCase (text.trim()))
+                            return (double) i;
+                    juce::String suffix;
+                    if (const auto v = ds::parseLeadingNumber (text, suffix); v.has_value() && suffix.isEmpty() && ! std::isinf (*v))
+                        return (double) juce::jlimit (0, names.size() - 1, juce::roundToInt (*v));
+                    return slider.getValue();
+                };
                 slider.updateText();
                 return;
             }
@@ -79,11 +92,39 @@ namespace
             {
                 auto* param = dynamic_cast<juce::RangedAudioParameter*> (p);
                 slider.textFromValueFunction = [param, range] (double v) { return param->getText (range.convertTo0to1 ((float) v), 0); };
+                if (paramId.endsWith (ds::ids::loopRepeats))
+                    slider.valueFromTextFunction = [&slider] (const juce::String& text)
+                    {
+                        if (ds::isShownText (slider, text))
+                            return slider.getValue();
+                        if (text.trim().startsWithIgnoreCase ("endless"))
+                            return 0.0;
+                        juce::String suffix;
+                        const auto v = ds::parseLeadingNumber (text, suffix);
+                        return v.has_value() && ! std::isinf (*v) ? (double) juce::roundToInt (*v) : slider.getValue();
+                    };
+                else
+                    // The text (dB of a send, Hz of the rate) rises with the value: find the value that shows it.
+                    slider.valueFromTextFunction = [param, range, &slider] (const juce::String& text)
+                    {
+                        if (ds::isShownText (slider, text))
+                            return slider.getValue();
+                        const auto x = ds::normalisedForText ([param] (float n) { return param->getText (n, 0); }, text);
+                        return x.has_value() ? (double) range.convertFrom0to1 (*x) : slider.getValue();
+                    };
                 slider.updateText();
                 return;
             }
         }
         slider.textFromValueFunction = [unit] (double v) { return formatValue (v, unit); };
+        // Typed text is read in the unit it is shown in ("3 kHz", "1.5 s"); text without a number changes nothing.
+        slider.valueFromTextFunction = [unit, &slider] (const juce::String& text)
+        {
+            if (ds::isShownText (slider, text))
+                return slider.getValue();
+            const auto v = ds::parseValueInUnit (text, unit);
+            return v.has_value() ? *v : slider.getValue();
+        };
         slider.updateText();
     }
 
@@ -853,6 +894,13 @@ GlobalPage::GlobalPage (DrumStaplerProcessor& p)
     addAndMakeVisible (rootSlider);
     rootAttachment = std::make_unique<SliderAttachment> (p.apvts, ids::rootNote, rootSlider);
     rootSlider.textFromValueFunction = [] (double v) { return juce::MidiMessage::getMidiNoteName ((int) v, true, true, 3); };
+    rootSlider.valueFromTextFunction = [this] (const juce::String& text)
+    {
+        if (ds::isShownText (rootSlider, text))
+            return rootSlider.getValue();
+        const auto n = ds::parseNoteName (text);
+        return n.has_value() ? (double) *n : rootSlider.getValue();
+    };
     rootSlider.updateText();
 }
 

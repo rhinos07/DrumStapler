@@ -103,6 +103,11 @@ public:
     // Loads the impulse again when the shape changed. Call from the message thread.
     void setImpulseShape (ImpulseShape shape);
     bool hasImpulse() const noexcept { return impulseRequested.load(); }
+    // Samples of the shaped impulse last handed to the convolution (0 without one). Any thread.
+    int impulseLength() const noexcept { return queuedImpulseSamples.load(); }
+    // Offline (non-realtime) rendering: a new impulse is taken at the next process() call, without the background
+    // load and the 0.05 s crossfade of the convolution, so a render does not depend on thread timing.
+    void setSynchronousImpulse (bool shouldBeSynchronous) noexcept { synchronousImpulse.store (shouldBeSynchronous); }
 
     // Call on the processing thread or while processing is stopped.
     int currentImpulseSize() const { return usingImpulse ? convolution.getCurrentIRSize() : 0; }
@@ -113,6 +118,11 @@ public:
     void ensureEchoHistory();
     // For tests: the size of the published history in samples (0 without one). Not for the audio thread.
     int echoHistorySamples() const;
+
+    // Offline rendering (issue #68): true while the delay still holds input above 'level' that can come back as an
+    // echo, even if the output is silent now (a tap muted by Width and pan, or by a pump). Scans the delay memory:
+    // call on the processing thread between process() calls, not per block in real time.
+    bool delayHoldsSignal (float level) const;
 
 private:
     void updateEq (const FxSettings& s);
@@ -163,6 +173,10 @@ private:
     float duckEnv = 0.0f;
 
     bool delayLineSilent = true;
+    // What the delay ran in the last block, for delayHoldsSignal(): the span of the count history its echoes read.
+    enum class DelayRun { none, fade, count, cascade };
+    DelayRun lastDelayRun = DelayRun::none;
+    int lastCountEchoes = 0, lastCountSpan = 0;
 
     // Delay modulation (VERIFIED, ERGEBNIS-OFFEN-66): a sine that runs freely from prepare(), phase 0 rising; the
     // delay of each pass is the set time + hub / 2 (1 + sin).
@@ -209,10 +223,12 @@ private:
     juce::AudioBuffer<float> impulseSource;
     ImpulseShape impulseShape;
     std::atomic<bool> impulseRequested { false };
+    std::atomic<int> queuedImpulseSamples { 0 };
     juce::SpinLock pendingImpulseLock;
     juce::AudioBuffer<float> pendingImpulse;        // an empty update removes the impulse
     bool impulseUpdatePending = false;
     bool usingImpulse = false;                     // owned by the processing thread while playback is active
+    std::atomic<bool> synchronousImpulse { false };
     // Send B waits stacker::impulseLatencySamples before the convolution.
     juce::AudioBuffer<float> impulseDelay;
     int impulseDelayPos = 0;

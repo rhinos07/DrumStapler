@@ -1,4 +1,5 @@
 #include "EnvelopeEditor.h"
+#include "ValueText.h"
 #include "PluginEditor.h"
 #include "StackerCalibration.h"
 
@@ -440,6 +441,19 @@ EnvelopePage::EnvelopePage (DrumStaplerProcessor& p) : processor (p)
         const int step = juce::roundToInt (v);
         return "Length " + juce::String (stacker::noiseDivisionName (step)) + " "
                + msText (stacker::noiseEnvelopeBeats (step) * 60000.0 / processor.getTempo());
+    };
+    lengthSlider.valueFromTextFunction = [this] (const juce::String& text)
+    {
+        if (ds::isShownText (lengthSlider, text))
+            return lengthSlider.getValue();
+        // A time in ms or s; in the division mode the steps are chosen with the mouse.
+        if (lengthIsDivision)
+            return lengthSlider.getValue();
+        auto typed = text.trim();
+        if (typed.startsWithIgnoreCase ("length"))
+            typed = typed.substring (6);
+        const auto v = ds::parseValueInUnit (typed, "ms");
+        return v.has_value() ? *v : lengthSlider.getValue();
     };
     lengthSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     lengthSlider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
