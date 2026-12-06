@@ -245,10 +245,12 @@ class DragHitBox : public juce::Component
 public:
     explicit DragHitBox (DrumStaplerProcessor& p) : processor (p) {}
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { attemptedThisGesture = false; }
     void mouseDrag (const juce::MouseEvent&) override;
 private:
     DrumStaplerProcessor& processor;
     bool dragging = false;
+    bool attemptedThisGesture = false;
 };
 // Page "Coming from Stacker" over the whole window
 class HelpPage : public juce::Component

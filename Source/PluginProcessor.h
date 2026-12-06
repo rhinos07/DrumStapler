@@ -9,6 +9,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_events/juce_events.h>
 #include <map>
+#include <optional>
 
 namespace ds
 {
@@ -125,9 +126,9 @@ public:
     static constexpr double scopeSeconds = 1.0;
     float getScopeBin (int index) const { return scope[(size_t) index].load(); }
 
-    // Renders one hit offline with a copy of the given state.
+    // Renders one hit offline. Without a fixed duration, stop after the voices and effects fall silent.
     static juce::AudioBuffer<float> renderHitOffline (const juce::MemoryBlock& state, double sampleRate,
-                                                      double maxSeconds, int velocity);
+                                                      std::optional<double> maxSeconds, int velocity, double bpm = 120.0);
     static bool writeWavFile (const juce::AudioBuffer<float>& buffer, double sampleRate, const juce::File& file);
 
     juce::AudioProcessorValueTreeState apvts;
