@@ -16,6 +16,8 @@
 
 using namespace ds;
 
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
+
 namespace
 {
 // Runs the master chain with the input of the buffer on both sends (delay and room), as before the sends.
@@ -153,6 +155,87 @@ juce::AudioBuffer<float> renderNotes (DrumStaplerProcessor& p, double sr, int bl
             out.copyFrom (ch, pos, block, ch, 0, n);
     }
     return out;
+}
+
+void testFactoryPresets (const juce::File& outDir)
+{
+    const juce::StringArray expected { "Punch Kick", "Deep Kick", "Layered Snare", "Clap", "Closed Hat", "Perc Hit" };
+    const std::array<int, 6> expectedLayers { 1, 0, 1, 3, 1, 0 };
+    check (DrumStaplerProcessor::getFactoryPresetNames() == expected, "factory presets: six starter sounds in display order");
+
+    std::unique_ptr<juce::AudioProcessor> instance (createPluginFilter());
+    auto& p = static_cast<DrumStaplerProcessor&> (*instance);
+    check (p.getPresetName() == "Punch Kick" && p.getLayerSample (0) != nullptr,
+           "factory presets: a new plug-in opens with Punch Kick loaded");
+
+    for (int i = 0; i < expected.size(); ++i)
+    {
+        const auto& name = expected[i];
+        const bool loaded = p.loadFactoryPreset (name) && p.getPresetName() == name;
+        if (! loaded)
+        {
+            check (false, "factory preset loads: " + name);
+            continue;
+        }
+
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        auto restored = std::make_unique<DrumStaplerProcessor>();
+        restored->setStateInformation (state.getData(), (int) state.getSize());
+
+        bool matches = true;
+        int samples = 0;
+        for (int layer = 0; layer < numSampleLayers; ++layer)
+        {
+            const auto before = p.getLayerSample (layer);
+            const auto after = restored->getLayerSample (layer);
+            samples += before != nullptr ? 1 : 0;
+            matches = matches && ((before == nullptr && after == nullptr)
+                                  || (before != nullptr && after != nullptr && before->factoryId.isNotEmpty()
+                                      && after->factoryId == before->factoryId && after->file == juce::File()
+                                      && after->numFrames() == before->numFrames()));
+        }
+        check (matches && samples == expectedLayers[(size_t) i] && restored->getPresetName() == name,
+               "factory preset restores its embedded samples and name: " + name);
+
+        const auto hit = analyse (DrumStaplerProcessor::renderHitOffline (state, 48000.0, 0.75, 110));
+        check (hit.finite && hit.peak > 0.015f && hit.peak < 1.0f,
+               "factory preset renders an audible hit below full scale: " + name + " (peak " + juce::String (hit.peak, 3) + ")");
+    }
+
+    auto renderPercussion = [&] (float value)
+    {
+        setParam (p, macroId (0), value);
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        return analyse (DrumStaplerProcessor::renderHitOffline (state, 48000.0, 0.3, 110)).peak;
+    };
+    p.loadFactoryPreset ("Perc Hit");
+    const auto bright = renderPercussion (0.0f);
+    const auto dark = renderPercussion (1.0f);
+    check (p.getModSlots().num == 1 && std::abs (bright - dark) > 0.01f, "factory presets: Shade changes Perc Hit");
+
+    check (p.loadFactoryPreset ("Clap") && p.getModSlots().num == 0
+           && std::abs (p.apvts.getRawParameterValue (macroId (0))->load()) < 0.001f,
+           "factory presets: loading another sound resets omitted macro settings");
+    const auto presetFile = outDir.getChildFile ("My factory variation.dspreset");
+    check (p.savePresetFile (presetFile) && p.loadFactoryPreset ("Deep Kick") && p.loadPresetFile (presetFile)
+           && p.getPresetName() == "My factory variation" && p.getLayerSample (2) != nullptr
+           && p.getLayerSample (2)->factoryId == "clap_burst",
+           "factory samples survive saving and reopening a user preset");
+
+    auto legacy = std::make_unique<DrumStaplerProcessor>();
+    juce::MemoryBlock oldState;
+    legacy->getStateInformation (oldState);
+    if (auto xml = juce::AudioProcessor::getXmlFromBinary (oldState.getData(), (int) oldState.getSize()))
+    {
+        xml->removeChildElement (xml->getChildByName ("Files"), true);
+        juce::AudioProcessor::copyXmlToBinary (*xml, oldState);
+        p.loadFactoryPreset ("Punch Kick");
+        p.setStateInformation (oldState.getData(), (int) oldState.getSize());
+        check (p.getLayerSample (0) == nullptr && p.getPresetName() == "Default",
+               "factory starter sound does not leak into an older project without a Files element");
+    }
 }
 
 // Parameters that are missing in a state (older version) must get their defaults, also when another
@@ -8684,6 +8767,7 @@ int main (int argc, char* argv[])
 
     // 5b. Parameters that are missing in older states
     testMissingParameters (outDir);
+    testFactoryPresets (outDir);
 
     // 6. Preset file
     {
