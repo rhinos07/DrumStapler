@@ -14,6 +14,15 @@ Download and unpack the ZIP for your system from [GitHub Releases](https://githu
 
 In Ableton Live 12, enable VST3 system folders in **Settings → Plug-Ins** and rescan if DrumStapler is missing. In the browser, find DrumStapler under **Plug-Ins** and drag it onto a MIDI track. Create a short MIDI clip with a few notes, or click **PLAY** in the plug-in to audition a single hit.
 
+## Play the factory presets
+
+A new DrumStapler instance opens with **Punch Kick** loaded. Play a MIDI note or click **PLAY** to audition it.
+Open **PRESETS → DrumStapler → Factory presets** to choose **Punch Kick**, **Deep Kick**, **Layered Snare**,
+**Clap**, **Closed Hat**, or **Perc Hit**. Try turning **Shade** on Perc Hit to hear how a macro changes the sound.
+
+The factory samples are built into DrumStapler. Saved projects and user presets can recall those samples on another
+computer with the same or a newer version of the plug-in.
+
 ## Build a kick from two layers
 
 ![Sample layer S1 with its edit page and amp envelope](screenshots/s1-edit.png)
