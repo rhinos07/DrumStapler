@@ -14,6 +14,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +43,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev \
-            libxcomposite-dev libgl1-mesa-dev
+            libxcomposite-dev libgl1-mesa-dev xvfb
 
       - name: Configure
         shell: bash
@@ -54,7 +55,18 @@ jobs:
 
       - name: Run tests
         shell: bash
-        run: ${{ matrix.test }} test-output
+        run: |
+          set -o pipefail
+          mkdir -p test-output
+          ${{ matrix.test }} test-output 2>&1 | tee test-output/test.log
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-output-${{ matrix.name }}
+          path: test-output
+          retention-days: 14
 
       - name: Ad-hoc sign (macOS)
         if: runner.os == 'macOS'
@@ -62,6 +74,46 @@ jobs:
           codesign --force --deep -s - build/DrumStapler_artefacts/Release/VST3/DrumStapler.vst3
           codesign --force --deep -s - build/DrumStapler_artefacts/Release/AU/DrumStapler.component
           codesign --force --deep -s - build/DrumStapler_artefacts/Release/Standalone/DrumStapler.app
+
+      - name: Validate plug-ins (pluginval)
+        shell: bash
+        run: |
+          set -o pipefail
+          case "$RUNNER_OS" in
+            Windows) zip=pluginval_Windows.zip; exe=./pluginval.exe ;;
+            macOS)   zip=pluginval_macOS.zip;   exe=./pluginval.app/Contents/MacOS/pluginval ;;
+            Linux)   zip=pluginval_Linux.zip;   exe=./pluginval ;;
+          esac
+          curl -fsSL -o "$zip" "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/$zip"
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z x -y "$zip" > /dev/null; else unzip -q -o "$zip"; fi
+          run=()
+          if [ "$RUNNER_OS" = "Linux" ]; then run=(xvfb-run -a); fi
+          mkdir -p test-output/pluginval
+          formats=(build/DrumStapler_artefacts/Release/VST3/DrumStapler.vst3)
+          if [ -d build/DrumStapler_artefacts/Release/AU ]; then formats+=(build/DrumStapler_artefacts/Release/AU/DrumStapler.component); fi
+          for plugin in "${formats[@]}"; do
+            echo "::group::pluginval $plugin"
+            "${run[@]}" "$exe" --strictness-level 5 --validate-in-process --timeout-ms 300000 \
+              --output-dir test-output/pluginval --validate "$plugin" 2>&1 | tee -a test-output/pluginval.log
+            echo "::endgroup::"
+          done
+
+      - name: Validate Audio Unit (auval)
+        if: runner.os == 'macOS'
+        run: |
+          set -o pipefail
+          mkdir -p ~/Library/Audio/Plug-Ins/Components test-output
+          cp -R build/DrumStapler_artefacts/Release/AU/DrumStapler.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -v aumu Dstp Crst 2>&1 | tee test-output/auval.log
+
+      - name: Upload validation output
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: validation-${{ matrix.name }}
+          path: test-output/*.log
+          retention-days: 14
 
       - name: Package
         shell: bash
@@ -86,10 +138,70 @@ jobs:
           name: DrumStapler-${{ matrix.name }}
           path: DrumStapler-${{ matrix.name }}.zip
 
+  sanitizers:
+    name: Tests with ${{ matrix.name }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Debug: JUCE assertions are on. AddressSanitizer and UndefinedBehaviorSanitizer stop at the first error.
+          - name: ASan and UBSan (Debug)
+            key: asan
+            build_type: Debug
+            flags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+            env: "ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1"
+          - name: ThreadSanitizer
+            key: tsan
+            build_type: RelWithDebInfo
+            flags: "-fsanitize=thread -fno-omit-frame-pointer"
+            env: "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1"
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev \
+            libxcomposite-dev libgl1-mesa-dev
+          # ThreadSanitizer fails with the high address randomisation of current runner kernels.
+          sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Configure
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DCMAKE_C_FLAGS="${{ matrix.flags }}" -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
+          -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.flags }}"
+
+      - name: Build the test program
+        run: cmake --build build --target DrumStaplerTest --parallel 4
+
+      - name: Run tests
+        run: |
+          set -o pipefail
+          mkdir -p test-output
+          env ${{ matrix.env }} build/DrumStaplerTest_artefacts/${{ matrix.build_type }}/DrumStaplerTest test-output 2>&1 \
+            | tee test-output/test.log
+          if grep -q "JUCE Assertion failure" test-output/test.log; then
+            echo "::warning::JUCE assertions: $(grep -c 'JUCE Assertion failure' test-output/test.log)"
+          fi
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-output-${{ matrix.key }}
+          path: test-output/test.log
+          retention-days: 14
+
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, sanitizers]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
