@@ -6,6 +6,8 @@ namespace ds
 {
 void FxChain::prepare (double newSampleRate, int maxBlockSize)
 {
+    // The rate and the echo history change together: ensureEchoHistory() waits until both are consistent.
+    const juce::ScopedLock historyLock (echoHistoryLock);
     {
         const juce::ScopedLock lock (impulseSourceLock);
         const bool rateChanged = ! juce::exactlyEqual (sampleRate, newSampleRate);
@@ -35,7 +37,7 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
     // A history of another sample rate does not fit; ensureEchoHistory makes a new one when needed.
     if (echoHistoryStore != nullptr && echoHistoryStore->size != echoHistorySize())
     {
-        echoHistory.store (nullptr);
+        echoHistory.store (nullptr, std::memory_order_release);
         echoHistoryStore.reset();
     }
     delayTimeSmoothed.reset (sampleRate, 0.05);
@@ -413,6 +415,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
         // Echo count mode (VERIFIED, ERGEBNIS-OFFEN-46, -48, -49): N echoes, each at the full level, then silence.
         // The history only counts from the start of the mode, so older input never comes back.
         EchoHistory* history = echoHistory.load (std::memory_order_acquire);
+        if (history != nullptr && history->size != echoHistorySize())
+            history = nullptr;   // never expected (prepare drops it); a history of another rate would read past its end
         const bool countMode = useDelay && s.delayEchoes > 0;
         const int echoes = juce::jlimit (1, maxDelayEchoes, s.delayEchoes);
         delayModHubSmoothed.setTargetValue (juce::jlimit (0.0f, (float) maxDelayModSeconds, s.delayModHub));
@@ -435,6 +439,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
 
         if (useDelay && ! countMode)
             delayLineSilent = false;
+        // The loop gain stays below 1 for every control and macro position (issue #85).
+        const float feedback = juce::jlimit (0.0f, stacker::maxDelayFeedback(), s.delayFeedback);
 
         float* dlL = delayLine.getWritePointer (0);
         float* dlR = delayLine.getWritePointer (1);
@@ -693,9 +699,9 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
                 // Width (calibration, packages 23, 24, 39, 40): echo k is L = M (1 - w c), R = M (1 + w c) with
                 // c = +1, -1, +1 ... (the first echo is louder on the right); the middle stays the same. The side
                 // part runs in its own line and changes its sign with each pass.
-                dlL[delayWrite] = inL + toneState[0] * s.delayFeedback;
-                dlR[delayWrite] = inR + toneState[1] * s.delayFeedback;
-                dlW[delayWrite] = s.delayWidth * 0.5f * (inL + inR) - toneState[2] * s.delayFeedback;
+                dlL[delayWrite] = inL + toneState[0] * feedback;
+                dlR[delayWrite] = inR + toneState[1] * feedback;
+                dlW[delayWrite] = s.delayWidth * 0.5f * (inL + inR) - toneState[2] * feedback;
                 delayWrite = (delayWrite + 1) % delayLen;
 
                 wetL[i] += (toneState[0] - toneState[2]) * s.delayMix;
@@ -770,6 +776,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
 
 void FxChain::ensureEchoHistory()
 {
+    const juce::ScopedLock historyLock (echoHistoryLock);
     if (echoHistory.load (std::memory_order_acquire) != nullptr)
         return;
     auto h = std::make_unique<EchoHistory>();
@@ -778,5 +785,11 @@ void FxChain::ensureEchoHistory()
     h->right.assign ((size_t) h->size, 0.0f);
     echoHistoryStore = std::move (h);
     echoHistory.store (echoHistoryStore.get(), std::memory_order_release);
+}
+
+int FxChain::echoHistorySamples() const
+{
+    const juce::ScopedLock historyLock (echoHistoryLock);
+    return echoHistoryStore != nullptr ? echoHistoryStore->size : 0;
 }
 } // namespace ds

@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "FileNames.h"
 #include <BinaryData.h>
 
 // An export without some media of the sound (a missing sample or impulse response) is written, but not silently.
@@ -1984,15 +1985,36 @@ void DrumStaplerEditor::savePreset()
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
                           {
-                              auto file = fc.getResult();
-                              if (file == juce::File())
+                              const auto chosen = fc.getResult();
+                              if (chosen == juce::File())
                                   return;
-                              file = file.withFileExtension ("dspreset");
-                              if (! processor.savePresetFile (file))
-                                  juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                                          "DrumStapler", "Cannot save the preset.");
-                              presetList.refresh();
+                              confirmOverwrite (chosen, ds::withExtensionIfMissing (chosen, "dspreset"), [this] (const juce::File& file)
+                              {
+                                  if (! processor.savePresetFile (file))
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                                              "DrumStapler", "Cannot save the preset.");
+                                  presetList.refresh();
+                              });
                           });
+}
+
+void DrumStaplerEditor::confirmOverwrite (const juce::File& checkedByDialog, const juce::File& file,
+                                          std::function<void (const juce::File&)> write)
+{
+    if (! ds::needsOverwriteQuestion (checkedByDialog, file))
+    {
+        write (file);
+        return;
+    }
+    // The dialog asked about another name: ask again for the file that would be replaced.
+    const juce::Component::SafePointer<DrumStaplerEditor> safe (this);
+    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "DrumStapler",
+                                        file.getFileName() + " already exists. Replace it?", "Replace", "Cancel", nullptr,
+                                        juce::ModalCallbackFunction::create ([safe, file, write] (int result)
+                                        {
+                                            if (safe != nullptr && result != 0)
+                                                write (file);
+                                        }));
 }
 
 void DrumStaplerEditor::exportWav()
@@ -2003,22 +2025,23 @@ void DrumStaplerEditor::exportWav()
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
                           {
-                              auto file = fc.getResult();
-                              if (file == juce::File())
+                              const auto chosen = fc.getResult();
+                              if (chosen == juce::File())
                                   return;
-                              file = file.withFileExtension ("wav");
-                              file.getParentDirectory().createDirectory();
-
-                              juce::MemoryBlock state;
-                              processor.getStateInformation (state);
-                              const double sr = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
-                              bool complete = true;
-                              const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, processor.getTempo(),
-                                                                                       &processor, &complete);
-                              if (! DrumStaplerProcessor::writeWavFile (hit, sr, file))
-                                  juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                                          "DrumStapler", "Cannot write the WAV file.");
-                              else if (! complete)
-                                  showIncompleteRender();
+                              confirmOverwrite (chosen, ds::withExtensionIfMissing (chosen, "wav"), [this] (const juce::File& file)
+                              {
+                                  file.getParentDirectory().createDirectory();
+                                  juce::MemoryBlock state;
+                                  processor.getStateInformation (state);
+                                  const double sr = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
+                                  bool complete = true;
+                                  const auto hit = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, processor.getTempo(),
+                                                                                           &processor, &complete);
+                                  if (! DrumStaplerProcessor::writeWavFile (hit, sr, file))
+                                      juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                                              "DrumStapler", "Cannot write the WAV file.");
+                                  else if (! complete)
+                                      showIncompleteRender();
+                              });
                           });
 }

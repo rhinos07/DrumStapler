@@ -28,7 +28,9 @@ struct ImportNote
 
 class DrumStaplerProcessor : public juce::AudioProcessor,
                             public juce::ChangeBroadcaster,
-                            private juce::Timer
+                            private juce::Timer,
+                            private juce::AsyncUpdater,
+                            private juce::AudioProcessorValueTreeState::Listener
 {
 public:
     DrumStaplerProcessor();
@@ -170,6 +172,8 @@ public:
     // Only in the test program: length of the impulse that the room convolution uses. Before the loaded impulse
     // is taken over, the convolution has its start impulse of 1 sample.
     int getTestImpulseSize() const { return fx.currentImpulseSize(); }
+    int getTestEchoHistorySize() const { return fx.echoHistorySamples(); }
+    void runTestPendingUpdates() { handleUpdateNowIfNeeded(); }
 #endif
 
     // Settings of the master effects from the current parameters
@@ -188,6 +192,10 @@ private:
     double modShiftCarrierHz (int channel) const;
     // Takes the memory of the delay's echo count mode when a preset uses it (message thread).
     void updateEchoHistory();
+    // Switching the delay to Count takes the echo memory at once: on the message thread directly, from other
+    // threads (host automation, audio) through the async updater, so the audio thread never allocates.
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+    void handleAsyncUpdate() override;
     // Free-running carrier of each channel's Mod Shift, in cycles. VERIFIED (ERGEBNIS-OFFEN-28 and -51, 16
     // recordings within 0.5 degrees): the sine carrier runs from the start of processing and does not restart
     // with a note. ESTIMATE as for the flanger: it runs only while Mod Shift is on.

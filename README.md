@@ -100,10 +100,10 @@ does not go through it), the oscillator and noise levels of the synth, the order
 the order of the effects on a layer (amp envelope, Digitize, Clip Filter, EQ, low and high cut, then the stereo tools: matrix,
 phase, width with mono limit, sample delay, pan), the stereo tools themselves and pan (a linear balance, 0 dB on both
 sides in the centre; macros and mod envelopes add to it), and the flanger (delay, depth, period, sync, feedback, shapes, through-zero mode, start and
-running of the movement, the curves of delay and depth, feedback up to 1, linear mix), and Mod Shift (carrier frequency from the control or a fixed note, sine carrier, ring and
-shift modes, its phase network, linear mix, its place after the flanger), and Digitize (bit grid, hold lengths at 48 and 44.1 kHz,
+running of the movement, the curves of delay and depth, feedback up to 1, linear mix), and Mod Shift (carrier frequency from the control or a fixed note, sine carrier running free from the start of processing and one
+sample ahead of the other free-running oscillators, ring and shift modes, its phase network, linear mix, its place after the flanger), and Digitize (bit grid, hold lengths at 48 and 44.1 kHz,
 the noise and the level it follows, mix). The oscillator level is kept with
-the imported sound; it has no control. Still estimated: the phase of the Mod Shift carrier at the start of a note, the Digitize hold
+the imported sound; it has no control. Still estimated: the Digitize hold
 lengths at other sample rates and whether its noise is the same on both sides, the Clip Filter models other than Tube,
 click, the delay return, the curve of the Clip Filter cutoff, macros on other targets, the order of filter and pump on a return, and
 the timing of a looping pump (Stacker repeats it about 5 samples later per period at 48 kHz). A preset without notes can also sound different
@@ -204,7 +204,7 @@ Keep the scan reports local if they contain private preset or sample names.
 | `Source/EditorViewState.h` | What the window shows (channel, EDIT or FX, tab, right panel, size); not saved |
 | `Source/PluginEditor.*`, `Source/ChannelPages.*`, `Source/EnvelopeEditor.*`, `Source/MacroPage.*` | User interface |
 | `Source/UnitInput.*`, `Source/IconButton.*`, `Source/Theme.h` | Controls that switch their unit on, symbols, colours and sizes |
-| `Resources/` | Logo and app icon |
+| `Resources/` | Logo and app icon, the factory samples with their generator script, the factory presets and the licence of the factory content |
 | `Tests/RenderTest.cpp` | Headless tests |
 
 ## Licence
@@ -215,10 +215,17 @@ DrumStapler is free software: you can redistribute it and/or modify it under the
 GNU Affero General Public License as published by the Free Software Foundation, version 3
 (AGPLv3). It comes without any warranty. The full text is in [`LICENSE`](LICENSE).
 
+Factory content and your sounds: the four factory samples (`Resources/*.wav`) and the six factory presets
+(`Resources/factory_presets.xml`) are dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), see
+[`Resources/LICENSE-factory-content.md`](Resources/LICENSE-factory-content.md). The AGPLv3 covers the program, not the
+audio you make with it: use what you play, render or export, including sounds made from the factory content, in your
+own work without restriction and without attribution.
+
 Third-party parts:
 
 - [JUCE](https://juce.com) 8, used under the AGPLv3 (JUCE is also available under a commercial licence).
-- The VST3 SDK by Steinberg Media Technologies, used through JUCE (MIT licence since SDK 3.8).
+- The VST3 SDK by Steinberg Media Technologies (version 3.7.12, bundled with JUCE 8.0.9), used under the GPLv3.
   VST is a registered trademark of Steinberg Media Technologies GmbH.
 
 DrumStapler can import Stacker presets (`.sk`). It is not affiliated with or endorsed by Sample Magic.

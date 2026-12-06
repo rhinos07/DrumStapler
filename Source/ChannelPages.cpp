@@ -222,6 +222,7 @@ SampleEditPage::SampleEditPage (DrumStaplerProcessor& p, int ch)
     fileLabel.setFont (uiFont (12.0f, true));
     fileLabel.setColour (juce::Label::textColourId, channelColour (ch));
     fileLabel.setMinimumHorizontalScale (0.8f);
+    fileLabel.setComponentID ("sample-file");
     addAndMakeVisible (fileLabel);
 
     struct Action { IconButton* button; const char* id; std::function<void()> SampleEditPage::* callback; };
@@ -252,8 +253,12 @@ void SampleEditPage::refresh()
         fileLabel.setTooltip (missingMediaTooltip (missing.reference, missing.ambiguous, "Load Sample..."));
         return;
     }
-    fileLabel.setText (data != nullptr ? data->file.getFileName() : juce::String ("No sample"), juce::dontSendNotification);
-    fileLabel.setTooltip (data != nullptr ? data->file.getFullPathName() : juce::String());
+    // A factory sample has no file: show its name, as the channel strip does.
+    const bool factory = data != nullptr && data->factoryId.isNotEmpty();
+    fileLabel.setText (data == nullptr ? juce::String ("No sample") : factory ? data->displayName() : data->file.getFileName(),
+                       juce::dontSendNotification);
+    fileLabel.setTooltip (data == nullptr ? juce::String()
+                                          : factory ? data->displayName() + " (factory sample)" : data->file.getFullPathName());
 }
 
 void SampleEditPage::resized()

@@ -8,9 +8,11 @@
 #include "Flanger.h"
 #include "EnvelopeEditor.h"
 #include "DrumVoice.h"
+#include "FileNames.h"
 #include <map>
 #include <set>
 #include <tuple>
+#include <thread>
 #include <complex>
 #include <iostream>
 #include <thread>
@@ -208,6 +210,8 @@ void testHitExport (const juce::File& outDir)
            "hit export: a successful replacement is a complete WAV");
 }
 
+juce::Component* findById (juce::Component& parent, const juce::String& id);
+
 void testFactoryPresets (const juce::File& outDir)
 {
     const juce::StringArray expected { "Punch Kick", "Deep Kick", "Layered Snare", "Clap", "Closed Hat", "Perc Hit" };
@@ -218,6 +222,18 @@ void testFactoryPresets (const juce::File& outDir)
     auto& p = static_cast<DrumStaplerProcessor&> (*instance);
     check (p.getPresetName() == "Punch Kick" && p.getLayerSample (0) != nullptr,
            "factory presets: a new plug-in opens with Punch Kick loaded");
+    {
+        // The EDIT page names the factory sample (it has no file) and an empty layer.
+        std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+        auto text = [&] (const juce::String& pageId)
+        {
+            auto* page = editor != nullptr ? findById (*editor, pageId) : nullptr;
+            auto* label = page != nullptr ? dynamic_cast<juce::Label*> (findById (*page, "sample-file")) : nullptr;
+            return label != nullptr ? label->getText() + " | " + label->getTooltip() : juce::String ("(no label)");
+        };
+        check (text ("edit-S1") == "kick attack | kick attack (factory sample)" && text ("edit-S2") == "No sample | ",
+               "factory presets: the EDIT page shows the name of a factory sample (" + text ("edit-S1") + " / " + text ("edit-S2") + ")");
+    }
 
     for (int i = 0; i < expected.size(); ++i)
     {
@@ -7051,6 +7067,176 @@ void testMissingMedia (const juce::File& outDir)
     root.deleteRecursively();
 }
 
+// Issue #84: a typed name with dots keeps them, the extension is only appended when it is missing, and a final
+// name other than the one the dialog checked needs its own overwrite question.
+void testSaveFileNames (const juce::File& outDir)
+{
+    const auto folder = outDir.getChildFile ("savenames");
+    folder.deleteRecursively();
+    folder.createDirectory();
+    juce::StringArray wrong;
+    auto expect = [&] (const juce::String& typed, const juce::String& ext, const juce::String& want)
+    {
+        const auto got = ds::withExtensionIfMissing (folder.getChildFile (typed), ext).getFileName();
+        if (got != want)
+            wrong.add (typed + " -> " + got);
+    };
+    expect ("Kick v1.2", "dspreset", "Kick v1.2.dspreset");
+    expect ("Kick v1.2.dspreset", "dspreset", "Kick v1.2.dspreset");
+    expect ("Kick", "dspreset", "Kick.dspreset");
+    expect ("Snare 1.5 dB", "wav", "Snare 1.5 dB.wav");
+    expect ("Snare.WAV", "wav", "Snare.WAV");
+    expect ("Hat.final", "wav", "Hat.final.wav");
+
+    // The dialog asked about "Kick v1.2"; "Kick v1.2.dspreset" exists, so it needs a question. A name the dialog
+    // checked itself, or a new file, does not.
+    const auto typed = folder.getChildFile ("Kick v1.2");
+    const auto finalFile = ds::withExtensionIfMissing (typed, "dspreset");
+    finalFile.replaceWithText ("x");
+    const bool asks = ds::needsOverwriteQuestion (typed, finalFile);
+    const bool sameNoAsk = ! ds::needsOverwriteQuestion (finalFile, finalFile);
+    const bool newNoAsk = ! ds::needsOverwriteQuestion (folder.getChildFile ("New"), folder.getChildFile ("New.wav"));
+    check (wrong.isEmpty() && asks && sameNoAsk && newNoAsk,
+           "save names: dots in a name are kept, the extension is only added when missing, and a changed final name that "
+           "exists asks again (" + wrong.joinIntoString (", ") + ")");
+    folder.deleteRecursively();
+}
+
+// Issue #85: the feedback that reaches the delay line stays below 1 at the top of the control.
+void testDelayFeedbackLimit()
+{
+    ds::FxSettings s;
+    s.delaySeconds = 0.01;      // 480 samples
+    s.delayFeedback = 1.0f;
+    s.delayMix = 1.0f;
+    s.delayTone = 20000.0f;     // no tone filter: the loop gain is the feedback itself
+    s.delayWidth = 0.0f;
+    s.duck = 0.0f;
+    auto prepared = [&s]
+    {
+        auto chain = std::make_unique<ds::FxChain>();
+        chain->prepare (48000.0, 512);
+        juce::AudioBuffer<float> lead (2, 4800);
+        lead.clear();
+        processWithSends (*chain, lead, lead.getNumSamples(), s);
+        return chain;
+    };
+
+    // One hit: each echo is the feedback times the one before.
+    auto chain = prepared();
+    juce::AudioBuffer<float> b (2, 4000);
+    b.clear();
+    b.setSample (0, 0, 1.0f);
+    b.setSample (1, 0, 1.0f);
+    processWithSends (*chain, b, b.getNumSamples(), s);
+    const double ratio = (double) b.getSample (0, 960) / (double) b.getSample (0, 480);
+
+    // Repeated hits at the top of the control, then silence: finite, and decaying after the last hit.
+    auto loud = prepared();
+    const int sr = 48000, hits = 40, gap = 2400;
+    juce::AudioBuffer<float> run (2, hits * gap + 3 * sr);
+    run.clear();
+    for (int h = 0; h < hits; ++h)
+        for (int c = 0; c < 2; ++c)
+            run.setSample (c, h * gap, 1.0f);
+    for (int pos = 0; pos < run.getNumSamples(); pos += 512)
+    {
+        const int n = juce::jmin (512, run.getNumSamples() - pos);
+        juce::AudioBuffer<float> part (run.getArrayOfWritePointers(), 2, pos, n);
+        processWithSends (*loud, part, n, s);
+    }
+    const int end = hits * gap;
+    auto rms = [&run] (int from, int length)
+    {
+        double e = 0.0;
+        for (int i = from; i < from + length; ++i)
+            e += (double) run.getSample (0, i) * run.getSample (0, i);
+        return std::sqrt (e / length);
+    };
+    const double afterHits = rms (end, sr / 2), atEnd = rms (run.getNumSamples() - sr / 2, sr / 2);
+    bool finite = true;
+    for (int i = 0; i < run.getNumSamples(); ++i)
+        finite = finite && std::isfinite (run.getSample (0, i));
+    const float limit = ds::stacker::maxDelayFeedback();
+    check (ratio < 1.0 && std::abs (ratio - (double) limit) < 1.0e-5 && finite && atEnd < afterHits && limit < 1.0f
+               && ds::stacker::delayFeedback (1.0f) < limit,
+           "delay feedback: at the top of the control the loop gain is " + juce::String (ratio, 6)
+               + " (Stacker's limit), repeated hits stay finite and decay after the last (" + juce::String (afterHits, 4) + " -> "
+               + juce::String (atEnd, 4) + "); imports stay below the limit");
+}
+
+// Issue #66: the Count history changes only together with the sample rate, and switching to Count takes it at once.
+void testCountHistoryThreads()
+{
+    // Stress: prepare at changing rates while another thread asks for the history again and again.
+    ds::FxChain chain;
+    chain.prepare (48000.0, 512);
+    chain.ensureEchoHistory();
+    std::atomic<bool> stop { false };
+    std::thread asker ([&chain, &stop]
+    {
+        while (! stop.load())
+            chain.ensureEchoHistory();
+    });
+    const double rates[] = { 44100.0, 96000.0, 48000.0, 96000.0, 44100.0, 96000.0 };
+    for (const double rate : rates)
+        chain.prepare (rate, 512);
+    stop = true;
+    asker.join();
+    chain.ensureEchoHistory();
+    ds::FxChain fresh;
+    fresh.prepare (96000.0, 512);
+    fresh.ensureEchoHistory();
+
+    // The history still works at the final rate: 3 echoes of an impulse, 960 samples apart (10 ms at 96 kHz).
+    ds::FxSettings s;
+    s.delaySeconds = 0.01;
+    s.delayEchoes = 3;
+    s.delayMix = 1.0f;
+    s.delayTone = 20000.0f;
+    s.delayWidth = 0.0f;
+    s.duck = 0.0f;
+    juce::AudioBuffer<float> lead (2, 9600);
+    lead.clear();
+    processWithSends (chain, lead, lead.getNumSamples(), s);
+    juce::AudioBuffer<float> b (2, 4000);
+    b.clear();
+    b.setSample (0, 0, 1.0f);
+    b.setSample (1, 0, 1.0f);
+    processWithSends (chain, b, b.getNumSamples(), s);
+    const bool echoes = std::abs (b.getSample (0, 960) - 1.0f) < 1.0e-5f && std::abs (b.getSample (0, 2880) - 1.0f) < 1.0e-5f
+                        && std::abs (b.getSample (0, 3840)) < 1.0e-7f;
+    check (chain.echoHistorySamples() == fresh.echoHistorySamples() && chain.echoHistorySamples() > 0 && echoes,
+           "delay count history: consistent with the rate after preparing at 44.1/48/96 kHz while another thread asks for it ("
+               + juce::String (chain.echoHistorySamples()) + " / " + juce::String (fresh.echoHistorySamples()) + " samples, echo 1: "
+               + juce::String (b.getSample (0, 960), 4) + ")");
+
+    // Switching to Count on the message thread takes the memory at once (before: up to two seconds of the timer).
+    auto toCount = [] (DrumStaplerProcessor& proc)
+    {
+        auto* mode = proc.apvts.getParameter (ids::pDelayMode);
+        mode->setValueNotifyingHost (mode->convertTo0to1 (1.0f));
+    };
+    DrumStaplerProcessor p;
+    p.prepareToPlay (48000.0, 512);
+    const int before = p.getTestEchoHistorySize();
+    toCount (p);
+    const int after = p.getTestEchoHistorySize();
+    check (before == 0 && after > 0, "delay count history: switching to Count on the message thread takes the memory at once ("
+                                         + juce::String (before) + " -> " + juce::String (after) + " samples)");
+
+    // From another thread (host automation, audio) it goes through the message thread, the caller does not allocate.
+    DrumStaplerProcessor q;
+    q.prepareToPlay (48000.0, 512);
+    std::thread automation ([&q, &toCount] { toCount (q); });
+    automation.join();
+    const int pending = q.getTestEchoHistorySize();
+    q.runTestPendingUpdates();
+    const int done = q.getTestEchoHistorySize();
+    check (pending == 0 && done > 0, "delay count history: switching from another thread defers the memory to the message thread ("
+                                         + juce::String (pending) + " -> " + juce::String (done) + " samples)");
+}
+
 void testDelayEchoCount (const juce::File& outDir)
 {
     auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
@@ -7160,7 +7346,8 @@ void testModShift (const juce::File& outDir)
            "mod shift: ring at mix 0.5 keeps the dry line at -6 dB and gives both sidebands at -12 dB ("
                + juce::String (db (ring[0]), 2) + " / " + juce::String (db (ring[1]), 2) + " / " + juce::String (db (ring[2]), 2) + " dB)");
 
-    // The carrier is a sine (silent at 0 Hz, RC5) and starts at the given phase of the free-running clock.
+    // The carrier is a sine (silent at 0 Hz, RC5) and starts one sample after the given phase of the free-running
+    // clock (Stacker's carrier is one sample ahead: RB2, RQ6, RY7 with Stacker's pre-roll).
     {
         ds::ModShiftSetup q;
         q.on = true; q.mix = 1.0f; q.carrierHz = 0.0f;
@@ -7172,7 +7359,9 @@ void testModShift (const juce::File& outDir)
         m.start (q, sr);
         float l1 = 1.0f, r1 = 1.0f;
         m.process (l1, r1);
-        check (l0 == 0.0f && std::abs (l1 - 1.0f) < 1e-6f, "mod shift: sine carrier, silent at 0 Hz; starts at the phase of the free-running clock");
+        const double ahead = std::sin (2.0 * 3.141592653589793 * (0.25 + 100.0 / sr));
+        check (l0 == 0.0f && std::abs (l1 - ahead) < 1e-6,
+               "mod shift: sine carrier, silent at 0 Hz; one sample ahead of the free-running clock (" + juce::String (l1, 7) + ")");
     }
 
     // Stacker's network (ERGEBNIS-OFFEN-54, RP-phasennetz.csv): with the carrier at cos 1 the impulse response is the
@@ -9794,6 +9983,9 @@ int main (int argc, char* argv[])
     testModShift (outDir);
     testDelayEchoCount (outDir);
     testMissingMedia (outDir);
+    testSaveFileNames (outDir);
+    testDelayFeedbackLimit();
+    testCountHistoryThreads();
     testDigitize (outDir);
     testStartMacro (outDir);
     testSynthWave (outDir);

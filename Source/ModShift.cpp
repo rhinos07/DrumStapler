@@ -40,8 +40,12 @@ void ModShift::start (const ModShiftSetup& newSetup, double sampleRate)
 {
     setup = newSetup;
     active = setup.on && setup.mix > 0.0f;
-    phase = setup.startPhase - std::floor (setup.startPhase);
     phaseStep = (double) setup.carrierHz / sampleRate;
+    // VERIFIED (RB2-RB6, RQ6, RY7-RY9, RC, RP against Stacker with its pre-roll): Stacker's carrier is one sample
+    // ahead of the other free running oscillators (delay modulation, flanger, Digitize), as if it had started one
+    // sample before processing.
+    phase = setup.startPhase + phaseStep;
+    phase -= std::floor (phase);
     left.reset();
     right.reset();
 }
