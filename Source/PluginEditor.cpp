@@ -1918,7 +1918,7 @@ juce::PopupMenu DrumStaplerEditor::createGearMenu()
 
 void DrumStaplerEditor::updateFxActive()
 {
-    const bool active = ds::masterFxChangesSound (processor.readFxSettings());
+    const bool active = ds::masterFxChangesSound (processor.readMasterFxSettings());
     if (fxActiveButton.isVisible() != active)
         fxActiveButton.setVisible (active);
 }

@@ -7430,6 +7430,125 @@ void testAuditionRelease()
                + "); with Gate off the release changes nothing");
 }
 
+namespace
+{
+// A synth that holds a 60 Hz sine at full level for 10 s (no click, no noise): a cut shows as a step.
+std::unique_ptr<DrumStaplerProcessor> makeHeldSine (double sr, int blockSize)
+{
+    auto p = std::make_unique<DrumStaplerProcessor>();
+    p->setPlayConfigDetails (0, 2, sr, blockSize);
+    p->prepareToPlay (sr, blockSize);
+    setParam (*p, ids::choke, 0.0f);
+    setParam (*p, ids::gate, 0.0f);
+    for (int layer = 0; layer < numSampleLayers; ++layer)
+        p->clearLayer (layer);
+    setParam (*p, ids::synOn, 1.0f);
+    setParam (*p, ids::synClick, 0.0f);
+    setParam (*p, ids::synNoise, 0.0f);
+    setParam (*p, ids::synDrive, 0.0f);
+    setParam (*p, ids::synWave, 0.5f);
+    setParam (*p, ids::synStartFreq, 60.0f);
+    setParam (*p, ids::synEndFreq, 60.0f);
+    auto envs = p->getEnvelopes();
+    LayerEnvelope e;
+    e.mode = EnvelopeMode::shape;
+    e.lengthMs = 10000.0f;
+    e.shape.numPoints = 3;
+    e.shape.level = { 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    e.shape.pos = { 0.0f, 0.99f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+    envs.amp[synthChannel] = e;
+    p->setEnvelopes (envs);
+    p->setTestSeed (3);
+    return p;
+}
+
+float largestStep (const juce::AudioBuffer<float>& b, int from, int to)
+{
+    float step = 0.0f;
+    for (int ch = 0; ch < b.getNumChannels(); ++ch)
+        for (int i = juce::jmax (1, from); i < juce::jmin (to, b.getNumSamples()); ++i)
+            step = juce::jmax (step, std::abs (b.getSample (ch, i) - b.getSample (ch, i - 1)));
+    return step;
+}
+}
+
+// Issue #87: when more long hits overlap than there are voices, the oldest fades out over 5 ms (also its sends)
+// instead of being cut, and the new hit still starts on time.
+void testVoiceStealFade()
+{
+    const double sr = 48000.0;
+    const int blockSize = 512;
+    auto single = makeHeldSine (sr, blockSize);
+    const float one = analyse (renderNotes (*single, sr, blockSize, 0.1, { 0.0 })).peak;
+
+    // 20 hits 12.5 ms apart: hit 17 steals hit 1, hit 18 hit 2 and so on, each at another phase of the sine.
+    auto many = makeHeldSine (sr, blockSize);
+    std::vector<double> times;
+    for (int i = 0; i < maxVoices + 4; ++i)
+        times.push_back (0.0125 * i);
+    const auto out = renderNotes (*many, sr, blockSize, 0.4, times);
+    const int firstSteal = (int) (0.0125 * maxVoices * sr);
+    const float atSteals = largestStep (out, firstSteal - 10, firstSteal + (int) (0.06 * sr));
+    const float before = largestStep (out, 0, firstSteal - 10);
+
+    // The hit that steals starts at its time: its own sine is heard from that sample on.
+    auto upTo17 = makeHeldSine (sr, blockSize);
+    std::vector<double> sixteen (times.begin(), times.begin() + maxVoices);
+    const auto without = renderNotes (*upTo17, sr, blockSize, 0.4, sixteen);
+    const int start = firstSteal, probe = start + (int) (0.004 * sr);
+    double diff = 0.0;
+    for (int i = start; i < probe; ++i)
+        diff = juce::jmax (diff, (double) std::abs (out.getSample (0, i) - without.getSample (0, i)));
+    check (one > 0.01f && atSteals < 0.2f * one && analyse (out).finite && diff > 0.1 * one,
+           "voice stealing: the stolen voice fades instead of a step (largest step " + juce::String (atSteals / one, 3)
+               + " of one hit at the steals, " + juce::String (before / one, 3) + " before), the new hit starts at once");
+}
+
+// Issue #89: the audio thread does not wait for envelope and slot edits; a stress test edits both while audio runs.
+void testEnvelopeEditsWhilePlaying()
+{
+    const double sr = 48000.0;
+    const int blockSize = 64;
+    auto p = makeHeldSine (sr, blockSize);
+    const auto base = p->getEnvelopes();
+    auto shorter = base;
+    shorter.amp[synthChannel].lengthMs = 300.0f;
+    std::atomic<bool> stop { false };
+    std::thread editor ([&]
+    {
+        ModSlots slots;
+        for (int i = 0; ! stop.load(); ++i)
+        {
+            p->setEnvelopes (i % 2 == 0 ? shorter : base);
+            slots.num = i % 3;
+            p->setModSlots (slots);
+            juce::ignoreUnused (p->readFxSettings(), p->getEnvelopes(), p->getModSlots());
+        }
+    });
+    std::vector<double> times;
+    for (int i = 0; i < 40; ++i)
+        times.push_back (0.025 * i);
+    const auto out = renderNotes (*p, sr, blockSize, 1.2, times);
+    stop = true;
+    editor.join();
+
+    // After the edits the last state is used at the next block (choke ends the long hits from before).
+    p->setEnvelopes (shorter);
+    setParam (*p, ids::choke, 1.0f);
+    const auto after = renderNotes (*p, sr, blockSize, 1.0, { 0.0 });
+    float lateTail = 0.0f, early = 0.0f;
+    for (int i = 0; i < after.getNumSamples(); ++i)
+    {
+        const float v = std::abs (after.getSample (0, i));
+        if (i < (int) (0.25 * sr))
+            early = juce::jmax (early, v);
+        else if (i >= (int) (0.4 * sr))
+            lateTail = juce::jmax (lateTail, v);
+    }
+    check (analyse (out).finite && analyse (out).peak > 0.0f && early > 0.01f && lateTail < 1.0e-6f,
+           "envelope edits while playing: audio stays finite; the last edit applies from the next block");
+}
+
 void testDelayEchoCount (const juce::File& outDir)
 {
     auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
@@ -10183,6 +10302,8 @@ int main (int argc, char* argv[])
     testDamagedSampleHeaders (outDir);
     testNamesThreads();
     testAuditionRelease();
+    testVoiceStealFade();
+    testEnvelopeEditsWhilePlaying();
     testDigitize (outDir);
     testStartMacro (outDir);
     testSynthWave (outDir);

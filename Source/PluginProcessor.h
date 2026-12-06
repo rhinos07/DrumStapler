@@ -178,13 +178,19 @@ public:
     void runTestPendingUpdates() { handleUpdateNowIfNeeded(); }
 #endif
 
-    // Settings of the master effects from the current parameters
+    // Settings of the master effects from the current parameters (takes the envelope lock: not for the audio thread)
     ds::FxSettings readFxSettings() const;
+    // Drive, EQ and compressor of the master from the parameters alone; no lock (for the editor).
+    ds::FxSettings readMasterFxSettings() const;
 
 private:
     void timerCallback() override;
     void handleNoteOn (int note, int velocity);
     void buildVoiceSetup (int note, int velocity, ds::VoiceSetup& setup);
+    // The audio thread works on its own copy of the envelopes and mod slots. It takes a new copy at the start of a
+    // block only if the lock is free, so it never waits for the message thread (else it keeps the last copy).
+    void refreshAudioSnapshot (bool wait);
+    ds::FxSettings buildFxSettings (const ds::ModSlots& slots, const std::array<ds::PumpEnvelope, ds::numReturns>& pumps) const;
     void renderVoices (juce::AudioBuffer<float>& buffer, int start, int num);
     double flangerPeriodSeconds (int channel) const;
     // Free-running movement of each channel's flanger, in periods. VERIFIED (packages 58 to 60): without
@@ -245,9 +251,14 @@ private:
     mutable juce::SpinLock envelopeLock;
     ds::EnvelopeSet envelopes;
     ds::ModSlots modSlots;                      // guarded by envelopeLock
+    juce::uint32 envelopeVersion = 1;           // guarded by envelopeLock; counts every change
+    ds::EnvelopeSet audioEnvelopes;             // audio thread only
+    ds::ModSlots audioModSlots;                 // audio thread only
+    juce::uint32 audioEnvelopeVersion = 0;      // audio thread only
     std::array<juce::String, ds::numMacros> macroNames { "Macro 1", "Macro 2", "Macro 3", "Macro 4" };   // guarded by namesLock
 
-    std::array<ds::DrumVoice, ds::maxVoices> voices;
+    // maxVoices sound at once; the extra voices only fade out the ones that were stolen.
+    std::array<ds::DrumVoice, ds::maxVoices + ds::stealFadeVoices> voices;
     juce::uint64 voiceCounter = 0;
     juce::Random random;
 #if DRUMSTAPLER_HEADLESS_TEST

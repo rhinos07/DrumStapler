@@ -10,6 +10,8 @@ constexpr int numSampleLayers = 3;
 constexpr int numChannels = numSampleLayers + 1;   // sample layers + synth layer
 constexpr int synthChannel = numSampleLayers;
 constexpr int maxVoices = 16;
+// Extra voices that only finish the 5 ms fade of a stolen voice, so that the new hit can start at once.
+constexpr int stealFadeVoices = 4;
 
 namespace ids
 {
