@@ -32,6 +32,9 @@ computer with the same or a newer version of the plug-in.
 3. **Play the stack.** Use **PLAY** or the MIDI clip to hear both layers. Try starting with the synth quiet and bringing it in until the kick has the low-end weight you want.
 4. **Save and export.** Use **Save Preset** in the preset menu. Use **DRAG HIT** to drag a rendered WAV onto an audio track, or choose **Export WAV** to save it to disk.
 
+Both export commands render the effects tail as part of the hit and trim trailing silence below −80 dB.
+The render stops after two minutes for sounds that keep playing, such as an endless loop.
+
 ## Find the effects and modulation
 
 - Select a channel and open **FX** to edit its Clip Filter and EQ. Open **MOD** for Digitize, Flanger and Mod Shift.
