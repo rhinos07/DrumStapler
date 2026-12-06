@@ -50,7 +50,15 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 2.0; }
+    // The tail a host renders after the end of a clip (Freeze, Bounce), from the effects of the last block: see
+    // tailSecondsFor(). Lock-free, any thread.
+    double getTailLengthSeconds() const override { return hostTailSeconds.load(); }
+    // Issue #70: a conservative tail for these settings: 0.5 s for the hit itself, plus the ring of the channel
+    // flangers (feedback down to -80 dB, at most 10 s as in the voice), plus the longer of the two returns: Count
+    // echoes x (time + modulation), the feedback echoes down to -80 dB, the room impulse or the reverb's decay to
+    // -80 dB. At least 2 s, at most 120 s. Not included: samples longer than the tail, endless loops and held
+    // notes, which sound as long as the clip holds them.
+    double tailSecondsFor (const ds::FxSettings& s) const;
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -202,8 +210,16 @@ private:
     void updateEchoHistory();
     // Switching the delay to Count takes the echo memory at once: on the message thread directly, from other
     // threads (host automation, audio) through the async updater, so the audio thread never allocates.
+    // Room Tune, Start and End reshape the impulse the same way, at once and never on the audio thread in real time.
+    // Offline the audio thread applies the shape itself at the start of a block (processBlock), so a render is
+    // the same each time.
     void parameterChanged (const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;
+    std::atomic<bool> impulseShapeChanged { false };
+    std::atomic<double> hostTailSeconds { 2.0 };
+public:
+    void setNonRealtime (bool isNonRealtime) noexcept override;
+private:
     // Free-running carrier of each channel's Mod Shift, in cycles. VERIFIED (ERGEBNIS-OFFEN-28 and -51, 16
     // recordings within 0.5 degrees): the sine carrier runs from the start of processing and does not restart
     // with a note. ESTIMATE as for the flanger: it runs only while Mod Shift is on.

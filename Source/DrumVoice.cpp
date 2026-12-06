@@ -229,6 +229,8 @@ void DrumVoice::start (int newNote, const VoiceSetup& setup, juce::uint32 seed)
         y.phase = 0.0;
         y.t = 0;
         y.gateN = -1;
+        y.ending = false;
+        y.tail = 0;
         y.delay = y.setup.delaySamples;
         y.ampEnv = 1.0f;
         y.ampDecayCoef = decayCoefFor ((float) y.setup.decaySamples);
@@ -279,7 +281,7 @@ void DrumVoice::gate()
     for (auto& s : sampleLayers)
         if (s.running && ! s.ending && s.gateN < 0)
             s.gateN = 0;
-    if (synthLayer.running && synthLayer.gateN < 0)
+    if (synthLayer.running && ! synthLayer.ending && synthLayer.gateN < 0)
         synthLayer.gateN = 0;
 }
 
@@ -556,7 +558,12 @@ bool DrumVoice::renderSampleLayer (SampleLayerState& s, float* left, float* righ
         else if (s.t < holdEnd)
             s.env = 1.0f;
         else
+        {
+            // The decay starts at full level. Without attack and hold nothing has set it yet (issue #67).
+            if (s.t == holdEnd)
+                s.env = 1.0f;
             s.env *= s.decayCoef;
+        }
 
         float level = s.env;
         if (s.gateN >= 0)
@@ -633,10 +640,30 @@ bool DrumVoice::renderSynthLayer (SynthLayerState& y, float* left, float* right,
         }
 
         // Gate: the noise is not faded, it stops with the end of the gate (VERIFIED, GT9).
-        if (y.t >= end || y.gateN >= gateLength)
+        if (! y.ending && (y.t >= end || y.gateN >= gateLength))
         {
-            y.running = false;
-            return false;
+            y.ending = true;
+            y.tail = y.fx.tailSamples();
+        }
+        if (y.ending)
+        {
+            // The source has ended; the delayed output of the inserts (flanger) is left, as for the sample layers
+            // (issue #69).
+            if (y.tail <= 0)
+            {
+                y.running = false;
+                return false;
+            }
+            --y.tail;
+            float l = 0.0f, r = 0.0f;
+            y.fx.process (l, r);
+            y.filter.process (l, r);
+            l *= p.gainL;
+            r *= p.gainR;
+            left[i]  += l;
+            right[i] += r;
+            peak = juce::jmax (peak, std::abs (l), std::abs (r));
+            continue;
         }
 
         // Body oscillator with exponential pitch sweep

@@ -9,6 +9,7 @@
 #include "EnvelopeEditor.h"
 #include "DrumVoice.h"
 #include "FileNames.h"
+#include "ValueText.h"
 #include <map>
 #include <set>
 #include <tuple>
@@ -208,6 +209,105 @@ void testHitExport (const juce::File& outDir)
     std::unique_ptr<juce::AudioFormatReader> reader (input != nullptr ? wav.createReaderFor (input.release(), true) : nullptr);
     check (written && reader != nullptr && reader->lengthInSamples == dry.getNumSamples(),
            "hit export: a successful replacement is a complete WAV");
+}
+
+// Issue #68: the automatic length keeps a later audible echo after a silent one: a Count tap muted by full Width and
+// a hard pan, or by a pump on the delay return, in Count and in feedback mode. The automatic render must hold every
+// sound of a long reference render and still trim the silence after it.
+void testAutoRenderLaterTaps (const juce::File& outDir)
+{
+    constexpr double sr = 48000.0;
+    const auto sample = outDir.getChildFile ("later taps sample.wav");
+    juce::AudioBuffer<float> impulse (1, 200);
+    impulse.clear();
+    impulse.setSample (0, 0, 0.6f);
+    impulse.setSample (0, 40, 0.3f);
+    if (! DrumStaplerProcessor::writeWavFile (impulse, sr, sample))
+    {
+        check (false, "auto render later taps: test sample written");
+        return;
+    }
+    const float threshold = juce::Decibels::decibelsToGain (-80.0f);
+    auto lastAbove = [] (const juce::AudioBuffer<float>& b, float level)
+    {
+        int last = -1;
+        for (int ch = 0; ch < b.getNumChannels(); ++ch)
+            for (int i = b.getNumSamples() - 1; i > last; --i)
+                if (std::abs (b.getSample (ch, i)) > level) { last = i; break; }
+        return last;
+    };
+    auto runCase = [&] (const juce::String& name, std::function<void (DrumStaplerProcessor&)> configure, double silentTapSeconds)
+    {
+        auto p = std::make_unique<DrumStaplerProcessor>();
+        if (! p->loadSampleIntoLayer (0, sample))
+        {
+            check (false, "auto render later taps (" + name + "): sample loads");
+            return;
+        }
+        setParam (*p, channelId (0, ids::sendDelay), 1.0f);
+        setParam (*p, ids::pDelaySyncOn, 1.0f);
+        setParam (*p, ids::pDelaySync, 19.0f);   // two beats: two seconds at 60 BPM
+        setParam (*p, ids::pDelayMix, 0.75f);
+        setParam (*p, ids::pDelayTone, 20000.0f);
+        configure (*p);
+        juce::MemoryBlock state;
+        p->getStateInformation (state);
+        const auto automatic = DrumStaplerProcessor::renderHitOffline (state, sr, std::nullopt, 110, 60.0);
+        const auto reference = DrumStaplerProcessor::renderHitOffline (state, sr, 30.0, 110, 60.0);
+        const int refLast = lastAbove (reference, threshold);
+        // The tap the case mutes is silent in the reference, so the case really has a silent tap before a loud one.
+        const int silentAt = (int) (silentTapSeconds * sr);
+        const float silentTap = reference.getMagnitude (silentAt - 2400, 9600);
+        const float laterTap = refLast > silentAt ? reference.getMagnitude (silentAt + 4800, refLast - silentAt - 4800 + 1) : 0.0f;
+        // Same samples up to the start of the end fades.
+        const int fade = (int) (0.005 * sr);
+        const int same = juce::jmin (automatic.getNumSamples(), reference.getNumSamples()) - fade;
+        double diff = 0.0;
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < same; ++i)
+                diff = std::max (diff, (double) std::abs (automatic.getSample (ch, i) - reference.getSample (ch, i)));
+        // Both are trimmed after their last sample above -80 dB (then faded), so the lengths are equal and below 30 s.
+        check (silentTap < threshold && laterTap > 0.01f && automatic.getNumSamples() == reference.getNumSamples()
+                   && reference.getNumSamples() < (int) (29.0 * sr) && diff < 1.0e-6,
+               "auto render later taps (" + name + "): the automatic render is as long as a 30 s reference after its trim ("
+                   + juce::String (automatic.getNumSamples() / sr, 3) + " s, reference " + juce::String (reference.getNumSamples() / sr, 3)
+                   + " s; silent tap " + juce::String (juce::Decibels::gainToDecibels (silentTap), 1) + " dB, later tap "
+                   + juce::String (juce::Decibels::gainToDecibels (laterTap), 1) + " dB, difference " + juce::String (diff, 9) + ")");
+    };
+    // A pump on the delay return that is closed for the first 2.7 s (division 8: 16/3 beats).
+    auto closedPump = [] (DrumStaplerProcessor& p)
+    {
+        auto envelopes = p.getEnvelopes();
+        auto& pump = envelopes.pump[0];
+        pump.mode = EnvelopeMode::shape;
+        pump.division = 8;
+        pump.shape.numPoints = 3;
+        pump.shape.level = { 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        pump.shape.pos   = { 0.0f, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        pump.shape.curve = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        p.setEnvelopes (envelopes);
+        setParam (p, returnId (0, ids::pumpDepth), 1.0f);
+        setParam (p, returnId (0, ids::pumpLoop), 0.0f);
+    };
+    runCase ("Count, full Width, hard left", [] (DrumStaplerProcessor& p)
+    {
+        setParam (p, layerId (0, ids::pan), -1.0f);
+        setParam (p, ids::pDelayWidth, 1.0f);
+        setParam (p, ids::pDelayMode, 1.0f);
+        setParam (p, ids::pDelayEchoes, 2.0f);
+    }, 2.0);
+    runCase ("Count, pump", [&] (DrumStaplerProcessor& p)
+    {
+        setParam (p, ids::pDelayMode, 1.0f);
+        setParam (p, ids::pDelayEchoes, 2.0f);
+        closedPump (p);
+    }, 2.0);
+    runCase ("feedback, pump", [&] (DrumStaplerProcessor& p)
+    {
+        setParam (p, ids::pDelayMode, 0.0f);
+        setParam (p, ids::pDelayFb, 0.3f);
+        closedPump (p);
+    }, 2.0);
 }
 
 juce::Component* findById (juce::Component& parent, const juce::String& id);
@@ -7549,6 +7649,298 @@ void testEnvelopeEditsWhilePlaying()
            "envelope edits while playing: audio stays finite; the last edit applies from the next block");
 }
 
+// Issue #67: a sample layer without attack and hold starts its decay at full level, for every start position
+// and with SHAPE and OFF as well.
+void testZeroAttackHold()
+{
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+    auto d = std::make_shared<SampleData>();
+    d->sampleRate = sr;
+    d->buffer.setSize (1, 4800);
+    for (int i = 0; i < 4800; ++i)
+        d->buffer.setSample (0, i, 0.5f);   // constant level
+    auto run = [&] (EnvelopeMode mode, int hold, double startPos)
+    {
+        DrumVoice v;
+        v.prepare (sr, blockSize);
+        VoiceSetup setup;
+        auto& L = setup.layers[0];
+        L.active = true;
+        L.data = d;
+        L.gainL = L.gainR = 1.0f;
+        L.ampEnv.mode = mode;
+        L.attackSamples = 0;
+        L.holdSamples = hold;
+        L.decaySamples = 2400;
+        L.startPos = startPos;
+        v.start (60, setup, 1);
+        juce::AudioBuffer<float> out (2, 1024), sends (4, 1024);
+        out.clear();
+        sends.clear();
+        float peaks[numChannels] {};
+        for (int pos = 0; pos < out.getNumSamples(); pos += blockSize)
+            v.render (out, sends, pos, blockSize, peaks);
+        return out;
+    };
+    const auto none = run (EnvelopeMode::simple, 0, 0.0), one = run (EnvelopeMode::simple, 1, 0.0);
+    const auto offset = run (EnvelopeMode::simple, 0, 100.0), shape = run (EnvelopeMode::shape, 0, 0.0),
+               off = run (EnvelopeMode::off, 0, 0.0);
+    auto at = [] (const juce::AudioBuffer<float>& b, int i) { return (double) b.getSample (0, i); };
+    // The first decay sample is the level times the decay factor, as after an attack or a hold.
+    const double first = at (none, 0), coef = at (one, 1) / at (one, 0);
+    check (first > 0.49 && at (one, 0) > 0.49 && std::abs (first - at (one, 1)) < 1.0e-6 && coef > 0.99 && coef < 1.0
+               && at (none, 500) > 0.1 && at (none, 500) < first,
+           "zero attack and hold: the decay starts at full level (first samples " + juce::String (first, 4) + ", "
+               + juce::String (at (none, 1), 4) + "; with one sample of hold " + juce::String (at (one, 0), 4) + ", "
+               + juce::String (at (one, 1), 4) + ")");
+    check (at (offset, 0) > 0.0 && at (offset, 0) < 0.1 && at (offset, 30) > 0.45,
+           "zero attack and hold, start inside the sample: the 16-sample fade-in, then the decay ("
+               + juce::String (at (offset, 0), 4) + ", " + juce::String (at (offset, 30), 4) + ")");
+    double shapePeak = 0.0;
+    for (int i = 0; i < 200; ++i)
+        shapePeak = std::max (shapePeak, std::abs (at (shape, i)));
+    check (shapePeak > 0.1 && std::abs (at (off, 0) - 0.5) < 1.0e-6 && std::abs (at (off, 1000) - 0.5) < 1.0e-6,
+           "zero attack and hold: SHAPE and OFF are not silent (SHAPE peak " + juce::String (shapePeak, 4) + ", OFF "
+               + juce::String (at (off, 0), 4) + ")");
+}
+
+// Issue #69: a short synth hit keeps the delayed output of a fully wet flanger, then the voice ends. A gate lets
+// the flanger ring out as well; a choke fades everything in 5 ms.
+void testSynthInsertTail()
+{
+    constexpr double sr = 48000.0;
+    constexpr int blockSize = 512;
+    auto run = [&] (int decayMs, int actionAt, int action, int total, bool& activeAtEnd)   // action 1 = gate, 2 = choke
+    {
+        DrumVoice v;
+        v.prepare (sr, blockSize);
+        VoiceSetup setup;
+        auto& y = setup.synth;
+        y.active = true;
+        y.gainL = y.gainR = 1.0f;
+        y.startFreq = y.endFreq = 1000.0f;
+        y.attackSamples = 0;
+        y.decaySamples = (int) (decayMs * sr / 1000.0);
+        y.fx.flanger.on = true;
+        y.fx.flanger.delayMs = 25.0f;
+        y.fx.flanger.depth = 0.0f;
+        y.fx.flanger.feedback = 0.0f;
+        y.fx.flanger.mix = 1.0f;
+        v.start (60, setup, 1);
+        juce::AudioBuffer<float> out (2, total), sends (4, total);
+        out.clear();
+        sends.clear();
+        float peaks[numChannels] {};
+        for (int pos = 0; pos < total; pos += blockSize)
+        {
+            const int n = juce::jmin (blockSize, total - pos);
+            if (action != 0 && actionAt >= pos && actionAt < pos + n)
+            {
+                v.render (out, sends, pos, actionAt - pos, peaks);
+                action == 1 ? v.gate() : v.choke();
+                v.render (out, sends, actionAt, pos + n - actionAt, peaks);
+            }
+            else
+                v.render (out, sends, pos, n, peaks);
+        }
+        activeAtEnd = v.isActive();
+        return out;
+    };
+    auto ms = [&] (double t) { return (int) (t * sr / 1000.0); };
+    auto level = [&] (const juce::AudioBuffer<float>& b, double from, double to) { return b.getMagnitude (ms (from), ms (to) - ms (from)); };
+
+    bool active = true;
+    const auto shortHit = run (10, 0, 0, ms (100), active);
+    check (level (shortHit, 0, 24) < 1.0e-6 && level (shortHit, 26, 34) > 0.05 && level (shortHit, 37, 100) < 1.0e-6 && ! active,
+           "synth insert tail: a 10 ms hit through a fully wet 25 ms flanger is heard from 25 to 35 ms, then the voice ends ("
+               + juce::String (level (shortHit, 26, 34), 3) + ")");
+
+    bool gatedActive = true;
+    const auto gated = run (200, ms (5), 1, ms (150), gatedActive);
+    check (level (gated, 0, 24) < 1.0e-6 && level (gated, 56, 75) > 1.0e-4 && level (gated, 82, 150) < 1.0e-6 && ! gatedActive,
+           "synth insert tail: after a gate (5 ms + 50 ms) the flanger rings out until 80 ms, then the voice ends ("
+               + juce::String (juce::Decibels::gainToDecibels (level (gated, 56, 75)), 1) + " dB)");
+
+    bool chokedActive = true;
+    const auto choked = run (200, ms (30), 2, ms (100), chokedActive);
+    check (level (choked, 26, 30) > 0.05 && level (choked, 36, 100) < 1.0e-6 && ! chokedActive,
+           "synth insert tail: a choke fades the flanger output in 5 ms and ends the voice");
+}
+
+// Issue #70: the tail the host gets follows the effects: 2 s without returns, Count echoes x time, feedback echoes
+// down to -80 dB; never above 120 s.
+void testHostTail()
+{
+    DrumStaplerProcessor p;
+    p.setPlayConfigDetails (0, 2, 48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    juce::AudioBuffer<float> block (2, 512);
+    juce::MidiBuffer midi;
+    auto tailAfterBlock = [&]
+    {
+        p.processBlock (block, midi);
+        return p.getTailLengthSeconds();
+    };
+    setParam (p, ids::pDelayMix, 0.0f);
+    setParam (p, ids::pRoomMix, 0.0f);
+    const double plain = tailAfterBlock();
+    setParam (p, ids::pDelayMix, 0.5f);
+    setParam (p, ids::pDelaySyncOn, 0.0f);
+    setParam (p, ids::pDelayFree, 1000.0f);
+    setParam (p, ids::pDelayModDepth, 0.0f);
+    setParam (p, ids::pDelayMode, 1.0f);
+    setParam (p, ids::pDelayEchoes, 20.0f);
+    const double count = tailAfterBlock();
+    setParam (p, ids::pDelayMode, 0.0f);
+    setParam (p, ids::pDelayFb, 0.5f);
+    const double feedback = tailAfterBlock();   // 0.5^14 is below -80 dB: 15 gaps
+    setParam (p, ids::pDelayFb, 1.0f);
+    const double endless = tailAfterBlock();
+    check (std::abs (plain - 2.0) < 1.0e-9 && std::abs (count - 20.5) < 1.0e-6 && std::abs (feedback - 15.5) < 1.0e-6
+               && std::abs (endless - 120.0) < 1.0e-9,
+           "host tail: " + juce::String (plain) + " s without returns, " + juce::String (count) + " s for 20 Count echoes of 1 s, "
+               + juce::String (feedback) + " s for feedback 0.5 at 1 s, " + juce::String (endless) + " s at full feedback");
+}
+
+// Issue #88: Room Tune, Start and End reshape the impulse at once: offline exactly from the next block (also when a
+// host thread sets them), in real time promptly through the message thread.
+void testImpulseShapeFollows (const juce::File& outDir)
+{
+    const auto folder = outDir.getChildFile ("impulse-shape");
+    folder.createDirectory();
+    const auto irFile = folder.getChildFile ("ir_2000.wav");
+    {
+        juce::AudioBuffer<float> ir (2, 2000);
+        ir.clear();
+        ir.setSample (0, 100, 0.5f);
+        ir.setSample (1, 300, 0.25f);
+        DrumStaplerProcessor::writeWavFile (ir, 44100.0, irFile);
+    }
+    constexpr int blockSize = 512;
+    DrumStaplerProcessor p;
+    p.setPlayConfigDetails (0, 2, 44100.0, blockSize);
+    p.setNonRealtime (true);
+    p.prepareToPlay (44100.0, blockSize);
+    juce::AudioBuffer<float> block (2, blockSize);
+    juce::MidiBuffer midi;
+    const bool loaded = p.loadImpulse (irFile);
+    p.processBlock (block, midi);
+    const int full = p.getTestImpulseSize();
+    setParam (p, ids::pRoomEnd, 0.5f);
+    p.processBlock (block, midi);
+    const int half = p.getTestImpulseSize();
+    std::thread host ([&p] { setParam (p, ids::pRoomEnd, 0.25f); });
+    host.join();
+    p.processBlock (block, midi);
+    const int quarter = p.getTestImpulseSize();
+    setParam (p, ids::pRoomTune, 2.0f);   // double speed: every second sample
+    p.processBlock (block, midi);
+    const int fast = p.getTestImpulseSize();
+    check (loaded && full == 2000 && half == 1000 && quarter == 500 && fast == 251,
+           "impulse shape offline: Room End and Tune apply from the next block, also from a host thread (sizes "
+               + juce::String (full) + ", " + juce::String (half) + ", " + juce::String (quarter) + ", " + juce::String (fast) + ")");
+
+    // In real time the message thread builds the new impulse at once; the convolution takes it in the background.
+    p.setNonRealtime (false);
+    setParam (p, ids::pRoomMix, 0.5f);   // the convolution takes a new impulse only while the room runs
+    setParam (p, ids::pRoomTune, 1.0f);
+    setParam (p, ids::pRoomEnd, 0.75f);
+    int realtime = -1;
+    for (int t = 0; t < 400 && realtime != 1500; ++t)
+    {
+        p.processBlock (block, midi);
+        realtime = p.getTestImpulseSize();
+        if (realtime != 1500)
+            juce::Thread::sleep (5);
+    }
+    check (realtime == 1500, "impulse shape in real time: Room End applies without the 2 s timer (size " + juce::String (realtime) + ")");
+}
+
+// Issue #86: typed values are read in the unit the control shows; text without a number changes nothing.
+void testTypedValues()
+{
+    // The parsers themselves.
+    auto near = [] (std::optional<double> v, double want) { return v.has_value() && std::abs (*v - want) < 1.0e-9; };
+    const bool parsers = near (ds::parseValueInUnit ("3 kHz", "Hz"), 3000.0) && near (ds::parseValueInUnit ("3k", "Hz"), 3000.0)
+                         && near (ds::parseValueInUnit ("450", "Hz"), 450.0) && near (ds::parseValueInUnit ("2 s", "ms"), 2000.0)
+                         && near (ds::parseValueInUnit ("1,5 s", "ms"), 1500.0) && near (ds::parseValueInUnit ("250 ms", "ms"), 250.0)
+                         && near (ds::parseValueInUnit ("-3.5 dB", "dB"), -3.5) && ! ds::parseValueInUnit ("abc", "Hz").has_value()
+                         && ds::parseNoteName ("C3") == 60 && ds::parseNoteName ("F#2") == 54 && ds::parseNoteName ("Db4") == 73
+                         && ds::parseNoteName ("C-2") == 0 && ds::parseNoteName ("64") == 64 && ! ds::parseNoteName ("H3").has_value();
+    check (parsers, "typed values: kHz, s, ms, dB, a decimal comma, note names; text without a number gives no value");
+
+    std::unique_ptr<juce::AudioProcessor> instance (createPluginFilter());
+    auto& p = static_cast<DrumStaplerProcessor&> (*instance);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+
+    // Every slider reads back the text it shows, and ignores text without a number.
+    juce::Array<juce::Slider*> sliders;
+    std::function<void (juce::Component&)> collect = [&] (juce::Component& c)
+    {
+        if (auto* s = dynamic_cast<juce::Slider*> (&c))
+            sliders.add (s);
+        for (auto* child : c.getChildren())
+            collect (*child);
+    };
+    collect (*editor);
+    juce::StringArray wrong;
+    for (auto* s : sliders)
+    {
+        const auto shown = s->getTextFromValue (s->getValue());
+        const auto back = s->getTextFromValue (s->getValueFromText (shown));
+        if (! juce::exactlyEqual (s->getValueFromText (shown), s->getValue()) || back != shown)
+            wrong.add (s->getComponentID() + " " + s->getName() + ": " + shown + " -> " + back);
+        if (! juce::exactlyEqual (s->getValueFromText ("abc"), s->getValue()))
+            wrong.add (s->getComponentID() + " " + s->getName() + ": 'abc' changed the value");
+    }
+    check (sliders.size() > 50 && wrong.isEmpty(), "typed values: all " + juce::String (sliders.size())
+                                                       + " sliders read back what they show (" + wrong.joinIntoString ("; ") + ")");
+
+    // One control of each unit with a changed value.
+    auto sliderIn = [&] (const juce::String& id) -> juce::Slider*
+    {
+        auto* c = findById (*editor, id);
+        if (c == nullptr)
+            return nullptr;
+        if (auto* s = dynamic_cast<juce::Slider*> (c))
+            return s;
+        for (auto* s : sliders)
+            if (c->isParentOf (s))
+                return s;
+        return nullptr;
+    };
+    auto typed = [&] (const juce::String& id, const juce::String& text) -> double
+    {
+        auto* s = sliderIn (id);
+        return s != nullptr ? s->getValueFromText (text) : -12345.0;
+    };
+    auto* send = sliderIn ("ctl-" + channelId (0, ids::sendDelay));
+    const double sendValue = send != nullptr ? send->getValueFromText ("-6 dB") : -1.0;
+    const juce::String sendText = send != nullptr ? send->getTextFromValue (sendValue) : juce::String();
+    const double tone = typed ("ctl-" + ids::pDelayTone, "3 kHz"), release = typed ("ctl-" + ids::pDuckRel, "0.5 s"),
+                 macro = typed ("macro-knob-1", "75"),
+                 root = typed ("ctl-" + ids::rootNote, "D3"), endless = typed ("ctl-" + layerId (0, ids::loopRepeats), "Endless");
+    // A choice shown on a knob: its last entry by name, in lower case.
+    double mode = -1.0, wantMode = -2.0;
+    juce::String modeName;
+    for (auto* param : p.getParameters())
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param); choice != nullptr && choice->choices.size() > 1)
+            if (sliderIn ("ctl-" + choice->getParameterID()) != nullptr)
+            {
+                modeName = choice->getParameterID() + " = " + choice->choices[choice->choices.size() - 1];
+                mode = typed ("ctl-" + choice->getParameterID(), choice->choices[choice->choices.size() - 1].toLowerCase());
+                wantMode = choice->choices.size() - 1;
+                break;
+            }
+    check (std::abs (tone - 3000.0) < 1.0e-6 && std::abs (release - 500.0) < 1.0e-6 && std::abs (macro - 0.75) < 1.0e-9
+               && (modeName.isEmpty() || std::abs (mode - wantMode) < 1.0e-9) && std::abs (root - 62.0) < 1.0e-9 && std::abs (endless) < 1.0e-9
+               && sendText == "-6.0 dB",
+           "typed values: 3 kHz on Delay Tone (" + juce::String (tone) + "), 0.5 s on Pump Release (" + juce::String (release)
+               + "), 75 on a macro (" + juce::String (macro) + "), a choice knob by name (" + (modeName.isEmpty() ? juce::String ("none on a knob") : modeName) + ": " + juce::String (mode) + "), D3 as root note ("
+               + juce::String (root) + "), Endless loop (" + juce::String (endless) + "), -6 dB on a send (" + sendText + ")");
+}
+
 void testDelayEchoCount (const juce::File& outDir)
 {
     auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
@@ -10304,6 +10696,12 @@ int main (int argc, char* argv[])
     testAuditionRelease();
     testVoiceStealFade();
     testEnvelopeEditsWhilePlaying();
+    testTypedValues();
+    testImpulseShapeFollows (outDir);
+    testZeroAttackHold();
+    testAutoRenderLaterTaps (outDir);
+    testSynthInsertTail();
+    testHostTail();
     testDigitize (outDir);
     testStartMacro (outDir);
     testSynthWave (outDir);

@@ -192,6 +192,8 @@ private:
         int gateN = -1;                // samples since the start of the gate, -1 = no gate
         float gateLevel = 0.0f;        // oscillator envelope (squared gain) at the start of the gate
         double gateE = 0.0;
+        bool ending = false;           // the source has ended; the inserts ring out for 'tail' samples
+        int tail = 0;
         juce::dsp::StateVariableTPTFilter<float> noiseFilter;   // channel 0: mid noise, channel 1: side noise
         juce::Random sideRandom;
         int holdLeft = 0;

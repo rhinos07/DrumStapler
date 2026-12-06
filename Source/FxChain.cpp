@@ -265,6 +265,7 @@ void FxChain::queueImpulse (juce::AudioBuffer<float>&& part)
 {
     const juce::SpinLock::ScopedLockType lock (pendingImpulseLock);
     impulseRequested.store (part.getNumSamples() > 0);
+    queuedImpulseSamples.store (part.getNumSamples());
     std::swap (pendingImpulse, part);
     impulseUpdatePending = true;
 }
@@ -294,6 +295,9 @@ void FxChain::applyPendingImpulse()
     const auto stereo = part.getNumChannels() > 1 ? juce::dsp::Convolution::Stereo::yes : juce::dsp::Convolution::Stereo::no;
     convolution.loadImpulseResponse (std::move (part), sampleRate, stereo,
                                      juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+    // prepare() runs the queued load on this thread and starts the new impulse at once (offline only: it allocates).
+    if (synchronousImpulse.load())
+        convolution.prepare ({ sampleRate, (juce::uint32) maxBlock, 2 });
     usingImpulse = true;
 }
 
@@ -431,6 +435,13 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
         }
         countWasRunning = countMode;
         countWasModulated = countModulated;
+        lastDelayRun = ! useDelay ? DelayRun::none
+                     : ! countMode ? DelayRun::fade
+                     : history == nullptr ? DelayRun::none
+                     : countModulated ? DelayRun::cascade : DelayRun::count;
+        lastCountEchoes = echoes;
+        // Echo k reads up to k (whole + 2) samples back (see the kernels below).
+        lastCountSpan = echoes * ((int) (delayTimeSmoothed.getTargetValue() * (float) sampleRate) + 3) + 1;
         // VERIFIED (ERGEBNIS-OFFEN-66, DH2 to DH6): DelayShape is a level ramp over the echoes of the count mode.
         std::array<float, (size_t) maxDelayEchoes + 1> shapeGain {};
         if (countMode)
@@ -748,6 +759,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
             delayLineSilent = true;
         }
         countWasRunning = false;
+        lastDelayRun = DelayRun::none;
         duckEnv = 0.0f;
         for (auto& r : returnStrips)
             advancePump (r, numSamples);
@@ -785,6 +797,56 @@ void FxChain::ensureEchoHistory()
     h->right.assign ((size_t) h->size, 0.0f);
     echoHistoryStore = std::move (h);
     echoHistory.store (echoHistoryStore.get(), std::memory_order_release);
+}
+
+bool FxChain::delayHoldsSignal (float level) const
+{
+    // The newest 'count' samples before 'write' of a ring of 'size' samples starting at 'base'.
+    auto loud = [level] (const float* d, int base, int size, int write, juce::int64 count)
+    {
+        const int n = (int) juce::jlimit ((juce::int64) 0, (juce::int64) size, count);
+        for (int j = 1; j <= n; ++j)
+        {
+            int pos = write - j;
+            if (pos < 0)
+                pos += size;
+            if (std::abs (d[base + pos]) > level)
+                return true;
+        }
+        return false;
+    };
+    switch (lastDelayRun)
+    {
+        case DelayRun::fade:
+            for (int ch = 0; ch < delayLine.getNumChannels(); ++ch)
+                if (juce::FloatVectorOperations::findMaximum (delayLine.getReadPointer (ch), delayLine.getNumSamples()) > level
+                    || juce::FloatVectorOperations::findMinimum (delayLine.getReadPointer (ch), delayLine.getNumSamples()) < -level)
+                    return true;
+            return false;
+        case DelayRun::count:
+        case DelayRun::cascade:
+        {
+            const auto* history = echoHistory.load (std::memory_order_acquire);
+            if (history == nullptr)
+                return false;
+            if (lastDelayRun == DelayRun::count)
+            {
+                const auto count = juce::jmin (historyValid, (juce::int64) lastCountSpan);
+                return loud (history->left.data(), 0, history->size, historyWrite, count)
+                       || loud (history->right.data(), 0, history->size, historyWrite, count);
+            }
+            // Line k - 1 feeds echo k; only the samples written since the cascade started count.
+            const int len = cascadeLength();
+            for (int k = 0; k < lastCountEchoes; ++k)
+                if (loud (history->left.data(), k * len, len, cascadeWrite, cascadeValid)
+                    || loud (history->right.data(), k * len, len, cascadeWrite, cascadeValid))
+                    return true;
+            return false;
+        }
+        case DelayRun::none:
+            break;
+    }
+    return false;
 }
 
 int FxChain::echoHistorySamples() const
