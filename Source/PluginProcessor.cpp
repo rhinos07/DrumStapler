@@ -301,10 +301,20 @@ ImpulseShape DrumStaplerProcessor::impulseShapeFromParams() const
 
 bool DrumStaplerProcessor::loadImpulse (const juce::File& file)
 {
-    const bool ok = fx.loadImpulse (file, impulseShapeFromParams());
-    impulseFile = ok ? file : juce::File();
+    bool ok;
+    {
+        const juce::ScopedLock lock (impulseFileLock);
+        ok = fx.loadImpulse (file, impulseShapeFromParams());
+        impulseFile = ok ? file : juce::File();
+    }
     sendChangeMessage();
     return ok;
+}
+
+juce::File DrumStaplerProcessor::getImpulseFile() const
+{
+    const juce::ScopedLock lock (impulseFileLock);
+    return impulseFile;
 }
 
 EnvelopeSet DrumStaplerProcessor::getEnvelopes() const
@@ -956,7 +966,7 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
         const auto reference = data != nullptr && data->factoryId.isNotEmpty() ? factorySamplePrefix + data->factoryId : path;
         files.setProperty (layerProp (i), reference, nullptr);
     }
-    files.setProperty (impulseProp, impulseFile.getFullPathName(), nullptr);
+    files.setProperty (impulseProp, getImpulseFile().getFullPathName(), nullptr);
     files.setProperty (libraryProp, libraryFolder.getFullPathName(), nullptr);
     files.setProperty (presetProp, presetName, nullptr);
     state.appendChild (files, nullptr);

@@ -6,7 +6,14 @@ namespace ds
 {
 void FxChain::prepare (double newSampleRate, int maxBlockSize)
 {
-    sampleRate = newSampleRate;
+    {
+        const juce::ScopedLock lock (impulseSourceLock);
+        const bool rateChanged = ! juce::exactlyEqual (sampleRate, newSampleRate);
+        sampleRate = newSampleRate;
+        // The impulse is played sample by sample at the host rate.
+        if (rateChanged && impulseRequested.load())
+            queueImpulseShape();
+    }
     maxBlock = maxBlockSize;
 
     juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) maxBlockSize, 2 };
@@ -37,14 +44,12 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
     outputGainStarted = false;
 
     reverb.setSampleRate (sampleRate);
+    // JUCE makes the most recently submitted impulse available during prepare.
+    applyPendingImpulse();
     convolution.prepare (spec);
     impulseHighPass.prepare (spec);
     impulseHighPassStep = -1;
     impulseDelay.setSize (2, stacker::impulseLatencySamples);
-    // The impulse is played at the host rate: load it again for a new rate.
-    if (impulseLoaded.load() && ! juce::exactlyEqual (impulseRate, sampleRate))
-        loadImpulseShape();
-
     lastLow = lastMid = lastHigh = 1000.0f;   // forces coefficient update
     lastMidFreq = -1.0f;
     reset();
@@ -162,42 +167,44 @@ void FxChain::processReturn (ReturnStrip& strip, float* left, float* right, int 
 
 bool FxChain::loadImpulse (const juce::File& file, ImpulseShape shape)
 {
-    impulseShape = shape;
-    if (file == juce::File() || ! file.existsAsFile())
+    juce::AudioBuffer<float> source;
+    if (file.existsAsFile())
     {
-        impulseLoaded = false;
-        impulseSource.setSize (0, 0);
-        return false;
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        if (reader != nullptr && reader->lengthInSamples > 0)
+        {
+            const int channels = juce::jlimit (1, 2, (int) reader->numChannels);
+            const int length = (int) juce::jmin ((juce::int64) (60 * 192000), reader->lengthInSamples);
+            source.setSize (channels, length);
+            if (! reader->read (&source, 0, length, 0, true, channels > 1))
+                source.setSize (0, 0);
+        }
     }
 
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
-    if (reader == nullptr || reader->lengthInSamples <= 0)
-    {
-        impulseLoaded = false;
-        impulseSource.setSize (0, 0);
-        return false;
-    }
-    const int channels = juce::jlimit (1, 2, (int) reader->numChannels);
-    const int length = (int) juce::jmin ((juce::int64) (60 * 192000), reader->lengthInSamples);
-    impulseSource.setSize (channels, length);
-    reader->read (&impulseSource, 0, length, 0, true, channels > 1);
-    loadImpulseShape();
-    impulseLoaded = true;
-    return true;
+    const juce::ScopedLock lock (impulseSourceLock);
+    impulseShape = shape;
+    impulseSource = std::move (source);
+    const bool loaded = impulseSource.getNumSamples() > 0;
+    if (loaded)
+        queueImpulseShape();
+    else if (impulseRequested.load())
+        queueImpulse ({});
+    return loaded;
 }
 
 void FxChain::setImpulseShape (ImpulseShape shape)
 {
+    const juce::ScopedLock lock (impulseSourceLock);
     if (shape == impulseShape)
         return;
     impulseShape = shape;
-    if (impulseLoaded.load())
-        loadImpulseShape();
+    if (impulseRequested.load())
+        queueImpulseShape();
 }
 
-void FxChain::loadImpulseShape()
+void FxChain::queueImpulseShape()
 {
     // VERIFIED (RH6 to RH12): the part from floor (start N) to floor (end N) of the file (N = its samples), at full
     // level from there on. The file is played sample by sample at the host rate, without rate conversion.
@@ -249,10 +256,43 @@ void FxChain::loadImpulseShape()
         }
     }
 
-    impulseRate = sampleRate;
+    queueImpulse (std::move (part));
+}
+
+void FxChain::queueImpulse (juce::AudioBuffer<float>&& part)
+{
+    const juce::SpinLock::ScopedLockType lock (pendingImpulseLock);
+    impulseRequested.store (part.getNumSamples() > 0);
+    std::swap (pendingImpulse, part);
+    impulseUpdatePending = true;
+}
+
+void FxChain::applyPendingImpulse()
+{
+    juce::AudioBuffer<float> part;
+    {
+        // The producer can replace a pending buffer. Wait for the next block if it is publishing now.
+        const juce::SpinLock::ScopedTryLockType lock (pendingImpulseLock);
+        if (! lock.isLocked() || ! impulseUpdatePending)
+            return;
+
+        part = std::move (pendingImpulse);
+        impulseUpdatePending = false;
+    }
+
+    if (part.getNumSamples() == 0)
+    {
+        usingImpulse = false;
+        convolution.reset();
+        impulseDelay.clear();
+        impulseDelayPos = 0;
+        return;
+    }
+
     const auto stereo = part.getNumChannels() > 1 ? juce::dsp::Convolution::Stereo::yes : juce::dsp::Convolution::Stereo::no;
     convolution.loadImpulseResponse (std::move (part), sampleRate, stereo,
                                      juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+    usingImpulse = true;
 }
 
 void FxChain::updateEq (const FxSettings& s)
@@ -286,6 +326,7 @@ void FxChain::process (juce::AudioBuffer<float>& buffer, const juce::AudioBuffer
     if (buffer.getNumChannels() < 2 || numSamples <= 0)
         return;
     jassert (sends.getNumChannels() >= 4 && sends.getNumSamples() >= numSamples);
+    applyPendingImpulse();
 
     // Internal buffers have the prepared block size. Larger host blocks are split.
     for (int start = 0; start < numSamples; start += maxBlock)
@@ -400,7 +441,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
         float* dlW = delayLine.getWritePointer (2);
 
         // Room input is send B; the room runs in its own buffer.
-        if (useRoom && impulseLoaded.load())
+        if (useRoom && usingImpulse)
         {
             // VERIFIED (RH): the return starts stacker::impulseLatencySamples after the dry signal.
             const int latency = impulseDelay.getNumSamples();
