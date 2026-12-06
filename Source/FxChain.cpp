@@ -6,6 +6,8 @@ namespace ds
 {
 void FxChain::prepare (double newSampleRate, int maxBlockSize)
 {
+    // The rate and the echo history change together: ensureEchoHistory() waits until both are consistent.
+    const juce::ScopedLock historyLock (echoHistoryLock);
     {
         const juce::ScopedLock lock (impulseSourceLock);
         const bool rateChanged = ! juce::exactlyEqual (sampleRate, newSampleRate);
@@ -35,7 +37,7 @@ void FxChain::prepare (double newSampleRate, int maxBlockSize)
     // A history of another sample rate does not fit; ensureEchoHistory makes a new one when needed.
     if (echoHistoryStore != nullptr && echoHistoryStore->size != echoHistorySize())
     {
-        echoHistory.store (nullptr);
+        echoHistory.store (nullptr, std::memory_order_release);
         echoHistoryStore.reset();
     }
     delayTimeSmoothed.reset (sampleRate, 0.05);
@@ -413,6 +415,8 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
         // Echo count mode (VERIFIED, ERGEBNIS-OFFEN-46, -48, -49): N echoes, each at the full level, then silence.
         // The history only counts from the start of the mode, so older input never comes back.
         EchoHistory* history = echoHistory.load (std::memory_order_acquire);
+        if (history != nullptr && history->size != echoHistorySize())
+            history = nullptr;   // never expected (prepare drops it); a history of another rate would read past its end
         const bool countMode = useDelay && s.delayEchoes > 0;
         const int echoes = juce::jlimit (1, maxDelayEchoes, s.delayEchoes);
         delayModHubSmoothed.setTargetValue (juce::jlimit (0.0f, (float) maxDelayModSeconds, s.delayModHub));
@@ -770,6 +774,7 @@ void FxChain::processChunk (juce::AudioBuffer<float>& buffer, const float* const
 
 void FxChain::ensureEchoHistory()
 {
+    const juce::ScopedLock historyLock (echoHistoryLock);
     if (echoHistory.load (std::memory_order_acquire) != nullptr)
         return;
     auto h = std::make_unique<EchoHistory>();
@@ -778,5 +783,11 @@ void FxChain::ensureEchoHistory()
     h->right.assign ((size_t) h->size, 0.0f);
     echoHistoryStore = std::move (h);
     echoHistory.store (echoHistoryStore.get(), std::memory_order_release);
+}
+
+int FxChain::echoHistorySamples() const
+{
+    const juce::ScopedLock historyLock (echoHistoryLock);
+    return echoHistoryStore != nullptr ? echoHistoryStore->size : 0;
 }
 } // namespace ds

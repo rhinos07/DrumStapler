@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <thread>
 #include <complex>
 #include <iostream>
 #include <thread>
@@ -6931,6 +6932,78 @@ void testStartMacro (const juce::File& outDir)
     }
 }
 
+// Issue #66: the Count history changes only together with the sample rate, and switching to Count takes it at once.
+void testCountHistoryThreads()
+{
+    // Stress: prepare at changing rates while another thread asks for the history again and again.
+    ds::FxChain chain;
+    chain.prepare (48000.0, 512);
+    chain.ensureEchoHistory();
+    std::atomic<bool> stop { false };
+    std::thread asker ([&chain, &stop]
+    {
+        while (! stop.load())
+            chain.ensureEchoHistory();
+    });
+    const double rates[] = { 44100.0, 96000.0, 48000.0, 96000.0, 44100.0, 96000.0 };
+    for (const double rate : rates)
+        chain.prepare (rate, 512);
+    stop = true;
+    asker.join();
+    chain.ensureEchoHistory();
+    ds::FxChain fresh;
+    fresh.prepare (96000.0, 512);
+    fresh.ensureEchoHistory();
+
+    // The history still works at the final rate: 3 echoes of an impulse, 960 samples apart (10 ms at 96 kHz).
+    ds::FxSettings s;
+    s.delaySeconds = 0.01;
+    s.delayEchoes = 3;
+    s.delayMix = 1.0f;
+    s.delayTone = 20000.0f;
+    s.delayWidth = 0.0f;
+    s.duck = 0.0f;
+    juce::AudioBuffer<float> lead (2, 9600);
+    lead.clear();
+    processWithSends (chain, lead, lead.getNumSamples(), s);
+    juce::AudioBuffer<float> b (2, 4000);
+    b.clear();
+    b.setSample (0, 0, 1.0f);
+    b.setSample (1, 0, 1.0f);
+    processWithSends (chain, b, b.getNumSamples(), s);
+    const bool echoes = std::abs (b.getSample (0, 960) - 1.0f) < 1.0e-5f && std::abs (b.getSample (0, 2880) - 1.0f) < 1.0e-5f
+                        && std::abs (b.getSample (0, 3840)) < 1.0e-7f;
+    check (chain.echoHistorySamples() == fresh.echoHistorySamples() && chain.echoHistorySamples() > 0 && echoes,
+           "delay count history: consistent with the rate after preparing at 44.1/48/96 kHz while another thread asks for it ("
+               + juce::String (chain.echoHistorySamples()) + " / " + juce::String (fresh.echoHistorySamples()) + " samples, echo 1: "
+               + juce::String (b.getSample (0, 960), 4) + ")");
+
+    // Switching to Count on the message thread takes the memory at once (before: up to two seconds of the timer).
+    auto toCount = [] (DrumStaplerProcessor& proc)
+    {
+        auto* mode = proc.apvts.getParameter (ids::pDelayMode);
+        mode->setValueNotifyingHost (mode->convertTo0to1 (1.0f));
+    };
+    DrumStaplerProcessor p;
+    p.prepareToPlay (48000.0, 512);
+    const int before = p.getTestEchoHistorySize();
+    toCount (p);
+    const int after = p.getTestEchoHistorySize();
+    check (before == 0 && after > 0, "delay count history: switching to Count on the message thread takes the memory at once ("
+                                         + juce::String (before) + " -> " + juce::String (after) + " samples)");
+
+    // From another thread (host automation, audio) it goes through the message thread, the caller does not allocate.
+    DrumStaplerProcessor q;
+    q.prepareToPlay (48000.0, 512);
+    std::thread automation ([&q, &toCount] { toCount (q); });
+    automation.join();
+    const int pending = q.getTestEchoHistorySize();
+    q.runTestPendingUpdates();
+    const int done = q.getTestEchoHistorySize();
+    check (pending == 0 && done > 0, "delay count history: switching from another thread defers the memory to the message thread ("
+                                         + juce::String (pending) + " -> " + juce::String (done) + " samples)");
+}
+
 void testDelayEchoCount (const juce::File& outDir)
 {
     auto run = [] (const ds::FxSettings& settings, bool withHistory, int length)
@@ -9673,6 +9746,7 @@ int main (int argc, char* argv[])
     testFlanger (outDir);
     testModShift (outDir);
     testDelayEchoCount (outDir);
+    testCountHistoryThreads();
     testDigitize (outDir);
     testStartMacro (outDir);
     testSynthWave (outDir);
