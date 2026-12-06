@@ -99,7 +99,14 @@ public:
     bool loadPresetFile (const juce::File& file);
     static juce::StringArray getFactoryPresetNames();
     bool loadFactoryPreset (const juce::String& name);
-    juce::String getPresetName() const { return presetName; }
+    struct PresetSelection
+    {
+        juce::String name { "Default" };
+        juce::String filePath;
+        bool factory = false;
+    };
+    PresetSelection getPresetSelection() const;
+    juce::String getPresetName() const { return getPresetSelection().name; }
 
     // Sample Magic Stacker presets (.sk). The import is an approximation; 'notes' lists what was
     // not converted. loadPresetFile() calls this for files with the extension .sk.
@@ -229,7 +236,9 @@ private:
     bool scopeRestart = false;
 
     ds::EditorViewState editorViewState;
-    juce::String presetName { "Default" };
+    mutable juce::CriticalSection presetSelectionLock;
+    PresetSelection presetSelection;
+    void setPresetSelection (PresetSelection);
     juce::CriticalSection importNotesLock;
     std::vector<ds::ImportNote> lastImportNotes;
     bool importStatus = false;          // true after a Stacker import

@@ -830,7 +830,7 @@ bool DrumStaplerProcessor::importStackerPreset (const juce::File& file, std::vec
     addNotesForUnreadSettings (sk, notes);
 
     setEnvelopes (envs);
-    presetName = file.getFileNameWithoutExtension();
+    setPresetSelection ({ file.getFileNameWithoutExtension(), file.getFullPathName() });
     updateEchoHistory();
     sendChangeMessage();
     return true;

@@ -13,6 +13,8 @@ namespace
     const juce::Identifier impulseProp ("impulse");
     const juce::Identifier libraryProp ("library");
     const juce::Identifier presetProp ("preset");
+    const juce::Identifier presetFileProp ("presetFile");
+    const juce::Identifier factoryPresetProp ("factoryPreset");
     const juce::String factorySamplePrefix ("factory:");
     const juce::Identifier envelopesTag ("Envelopes");
     const juce::Identifier envOnProp ("on");
@@ -968,7 +970,12 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     }
     files.setProperty (impulseProp, getImpulseFile().getFullPathName(), nullptr);
     files.setProperty (libraryProp, libraryFolder.getFullPathName(), nullptr);
-    files.setProperty (presetProp, presetName, nullptr);
+    const auto selection = getPresetSelection();
+    files.setProperty (presetProp, selection.name, nullptr);
+    if (selection.filePath.isNotEmpty())
+        files.setProperty (presetFileProp, selection.filePath, nullptr);
+    if (selection.factory)
+        files.setProperty (factoryPresetProp, true, nullptr);
     state.appendChild (files, nullptr);
 
     state.removeChild (state.getChildWithName (envelopesTag), nullptr);
@@ -1021,13 +1028,12 @@ void DrumStaplerProcessor::getStateInformation (juce::MemoryBlock& destData)
 
 void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    // A project or a DrumStapler preset has no import notes (they are not saved).
-    clearImportStatus();
-    sendChangeMessage();
-
     auto xml = getXmlFromBinary (data, sizeInBytes);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
         return;
+
+    // A project or a DrumStapler preset has no saved import notes.
+    clearImportStatus();
 
     auto state = juce::ValueTree::fromXml (*xml);
     const auto files = state.getChildWithName (filesTag);
@@ -1087,7 +1093,9 @@ void DrumStaplerProcessor::setStateInformation (const void* data, int sizeInByte
     if (lib.isNotEmpty() && ! libraryFolder.isDirectory())
         libraryFolder = juce::File (lib);
 
-    presetName = files.getProperty (presetProp, "Default").toString();
+    setPresetSelection ({ files.getProperty (presetProp, "Default").toString(),
+                          files.getProperty (presetFileProp).toString(),
+                          (bool) files.getProperty (factoryPresetProp, false) });
 
     for (int i = 0; i < numSampleLayers; ++i)
     {
@@ -1110,13 +1118,17 @@ bool DrumStaplerProcessor::savePresetFile (const juce::File& file)
     if (xml == nullptr)
         return false;
 
-    // Store the preset name inside the file.
+    // A portable preset has a name, but no browser source or preset file path.
     if (auto* files = xml->getChildByName (filesTag))
+    {
         files->setAttribute (presetProp, file.getFileNameWithoutExtension());
+        files->removeAttribute (presetFileProp);
+        files->removeAttribute (factoryPresetProp);
+    }
     if (! xml->writeTo (file))
         return false;
 
-    presetName = file.getFileNameWithoutExtension();
+    setPresetSelection ({ file.getFileNameWithoutExtension(), file.getFullPathName() });
     sendChangeMessage();
     return true;
 }
@@ -1159,15 +1171,16 @@ void DrumStaplerProcessor::clearImportStatus()
 
 bool DrumStaplerProcessor::loadPresetFile (const juce::File& file)
 {
-    clearImportStatus();
     auto importStacker = [this, &file]
     {
         std::vector<ds::ImportNote> notes;
-        const bool ok = importStackerPreset (file, notes);
+        if (! importStackerPreset (file, notes))
+            return false;
+
         const juce::ScopedLock sl (importNotesLock);
-        lastImportNotes = notes;
-        importStatus = ok;
-        return ok;
+        lastImportNotes = std::move (notes);
+        importStatus = true;
+        return true;
     };
     if (file.hasFileExtension ("sk"))
         return importStacker();
@@ -1180,12 +1193,32 @@ bool DrumStaplerProcessor::loadPresetFile (const juce::File& file)
     if (xml->hasTagName ("Stacker"))
         return importStacker();
 
+    if (! xml->hasTagName (apvts.state.getType()))
+        return false;
+
+    auto* files = xml->getChildByName (filesTag);
+    if (files == nullptr)
+        files = xml->createNewChildElement (filesTag);
+    files->setAttribute (presetProp, file.getFileNameWithoutExtension());
+    files->setAttribute (presetFileProp, file.getFullPathName());
+    files->removeAttribute (factoryPresetProp);
+
     juce::MemoryBlock block;
     copyXmlToBinary (*xml, block);
     setStateInformation (block.getData(), (int) block.getSize());
-    presetName = file.getFileNameWithoutExtension();
-    sendChangeMessage();
     return true;
+}
+
+DrumStaplerProcessor::PresetSelection DrumStaplerProcessor::getPresetSelection() const
+{
+    const juce::ScopedLock lock (presetSelectionLock);
+    return presetSelection;
+}
+
+void DrumStaplerProcessor::setPresetSelection (PresetSelection selection)
+{
+    const juce::ScopedLock lock (presetSelectionLock);
+    presetSelection = std::move (selection);
 }
 
 juce::StringArray DrumStaplerProcessor::getFactoryPresetNames()
@@ -1203,8 +1236,10 @@ bool DrumStaplerProcessor::loadFactoryPreset (const juce::String& name)
         if (preset->getChildByName (filesTag)->getStringAttribute (presetProp) != name)
             continue;
 
+        juce::XmlElement xml (*preset);
+        xml.getChildByName (filesTag)->setAttribute (factoryPresetProp, true);
         juce::MemoryBlock state;
-        copyXmlToBinary (*preset, state);
+        copyXmlToBinary (xml, state);
         setStateInformation (state.getData(), (int) state.getSize());
         return true;
     }
