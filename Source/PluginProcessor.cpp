@@ -797,10 +797,13 @@ FxSettings DrumStaplerProcessor::readFxSettings() const
         }
         else
         {
-            // The import puts the feedback of the first echo into the mix, so the mix follows the new feedback.
+            // Imported mixes include the original feedback. Keep that proportional correction at ordinary
+            // feedback levels, and fade it out near zero where Mix can be set independently of Feedback.
+            constexpr float fullTrackingFeedback = 0.25f;
             const float g = stacker::modulatedDelayFeedback (stacker::delayLengthFromFeedback (s.delayFeedback), lengthSum);
-            if (s.delayFeedback > 1.0e-6f)
-                s.delayMix *= g / s.delayFeedback;
+            const float reference = juce::jmax (s.delayFeedback, fullTrackingFeedback);
+            const float tracking = s.delayFeedback / reference;
+            s.delayMix = juce::jlimit (0.0f, 1.0f, s.delayMix * (1.0f + tracking * (g - s.delayFeedback) / reference));
             s.delayFeedback = g;
         }
     }

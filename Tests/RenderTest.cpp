@@ -4786,16 +4786,16 @@ void testDelay (const juce::File& outDir)
 
     // Echo spacing of the master delay: an impulse, the first echo after the set time (read with a 4-point
     // Catmull-Rom interpolation, so it is spread over 4 samples around 5721.6); time 0 gives no echo.
-    auto firstEcho = [] (double seconds)
+    auto firstEcho = [] (double seconds, float feedback = 0.5f, float mix = 0.5f)
     {
         const double sr = 48000.0;
         ds::FxChain chain;
         chain.prepare (sr, 512);
         ds::FxSettings settings;
         settings.delaySeconds = seconds;
-        settings.delayFeedback = 0.5f;
+        settings.delayFeedback = feedback;
         settings.delayTone = 20000.0f;
-        settings.delayMix = 0.5f;
+        settings.delayMix = mix;
         settings.duck = 0.0f;
         juce::AudioBuffer<float> buffer (2, 512);
         double sum = 0.0, moment = 0.0;
@@ -4815,6 +4815,50 @@ void testDelay (const juce::File& outDir)
     const auto [none, noneLevel] = firstEcho (0.0);
     check (std::abs (at - 0.11920 * 48000.0) < 0.01 && std::abs (level - 0.5) < 1.0e-4 && none < 0.0 && noneLevel == 0.0,
            "delay: the first echo comes after " + juce::String (at, 3) + " samples (119.2 ms) with the mix level, without loss; time 0 gives no echo");
+
+    auto enableLengthMacro = [] (DrumStaplerProcessor& p)
+    {
+        ModSlots slots;
+        slots.add ({ 0, ds::delayModChannel, ModTarget::delayLength, 0.25f, false });
+        p.setModSlots (slots);
+        setParam (p, macroId (0), 1.0f);
+    };
+    auto renderMacroEcho = [&] (const DrumStaplerProcessor& p)
+    {
+        const auto settings = p.readFxSettings();
+        return firstEcho (settings.delaySeconds, settings.delayFeedback, settings.delayMix).second;
+    };
+
+    DrumStaplerProcessor native;
+    setParam (native, ids::pDelaySyncOn, 0.0f);
+    setParam (native, ids::pDelayFree, 119.2f);
+    setParam (native, ids::pDelayMix, 0.4f);
+    enableLengthMacro (native);
+    setParam (native, ids::pDelayFb, 0.0f);
+    const double zeroFeedbackEcho = renderMacroEcho (native);
+    bool lowFeedbackOk = std::abs (zeroFeedbackEcho - 0.4) < 1.0e-4;
+    for (const float feedback : { 0.000001f, 0.000002f, 0.001f })
+    {
+        setParam (native, ids::pDelayFb, feedback);
+        lowFeedbackOk = lowFeedbackOk && std::abs (renderMacroEcho (native) - zeroFeedbackEcho) < 0.005;
+    }
+    setParam (native, ids::pDelayFb, 0.25f);
+    setParam (native, ids::pDelayMix, 1.0f);
+    const double fullMixEcho = renderMacroEcho (native);
+    check (lowFeedbackOk && std::abs (fullMixEcho - 1.0) < 1.0e-4,
+           "delay length macro: first echo stays continuous near zero feedback and within the mix range");
+
+    auto macroImport = import ("feedback macro", send + "DelaySync=\"0\" DelayTime=\"0.5\" DelayLength=\"0.5\"");
+    bool importMacroOk = false;
+    if (macroImport != nullptr)
+    {
+        const double baseEcho = renderMacroEcho (*macroImport);
+        enableLengthMacro (*macroImport);
+        const double expected = std::pow (0.999 * 0.5 + 0.25, 0.42);
+        importMacroOk = std::abs (baseEcho - sc::delayFeedback (0.5f)) < 1.0e-4
+                        && std::abs (renderMacroEcho (*macroImport) - expected) < 1.0e-4;
+    }
+    check (importMacroOk, "delay length macro: a legacy import keeps its calibrated first echo level");
 
     // Width (FB0, VW1 to VW3): echo k is L = M (1 - w c), R = M (1 + w c), c = +1, -1, +1 ...; the first echo is
     // louder on the right. Width 0 leaves both sides equal.
