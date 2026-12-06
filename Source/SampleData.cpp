@@ -1,4 +1,7 @@
 #include "SampleData.h"
+#include "BinaryData.h"
+#include <algorithm>
+#include <iterator>
 
 namespace ds
 {
@@ -8,17 +11,14 @@ bool isSupportedAudioFile (const juce::File& file)
         && file.hasFileExtension ("wav;aif;aiff;flac;ogg");
 }
 
-SampleDataPtr loadSampleFile (juce::AudioFormatManager& formats, const juce::File& file, double maxSeconds)
+namespace
 {
-    if (! isSupportedAudioFile (file))
-        return nullptr;
-
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+std::shared_ptr<SampleData> readSample (std::unique_ptr<juce::AudioFormatReader> reader, double maxSeconds)
+{
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0)
         return nullptr;
 
     auto data = std::make_shared<SampleData>();
-    data->file = file;
     data->sampleRate = reader->sampleRate;
 
     const auto maxFrames = (juce::int64) (maxSeconds * reader->sampleRate);
@@ -47,6 +47,36 @@ SampleDataPtr loadSampleFile (juce::AudioFormatManager& formats, const juce::Fil
         data->peaks[(size_t) bin] = juce::jmin (1.0f, peak);
     }
 
+    return data;
+}
+}
+
+SampleDataPtr loadSampleFile (juce::AudioFormatManager& formats, const juce::File& file, double maxSeconds)
+{
+    if (! isSupportedAudioFile (file))
+        return nullptr;
+
+    auto data = readSample (std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (file)), maxSeconds);
+    if (data != nullptr)
+        data->file = file;
+    return data;
+}
+
+SampleDataPtr loadFactorySample (juce::AudioFormatManager& formats, const juce::String& id)
+{
+    static const char* const sampleIds[] { "kick_attack", "snare_body", "clap_burst", "hat_metal" };
+    if (std::none_of (std::begin (sampleIds), std::end (sampleIds), [&] (const char* entry) { return id == entry; }))
+        return nullptr;
+
+    int size = 0;
+    const auto* wav = BinaryData::getNamedResource ((id + "_wav").toRawUTF8(), size);
+    if (wav == nullptr)
+        return nullptr;
+
+    auto input = std::make_unique<juce::MemoryInputStream> (wav, (size_t) size, false);
+    auto data = readSample (std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (std::move (input))), 30.0);
+    if (data != nullptr)
+        data->factoryId = id;
     return data;
 }
 
