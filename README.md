@@ -9,6 +9,8 @@ It does not contain any Stacker code or content.
 
 More views: [docs/screenshots](docs/screenshots/README.md).
 
+Start with the [DrumStapler user guide](docs/USER-GUIDE.md) to install the plugin and build your first drum hit.
+
 ## Features
 
 The user interface follows the places of Stacker, with its own look: the mixer at the top, the selected
@@ -120,9 +122,10 @@ Compare the result with Stacker by ear and adjust it.
 
 ## Download
 
-Each push to `main` builds the plugin for Windows, macOS and Linux.
+Download the ZIP for your system from [GitHub Releases](https://github.com/rhinos07/DrumStapler/releases).
+Each push to `main` also builds the plugin for Windows, macOS and Linux.
 Open the **Actions** tab, select the latest *Build* run, and download the ZIP file for your system
-from *Artifacts*. When you push a tag such as `v1.0.0`, the ZIP files are also attached to a GitHub release.
+from *Artifacts*. Tags such as `v0.9.0-beta.1` publish a pre-release after all three builds and tests pass.
 
 ## Installation
 

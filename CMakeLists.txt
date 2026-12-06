@@ -9,7 +9,8 @@ endif()
 # Windows: link the C++ runtime statically, so no extra runtime installer is necessary.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(DrumStapler VERSION 1.0.0 LANGUAGES C CXX)
+# Hosts report the numeric version. The GitHub tag adds the beta suffix.
+project(DrumStapler VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
