@@ -92,7 +92,7 @@ SampleDataPtr loadSampleFile (juce::AudioFormatManager& formats, const juce::Fil
 
 SampleDataPtr loadFactorySample (juce::AudioFormatManager& formats, const juce::String& id)
 {
-    static const char* const sampleIds[] { "kick_attack", "snare_body", "clap_burst", "hat_metal" };
+    static const char* const sampleIds[] { "kick_attack", "snare_body", "clap_burst", "hat_metal", "rim_click", "shaker" };
     if (std::none_of (std::begin (sampleIds), std::end (sampleIds), [&] (const char* entry) { return id == entry; }))
         return nullptr;
 

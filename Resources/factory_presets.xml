@@ -24,6 +24,105 @@
     <Files preset="Deep Kick"/>
   </DrumStapler>
   <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-9"/>
+    <PARAM id="S_fstart" value="110"/>
+    <PARAM id="S_fend" value="44"/>
+    <PARAM id="S_pdecay" value="70"/>
+    <PARAM id="S_decay" value="1400"/>
+    <PARAM id="S_click" value="0.04"/>
+    <PARAM id="S_drive" value="0.3"/>
+    <PARAM id="S_vel" value="0.5"/>
+    <PARAM id="S_clon" value="1"/>
+    <PARAM id="S_cldrive" value="0.25"/>
+    <PARAM id="M_keytrack" value="1"/>
+    <PARAM id="M_root" value="36"/>
+    <PARAM id="MAC_1" value="0"/>
+    <Macros name1="Dirt">
+      <Slot macro="0" channel="3" target="synthDrive" amount="0.6" bipolar="0"/>
+      <Slot macro="0" channel="3" target="clipDrive" amount="0.5" bipolar="0"/>
+    </Macros>
+    <Files preset="808 Boom"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-15"/>
+    <PARAM id="S_fstart" value="240"/>
+    <PARAM id="S_fend" value="52"/>
+    <PARAM id="S_pdecay" value="18"/>
+    <PARAM id="S_decay" value="320"/>
+    <PARAM id="S_click" value="0.25"/>
+    <PARAM id="S_drive" value="0.5"/>
+    <PARAM id="S_wavepos" value="0.62"/>
+    <PARAM id="S_clon" value="1"/>
+    <PARAM id="S_cldrive" value="0.55"/>
+    <PARAM id="S_clmodel" value="1"/>
+    <PARAM id="S_clfmode" value="1"/>
+    <PARAM id="S_clf" value="6000"/>
+    <PARAM id="L1_gain" value="-10"/>
+    <PARAM id="FX_cthr" value="-18"/>
+    <PARAM id="FX_cratio" value="4"/>
+    <PARAM id="FX_catk" value="5"/>
+    <PARAM id="FX_crel" value="80"/>
+    <PARAM id="FX_cmakeup" value="2"/>
+    <PARAM id="FX_drive" value="0.15"/>
+    <Files preset="Hard Kick" layer1="factory:kick_attack"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-7"/>
+    <PARAM id="S_fstart" value="150"/>
+    <PARAM id="S_fend" value="48"/>
+    <PARAM id="S_pdecay" value="30"/>
+    <PARAM id="S_decay" value="260"/>
+    <PARAM id="S_click" value="0.1"/>
+    <PARAM id="S_drive" value="0.1"/>
+    <PARAM id="S_dgon" value="1"/>
+    <PARAM id="S_dgbits" value="0.55"/>
+    <PARAM id="S_dgrate" value="0.35"/>
+    <PARAM id="S_dgnoise" value="0.05"/>
+    <PARAM id="S_dgmix" value="0.8"/>
+    <PARAM id="L1_gain" value="-12"/>
+    <PARAM id="L1_dgon" value="1"/>
+    <PARAM id="L1_dgbits" value="0.55"/>
+    <PARAM id="L1_dgrate" value="0.35"/>
+    <PARAM id="MAC_1" value="0"/>
+    <Macros name1="Crush">
+      <Slot macro="0" channel="3" target="digitizeBits" amount="0.5" bipolar="0"/>
+      <Slot macro="0" channel="3" target="digitizeRate" amount="0.4" bipolar="0"/>
+    </Macros>
+    <Files preset="Lo-Fi Kick" layer1="factory:kick_attack"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-4"/>
+    <PARAM id="S_fstart" value="180"/>
+    <PARAM id="S_fend" value="50"/>
+    <PARAM id="S_pdecay" value="26"/>
+    <PARAM id="S_decay" value="300"/>
+    <PARAM id="S_click" value="0.08"/>
+    <PARAM id="S_drive" value="0.15"/>
+    <PARAM id="S_clon" value="1"/>
+    <PARAM id="S_cldrive" value="0"/>
+    <PARAM id="S_fon" value="1"/>
+    <PARAM id="S_lp" value="20000"/>
+    <PARAM id="S_eqon" value="1"/>
+    <PARAM id="S_eq2f" value="3500"/>
+    <PARAM id="MAC_1" value="0.5"/>
+    <PARAM id="MAC_2" value="0"/>
+    <PARAM id="MAC_3" value="0"/>
+    <PARAM id="MAC_4" value="0"/>
+    <Macros name1="Pitch" name2="Click" name3="Drive" name4="Tone">
+      <Slot macro="0" channel="3" target="tune" amount="0.125" bipolar="1"/>
+      <Slot macro="1" channel="3" target="synthClick" amount="0.9" bipolar="0"/>
+      <Slot macro="1" channel="3" target="eq2Gain" amount="0.4" bipolar="0"/>
+      <Slot macro="2" channel="3" target="synthDrive" amount="0.7" bipolar="0"/>
+      <Slot macro="2" channel="3" target="clipDrive" amount="0.6" bipolar="0"/>
+      <Slot macro="3" channel="3" target="highCut" amount="-0.8" bipolar="0"/>
+    </Macros>
+    <Files preset="Kick Designer"/>
+  </DrumStapler>
+  <DrumStapler>
     <PARAM id="L1_gain" value="-5"/>
     <PARAM id="S_on" value="1"/>
     <PARAM id="S_gain" value="-5"/>
@@ -36,6 +135,96 @@
     <PARAM id="S_ntone" value="3800"/>
     <PARAM id="S_nwidth" value="0.24"/>
     <Files preset="Layered Snare" layer1="factory:snare_body"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-6"/>
+    <PARAM id="S_osc" value="0.35"/>
+    <PARAM id="S_fstart" value="230"/>
+    <PARAM id="S_fend" value="180"/>
+    <PARAM id="S_pdecay" value="20"/>
+    <PARAM id="S_decay" value="90"/>
+    <PARAM id="S_noise" value="1"/>
+    <PARAM id="S_ndecay" value="220"/>
+    <PARAM id="S_nmode" value="2"/>
+    <PARAM id="S_ntone" value="5200"/>
+    <PARAM id="S_nres" value="0.3"/>
+    <PARAM id="S_ncolour" value="0.4"/>
+    <PARAM id="S_nwidth" value="0.5"/>
+    <PARAM id="S_click" value="0.1"/>
+    <PARAM id="FX_high" value="3"/>
+    <Files preset="Noise Snare"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-5"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_gain" value="-8"/>
+    <PARAM id="S_noise" value="0.8"/>
+    <PARAM id="S_ndecay" value="180"/>
+    <PARAM id="S_nmode" value="3"/>
+    <PARAM id="S_ntone" value="2500"/>
+    <PARAM id="P_rmix" value="0.35"/>
+    <PARAM id="P_rsize" value="0.85"/>
+    <PARAM id="P_rdamp" value="0.35"/>
+    <PARAM id="RM_fon" value="1"/>
+    <PARAM id="RM_hp" value="300"/>
+    <Files preset="Arena Snare" layer1="factory:snare_body"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-5"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_gain" value="-8"/>
+    <PARAM id="S_noise" value="0.6"/>
+    <PARAM id="S_ndecay" value="120"/>
+    <PARAM id="S_nmode" value="2"/>
+    <PARAM id="S_ntone" value="3000"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="14"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.55"/>
+    <PARAM id="P_dtone" value="2200"/>
+    <PARAM id="P_dmix" value="0.5"/>
+    <PARAM id="P_dwidth" value="0.4"/>
+    <PARAM id="P_dmoddepth" value="0.15"/>
+    <PARAM id="P_rmix" value="0.15"/>
+    <PARAM id="P_rsize" value="0.6"/>
+    <PARAM id="DL_fon" value="1"/>
+    <PARAM id="DL_hp" value="400"/>
+    <Files preset="Dub Snare" layer1="factory:snare_body"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_gain" value="-8"/>
+    <PARAM id="S_noise" value="0.7"/>
+    <PARAM id="S_ndecay" value="90"/>
+    <PARAM id="S_nmode" value="2"/>
+    <PARAM id="S_ntone" value="4200"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="7"/>
+    <PARAM id="P_dmode" value="1"/>
+    <PARAM id="P_dechoes" value="7"/>
+    <PARAM id="P_dshape" value="0.75"/>
+    <PARAM id="P_dmix" value="0.8"/>
+    <PARAM id="P_dtone" value="9000"/>
+    <Files preset="Snare Roll" layer1="factory:snare_body"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-4"/>
+    <PARAM id="L2_gain" value="-16"/>
+    <PARAM id="L2_tune" value="7"/>
+    <PARAM id="L2_hold" value="0"/>
+    <PARAM id="L2_decay" value="60"/>
+    <PARAM id="P_rmix" value="0.12"/>
+    <PARAM id="P_rsize" value="0.25"/>
+    <PARAM id="P_rdamp" value="0.6"/>
+    <Files preset="Rim Shot" layer1="factory:rim_click" layer2="factory:snare_body"/>
   </DrumStapler>
   <DrumStapler>
     <PARAM id="L1_gain" value="-11"/>
@@ -58,11 +247,102 @@
     <Files preset="Clap" layer1="factory:clap_burst" layer2="factory:clap_burst" layer3="factory:clap_burst"/>
   </DrumStapler>
   <DrumStapler>
+    <PARAM id="L1_gain" value="-10"/>
+    <PARAM id="L1_pan" value="-0.8"/>
+    <PARAM id="L2_gain" value="-10"/>
+    <PARAM id="L2_pan" value="0.8"/>
+    <PARAM id="L2_offset" value="9"/>
+    <PARAM id="L3_gain" value="-9"/>
+    <PARAM id="L3_offset" value="21"/>
+    <PARAM id="L3_tune" value="-2"/>
+    <PARAM id="SC_time" value="6"/>
+    <PARAM id="SC_spread" value="0.6"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_noise" value="0.5"/>
+    <PARAM id="S_ndecay" value="130"/>
+    <PARAM id="S_nmode" value="2"/>
+    <PARAM id="S_ntone" value="1800"/>
+    <PARAM id="S_nwidth" value="1"/>
+    <PARAM id="S_gain" value="-14"/>
+    <PARAM id="S_offset" value="22"/>
+    <PARAM id="P_rmix" value="0.22"/>
+    <PARAM id="P_rsize" value="0.7"/>
+    <Files preset="Wide Clap" layer1="factory:clap_burst" layer2="factory:clap_burst" layer3="factory:clap_burst"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="L1_tune" value="9"/>
+    <PARAM id="L1_hold" value="0"/>
+    <PARAM id="L1_decay" value="35"/>
+    <PARAM id="L1_fon" value="1"/>
+    <PARAM id="L1_hp" value="1500"/>
+    <PARAM id="L2_gain" value="-16"/>
+    <PARAM id="L2_tune" value="12"/>
+    <PARAM id="P_rmix" value="0.1"/>
+    <PARAM id="P_rsize" value="0.2"/>
+    <Files preset="Snap" layer1="factory:clap_burst" layer2="factory:rim_click"/>
+  </DrumStapler>
+  <DrumStapler>
     <PARAM id="L1_gain" value="-6"/>
     <PARAM id="L1_fon" value="1"/>
     <PARAM id="L1_hp" value="4900"/>
     <PARAM id="L1_lp" value="13900"/>
     <Files preset="Closed Hat" layer1="factory:hat_metal"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-10"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_noise" value="0.9"/>
+    <PARAM id="S_ndecay" value="420"/>
+    <PARAM id="S_nmode" value="3"/>
+    <PARAM id="S_ntone" value="7500"/>
+    <PARAM id="S_ncolour" value="0.6"/>
+    <PARAM id="S_gain" value="-10"/>
+    <Files preset="Open Hat" layer1="factory:hat_metal"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-10"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_noise" value="0.9"/>
+    <PARAM id="S_ndecay" value="700"/>
+    <PARAM id="S_nmode" value="3"/>
+    <PARAM id="S_ntone" value="6500"/>
+    <PARAM id="S_gain" value="-10"/>
+    <PARAM id="S_flon" value="1"/>
+    <PARAM id="S_flmode" value="1"/>
+    <PARAM id="S_fldelay" value="2"/>
+    <PARAM id="S_fldepth" value="0.25"/>
+    <PARAM id="S_flsync" value="1"/>
+    <PARAM id="S_flnote" value="5"/>
+    <PARAM id="S_flfb" value="0.6"/>
+    <PARAM id="S_flmix" value="0.6"/>
+    <PARAM id="L1_flon" value="1"/>
+    <PARAM id="L1_flmode" value="1"/>
+    <PARAM id="L1_fldelay" value="2"/>
+    <PARAM id="L1_fldepth" value="0.25"/>
+    <PARAM id="L1_flsync" value="1"/>
+    <PARAM id="L1_flnote" value="5"/>
+    <PARAM id="L1_flfb" value="0.6"/>
+    <PARAM id="L1_flmix" value="0.6"/>
+    <Files preset="Jet Hat" layer1="factory:hat_metal"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-4"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="10"/>
+    <PARAM id="P_dmode" value="1"/>
+    <PARAM id="P_dechoes" value="3"/>
+    <PARAM id="P_dshape" value="0.25"/>
+    <PARAM id="P_dmix" value="0.7"/>
+    <PARAM id="P_dwidth" value="0.5"/>
+    <PARAM id="P_dtone" value="8000"/>
+    <Files preset="Shaker Groove" layer1="factory:shaker"/>
   </DrumStapler>
   <DrumStapler>
     <PARAM id="S_on" value="1"/>
@@ -80,5 +360,224 @@
       <Slot macro="0" channel="3" target="highCut" amount="-0.95" bipolar="0"/>
     </Macros>
     <Files preset="Perc Hit"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-6"/>
+    <PARAM id="S_fstart" value="220"/>
+    <PARAM id="S_fend" value="120"/>
+    <PARAM id="S_pdecay" value="70"/>
+    <PARAM id="S_decay" value="450"/>
+    <PARAM id="S_click" value="0.05"/>
+    <PARAM id="S_drive" value="0.1"/>
+    <PARAM id="S_noise" value="0.12"/>
+    <PARAM id="S_ndecay" value="60"/>
+    <PARAM id="S_nmode" value="2"/>
+    <PARAM id="S_ntone" value="1500"/>
+    <PARAM id="M_keytrack" value="1"/>
+    <PARAM id="M_root" value="48"/>
+    <PARAM id="P_rmix" value="0.12"/>
+    <PARAM id="P_rsize" value="0.5"/>
+    <Files preset="Tom"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="L1_tune" value="-12"/>
+    <PARAM id="L1_mson" value="1"/>
+    <PARAM id="L1_msmode" value="0"/>
+    <PARAM id="L1_msfreq" value="820"/>
+    <PARAM id="L1_msmix" value="0.8"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-16"/>
+    <PARAM id="S_wavepos" value="0.95"/>
+    <PARAM id="S_fstart" value="410"/>
+    <PARAM id="S_fend" value="400"/>
+    <PARAM id="S_pdecay" value="5"/>
+    <PARAM id="S_decay" value="220"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_mson" value="1"/>
+    <PARAM id="S_msfreq" value="1130"/>
+    <PARAM id="S_msmix" value="0.6"/>
+    <Files preset="Metal Perc" layer1="factory:hat_metal"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-8"/>
+    <PARAM id="S_wavepos" value="0.62"/>
+    <PARAM id="S_fstart" value="335"/>
+    <PARAM id="S_fend" value="335"/>
+    <PARAM id="S_pdecay" value="1"/>
+    <PARAM id="S_tune" value="12"/>
+    <PARAM id="S_decay" value="260"/>
+    <PARAM id="S_click" value="0.05"/>
+    <PARAM id="S_drive" value="0.2"/>
+    <PARAM id="S_mson" value="1"/>
+    <PARAM id="S_msmode" value="0"/>
+    <PARAM id="S_mssrc" value="0"/>
+    <PARAM id="S_msfreq" value="130"/>
+    <PARAM id="S_msmix" value="1"/>
+    <PARAM id="S_fon" value="1"/>
+    <PARAM id="S_hp" value="400"/>
+    <PARAM id="S_lp" value="6000"/>
+    <Files preset="Cowbell"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-9"/>
+    <PARAM id="S_fstart" value="2000"/>
+    <PARAM id="S_fend" value="45"/>
+    <PARAM id="S_pdecay" value="25"/>
+    <PARAM id="S_decay" value="180"/>
+    <PARAM id="S_wavepos" value="0.8"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_drive" value="0.2"/>
+    <PARAM id="S_flon" value="1"/>
+    <PARAM id="S_fldelay" value="1"/>
+    <PARAM id="S_fldepth" value="0.1"/>
+    <PARAM id="S_flfb" value="0.7"/>
+    <PARAM id="S_flmix" value="0.5"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="10"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.3"/>
+    <PARAM id="P_dmix" value="0.25"/>
+    <PARAM id="P_dwidth" value="1"/>
+    <Files preset="Zap"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-3"/>
+    <PARAM id="L1_reverse" value="1"/>
+    <PARAM id="L1_tune" value="-12"/>
+    <PARAM id="L2_gain" value="-10"/>
+    <PARAM id="L2_reverse" value="1"/>
+    <PARAM id="L2_tune" value="-12"/>
+    <PARAM id="P_rmix" value="0.3"/>
+    <PARAM id="P_rsize" value="0.75"/>
+    <PARAM id="P_rdamp" value="0.45"/>
+    <Files preset="Reverse Swell" layer1="factory:snare_body" layer2="factory:clap_burst"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-12"/>
+    <PARAM id="S_fstart" value="900"/>
+    <PARAM id="S_fend" value="480"/>
+    <PARAM id="S_pdecay" value="10"/>
+    <PARAM id="S_decay" value="90"/>
+    <PARAM id="S_click" value="0.05"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="11"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.45"/>
+    <PARAM id="P_dwidth" value="1"/>
+    <PARAM id="P_dmix" value="0.45"/>
+    <PARAM id="P_dtone" value="5000"/>
+    <PARAM id="P_dmoddepth" value="0.1"/>
+    <Files preset="Ping Pong Perc" layer1="factory:rim_click"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_gain" value="-9"/>
+    <PARAM id="S_noise" value="0.6"/>
+    <PARAM id="S_ndecay" value="110"/>
+    <PARAM id="S_nmode" value="2"/>
+    <PARAM id="S_ntone" value="2800"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="17"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.8"/>
+    <PARAM id="P_dtone" value="1600"/>
+    <PARAM id="P_dmix" value="0.95"/>
+    <PARAM id="P_dwidth" value="0.6"/>
+    <PARAM id="P_dmoddepth" value="0.35"/>
+    <PARAM id="P_dmodrate" value="0.2"/>
+    <PARAM id="DL_fon" value="1"/>
+    <PARAM id="DL_hp" value="500"/>
+    <PARAM id="DL_lp" value="3500"/>
+    <PARAM id="P_rmix" value="0.15"/>
+    <PARAM id="P_rsize" value="0.7"/>
+    <PARAM id="P_rdamp" value="0.4"/>
+    <Files preset="Dub Echo Snare" layer1="factory:snare_body"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-9"/>
+    <PARAM id="L2_gain" value="-11"/>
+    <PARAM id="L2_offset" value="11"/>
+    <PARAM id="L2_pan" value="0.5"/>
+    <PARAM id="L1_pan" value="-0.3"/>
+    <PARAM id="P_rmix" value="0.6"/>
+    <PARAM id="P_rsize" value="1"/>
+    <PARAM id="P_rdamp" value="0.1"/>
+    <PARAM id="RM_fon" value="1"/>
+    <PARAM id="RM_hp" value="450"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="14"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.65"/>
+    <PARAM id="P_dtone" value="3000"/>
+    <PARAM id="P_dmix" value="0.35"/>
+    <PARAM id="P_dwidth" value="0.8"/>
+    <Files preset="Endless Clap" layer1="factory:clap_burst" layer2="factory:clap_burst"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="P_dsyncon" value="0"/>
+    <PARAM id="P_dfree" value="8"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.85"/>
+    <PARAM id="P_dtone" value="4000"/>
+    <PARAM id="P_dmix" value="0.45"/>
+    <PARAM id="P_rmix" value="0.4"/>
+    <PARAM id="P_rsize" value="0.9"/>
+    <PARAM id="P_rdamp" value="0.25"/>
+    <PARAM id="RM_fon" value="1"/>
+    <PARAM id="RM_hp" value="800"/>
+    <Files preset="Dub Rim" layer1="factory:rim_click"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-12"/>
+    <PARAM id="S_fstart" value="420"/>
+    <PARAM id="S_fend" value="1500"/>
+    <PARAM id="S_pdecay" value="220"/>
+    <PARAM id="S_decay" value="320"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_wavepos" value="0.3"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="14"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.75"/>
+    <PARAM id="P_dwidth" value="1"/>
+    <PARAM id="P_dmix" value="0.5"/>
+    <PARAM id="P_dtone" value="3500"/>
+    <PARAM id="P_dmoddepth" value="0.25"/>
+    <PARAM id="P_dmodrate" value="0.3"/>
+    <PARAM id="P_rmix" value="0.2"/>
+    <PARAM id="P_rsize" value="0.8"/>
+    <PARAM id="MAC_1" value="0.5"/>
+    <Macros name1="Pitch">
+      <Slot macro="0" channel="3" target="tune" amount="0.25" bipolar="1"/>
+    </Macros>
+    <Files preset="Siren Perc"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-9"/>
+    <PARAM id="S_fstart" value="200"/>
+    <PARAM id="S_fend" value="52"/>
+    <PARAM id="S_pdecay" value="22"/>
+    <PARAM id="S_decay" value="180"/>
+    <PARAM id="S_click" value="0.15"/>
+    <PARAM id="S_drive" value="0.2"/>
+    <PARAM id="P_rmix" value="0.55"/>
+    <PARAM id="P_rsize" value="0.95"/>
+    <PARAM id="P_rdamp" value="0.2"/>
+    <PARAM id="RM_fon" value="1"/>
+    <PARAM id="RM_hp" value="1200"/>
+    <Files preset="Space Kick" layer1="factory:kick_attack"/>
   </DrumStapler>
 </FactoryPresets>

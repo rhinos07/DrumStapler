@@ -88,7 +88,9 @@ juce_add_binary_data(DrumStaplerData SOURCES
     Resources/kick_attack.wav
     Resources/snare_body.wav
     Resources/clap_burst.wav
-    Resources/hat_metal.wav)
+    Resources/hat_metal.wav
+    Resources/rim_click.wav
+    Resources/shaker.wav)
 
 target_compile_definitions(DrumStapler PUBLIC
     JUCE_WEB_BROWSER=0
