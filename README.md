@@ -215,7 +215,7 @@ DrumStapler is free software: you can redistribute it and/or modify it under the
 GNU Affero General Public License as published by the Free Software Foundation, version 3
 (AGPLv3). It comes without any warranty. The full text is in [`LICENSE`](LICENSE).
 
-Factory content and your sounds: the four factory samples (`Resources/*.wav`) and the six factory presets
+Factory content and your sounds: the factory samples (`Resources/*.wav`) and the factory presets
 (`Resources/factory_presets.xml`) are dedicated to the public domain under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), see
 [`Resources/LICENSE-factory-content.md`](Resources/LICENSE-factory-content.md). The AGPLv3 covers the program, not the

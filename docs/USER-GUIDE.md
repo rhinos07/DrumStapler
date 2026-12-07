@@ -17,8 +17,28 @@ In Ableton Live 12, enable VST3 system folders in **Settings → Plug-Ins** and 
 ## Play the factory presets
 
 A new DrumStapler instance opens with **Punch Kick** loaded. Play a MIDI note or click **PLAY** to audition it.
-Open **PRESETS → DrumStapler → Factory presets** to choose **Punch Kick**, **Deep Kick**, **Layered Snare**,
-**Clap**, **Closed Hat**, or **Perc Hit**. Try turning **Shade** on Perc Hit to hear how a macro changes the sound.
+Open **PRESETS → DrumStapler → Factory presets** to choose another sound. Each preset shows one part of DrumStapler:
+
+| Group | Presets | What to listen for |
+| --- | --- | --- |
+| Kicks | **Punch Kick**, **Deep Kick** | a synth kick with and without a sample layer for the attack |
+| | **808 Boom** | a long sine kick that follows the keys (Key Track, root note C1); turn **Dirt** for drive |
+| | **Hard Kick**, **Lo-Fi Kick** | Clip Filter, Drive and Compressor; Digitize with the **Crush** macro |
+| | **Kick Designer** | four macros: **Pitch**, **Click**, **Drive** and **Tone** |
+| Snares | **Layered Snare**, **Noise Snare** | a sample body with synth noise; a snare from the synth layer alone |
+| | **Arena Snare**, **Dub Snare** | the Room return; the feedback Delay with a filtered return |
+| | **Snare Roll** | the Delay in Count mode: seven echoes that get louder |
+| | **Rim Shot** | the rim sample with a short room |
+| Claps | **Clap**, **Wide Clap**, **Snap** | three clap layers with offsets; wide panning and Scatter; a tuned-up snap |
+| Hats | **Closed Hat**, **Open Hat** | the hat sample with a filter; with a long synth noise tail |
+| | **Jet Hat** | a through-zero Flanger synced to quarter notes |
+| | **Shaker Groove** | a shaker with three Count echoes in sixteenths |
+| Percussion | **Perc Hit** | turn **Shade** to hear how a macro changes the sound |
+| | **Tom** | a synth tom that follows the keys (root note C2) |
+| | **Metal Perc**, **Cowbell** | Mod Shift as a ring modulator |
+| | **Zap** | a fast pitch sweep with Flanger and ping-pong Delay |
+| Effects | **Reverse Swell** | reversed sample layers into the Room |
+| | **Ping Pong Perc** | a rim and a synth blip bouncing between left and right |
 
 The factory samples are built into DrumStapler and are public domain (CC0), as are the factory presets: use them
 and the hits you render in your own music without restriction. Saved projects and user presets can recall those samples on another

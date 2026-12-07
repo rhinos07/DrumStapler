@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild the four original, synthesized factory WAVs beside this script."""
+"""Rebuild the original, synthesized factory WAVs beside this script."""
 
 import math
 import random
@@ -67,6 +67,23 @@ def main():
             oscillator(hz, t) for hz in (5021, 6297, 7441, 9221, 11689)
         )) * math.exp(-t / 0.019),
         0.77,
+    )
+
+    # Added later; their own seeds keep the four samples above unchanged.
+    rim_noise = band_noise(41, 1800, 9000)
+    shaker_noise = band_noise(53, 3600, 13000)
+
+    write_sample(
+        "rim_click", 0.060,
+        lambda t: 0.35 * rim_noise() * math.exp(-t / 0.0015)
+        + oscillator(1710, t) * math.exp(-t / 0.0065)
+        + 0.6 * oscillator(487, t) * math.exp(-t / 0.011),
+        0.70,
+    )
+    write_sample(
+        "shaker", 0.160,
+        lambda t: shaker_noise() * (1 - math.exp(-t / 0.012)) * math.exp(-t / 0.030),
+        0.60,
     )
 
 

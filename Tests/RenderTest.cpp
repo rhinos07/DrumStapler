@@ -314,9 +314,14 @@ juce::Component* findById (juce::Component& parent, const juce::String& id);
 
 void testFactoryPresets (const juce::File& outDir)
 {
-    const juce::StringArray expected { "Punch Kick", "Deep Kick", "Layered Snare", "Clap", "Closed Hat", "Perc Hit" };
-    const std::array<int, 6> expectedLayers { 1, 0, 1, 3, 1, 0 };
-    check (DrumStaplerProcessor::getFactoryPresetNames() == expected, "factory presets: six starter sounds in display order");
+    const juce::StringArray expected { "Punch Kick", "Deep Kick", "808 Boom", "Hard Kick", "Lo-Fi Kick", "Kick Designer",
+                                       "Layered Snare", "Noise Snare", "Arena Snare", "Dub Snare", "Snare Roll", "Rim Shot",
+                                       "Clap", "Wide Clap", "Snap",
+                                       "Closed Hat", "Open Hat", "Jet Hat", "Shaker Groove",
+                                       "Perc Hit", "Tom", "Metal Perc", "Cowbell", "Zap",
+                                       "Reverse Swell", "Ping Pong Perc" };
+    const std::array<int, 26> expectedLayers { 1, 0, 0, 1, 1, 0,  1, 0, 1, 1, 1, 2,  3, 3, 2,  1, 1, 1, 1,  0, 0, 1, 0, 0,  2, 1 };
+    check (DrumStaplerProcessor::getFactoryPresetNames() == expected, "factory presets: 26 sounds in display order");
 
     std::unique_ptr<juce::AudioProcessor> instance (createPluginFilter());
     auto& p = static_cast<DrumStaplerProcessor&> (*instance);
@@ -381,6 +386,47 @@ void testFactoryPresets (const juce::File& outDir)
     const auto bright = renderPercussion (0.0f);
     const auto dark = renderPercussion (1.0f);
     check (p.getModSlots().num == 1 && std::abs (bright - dark) > 0.01f, "factory presets: Shade changes Perc Hit");
+
+    // Each named macro of a factory preset audibly changes the hit between its two ends.
+    juce::StringArray unchanged;
+    int namedMacros = 0;
+    for (const auto& name : expected)
+    {
+        if (! p.loadFactoryPreset (name))
+            continue;
+        juce::MemoryBlock base;
+        p.getStateInformation (base);
+        for (int m = 0; m < numMacros; ++m)
+        {
+            if (p.getMacroName (m).startsWith ("Macro "))
+                continue;
+            ++namedMacros;
+            auto renderAt = [&] (float value)
+            {
+                p.setStateInformation (base.getData(), (int) base.getSize());
+                setParam (p, macroId (m), value);
+                juce::MemoryBlock state;
+                p.getStateInformation (state);
+                return DrumStaplerProcessor::renderHitOffline (state, 48000.0, 0.5, 110);
+            };
+            const auto low = renderAt (0.0f), high = renderAt (1.0f);
+            double diff = 0.0, energy = 0.0;
+            const int n = juce::jmin (low.getNumSamples(), high.getNumSamples());
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < n; ++i)
+                {
+                    const double a = low.getSample (c, i), b = high.getSample (c, i);
+                    diff += (a - b) * (a - b);
+                    energy += a * a + b * b;
+                }
+            if (! (diff > 0.01 * energy))
+                unchanged.add (name + " / " + p.getMacroName (m));
+        }
+        p.setStateInformation (base.getData(), (int) base.getSize());
+    }
+    check (namedMacros == 7 && unchanged.isEmpty(),
+           "factory presets: each of the " + juce::String (namedMacros) + " named macros changes its sound ("
+               + (unchanged.isEmpty() ? juce::String ("all do") : "no change: " + unchanged.joinIntoString (", ")) + ")");
 
     check (p.loadFactoryPreset ("Clap") && p.getModSlots().num == 0
            && std::abs (p.apvts.getRawParameterValue (macroId (0))->load()) < 0.001f,
@@ -2689,7 +2735,8 @@ void testPresetNavigation (const juce::File& outDir)
     p->setStateInformation (project.getData(), (int) project.getSize());
     const bool restored = userPunch();
     previous();
-    const bool skipsBadFile = factory ("Perc Hit");
+    const auto factoryNames = DrumStaplerProcessor::getFactoryPresetNames();
+    const bool skipsBadFile = factory (factoryNames[factoryNames.size() - 1]);
     check (factoryNext && factoryPrevious && selectsUser && userNext && restored && skipsBadFile,
            "preset navigation: both Punch Kicks cycle independently, restore their source and skip an unreadable file");
 
@@ -9720,6 +9767,29 @@ int renderJobs (const juce::File& stackerFolder, const juce::File& jobFile)
     return failed == 0 ? 0 : 1;
 }
 
+// Renders each factory preset to "<name>.wav" in outDir: one hit at velocity 110, automatic length.
+int renderFactoryPresets (const juce::File& outDir)
+{
+    outDir.createDirectory();
+    int failures = 0;
+    for (const auto& name : DrumStaplerProcessor::getFactoryPresetNames())
+    {
+        DrumStaplerProcessor p;
+        if (! p.loadFactoryPreset (name))
+        {
+            std::cout << "not loaded: " << name << std::endl;
+            ++failures;
+            continue;
+        }
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        const auto hit = DrumStaplerProcessor::renderHitOffline (state, 48000.0, std::nullopt, 110);
+        if (! DrumStaplerProcessor::writeWavFile (hit, 48000.0, outDir.getChildFile (name + ".wav")))
+            ++failures;
+    }
+    return failures == 0 ? 0 : 1;
+}
+
 int renderReference (const juce::File& stackerFolder, const juce::File& outDir, const juce::StringArray& presets)
 {
     const double sr = 48000.0;
@@ -9851,6 +9921,8 @@ int main (int argc, char* argv[])
         }
         return 0;
     }
+    if (argc > 2 && juce::String (argv[1]) == "--render-factory")
+        return renderFactoryPresets (fileArg (2));
     if (argc > 2 && juce::String (argv[1]) == "--docs-screenshots")
         return writeDocsScreenshots (fileArg (2));
     if (argc > 2 && juce::String (argv[1]) == "--make-presets")
