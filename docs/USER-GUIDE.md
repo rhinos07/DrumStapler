@@ -39,6 +39,11 @@ Open **PRESETS → DrumStapler → Factory presets** to choose another sound. Ea
 | | **Zap** | a fast pitch sweep with Flanger and ping-pong Delay |
 | Effects | **Reverse Swell** | reversed sample layers into the Room |
 | | **Ping Pong Perc** | a rim and a synth blip bouncing between left and right |
+| Dub | **Dub Echo Snare** | long dotted-quarter echoes that get darker and wobble like tape |
+| | **Endless Clap** | a clap that turns into a huge, bright room with echoes |
+| | **Dub Rim** | a short comb delay makes the rim ring metallic, then a long room |
+| | **Siren Perc** | a rising blip bouncing between left and right; the Pitch macro tunes it |
+| | **Space Kick** | a short, dry kick whose high end hangs in a long room |
 
 The factory samples are built into DrumStapler and are public domain (CC0), as are the factory presets: use them
 and the hits you render in your own music without restriction. Saved projects and user presets can recall those samples on another

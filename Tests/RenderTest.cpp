@@ -319,9 +319,10 @@ void testFactoryPresets (const juce::File& outDir)
                                        "Clap", "Wide Clap", "Snap",
                                        "Closed Hat", "Open Hat", "Jet Hat", "Shaker Groove",
                                        "Perc Hit", "Tom", "Metal Perc", "Cowbell", "Zap",
-                                       "Reverse Swell", "Ping Pong Perc" };
-    const std::array<int, 26> expectedLayers { 1, 0, 0, 1, 1, 0,  1, 0, 1, 1, 1, 2,  3, 3, 2,  1, 1, 1, 1,  0, 0, 1, 0, 0,  2, 1 };
-    check (DrumStaplerProcessor::getFactoryPresetNames() == expected, "factory presets: 26 sounds in display order");
+                                       "Reverse Swell", "Ping Pong Perc",
+                                       "Dub Echo Snare", "Endless Clap", "Dub Rim", "Siren Perc", "Space Kick" };
+    const std::array<int, 31> expectedLayers { 1, 0, 0, 1, 1, 0,  1, 0, 1, 1, 1, 2,  3, 3, 2,  1, 1, 1, 1,  0, 0, 1, 0, 0,  2, 1,  1, 2, 1, 0, 1 };
+    check (DrumStaplerProcessor::getFactoryPresetNames() == expected, "factory presets: 31 sounds in display order");
 
     std::unique_ptr<juce::AudioProcessor> instance (createPluginFilter());
     auto& p = static_cast<DrumStaplerProcessor&> (*instance);
@@ -424,7 +425,7 @@ void testFactoryPresets (const juce::File& outDir)
         }
         p.setStateInformation (base.getData(), (int) base.getSize());
     }
-    check (namedMacros == 7 && unchanged.isEmpty(),
+    check (namedMacros == 8 && unchanged.isEmpty(),
            "factory presets: each of the " + juce::String (namedMacros) + " named macros changes its sound ("
                + (unchanged.isEmpty() ? juce::String ("all do") : "no change: " + unchanged.joinIntoString (", ")) + ")");
 

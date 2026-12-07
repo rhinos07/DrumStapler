@@ -475,4 +475,109 @@
     <PARAM id="P_dmoddepth" value="0.1"/>
     <Files preset="Ping Pong Perc" layer1="factory:rim_click"/>
   </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_osc" value="0"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_gain" value="-9"/>
+    <PARAM id="S_noise" value="0.6"/>
+    <PARAM id="S_ndecay" value="110"/>
+    <PARAM id="S_nmode" value="2"/>
+    <PARAM id="S_ntone" value="2800"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="17"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.8"/>
+    <PARAM id="P_dtone" value="1600"/>
+    <PARAM id="P_dmix" value="0.95"/>
+    <PARAM id="P_dwidth" value="0.6"/>
+    <PARAM id="P_dmoddepth" value="0.35"/>
+    <PARAM id="P_dmodrate" value="0.2"/>
+    <PARAM id="DL_fon" value="1"/>
+    <PARAM id="DL_hp" value="500"/>
+    <PARAM id="DL_lp" value="3500"/>
+    <PARAM id="P_rmix" value="0.15"/>
+    <PARAM id="P_rsize" value="0.7"/>
+    <PARAM id="P_rdamp" value="0.4"/>
+    <Files preset="Dub Echo Snare" layer1="factory:snare_body"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-9"/>
+    <PARAM id="L2_gain" value="-11"/>
+    <PARAM id="L2_offset" value="11"/>
+    <PARAM id="L2_pan" value="0.5"/>
+    <PARAM id="L1_pan" value="-0.3"/>
+    <PARAM id="P_rmix" value="0.6"/>
+    <PARAM id="P_rsize" value="1"/>
+    <PARAM id="P_rdamp" value="0.1"/>
+    <PARAM id="RM_fon" value="1"/>
+    <PARAM id="RM_hp" value="450"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="14"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.65"/>
+    <PARAM id="P_dtone" value="3000"/>
+    <PARAM id="P_dmix" value="0.35"/>
+    <PARAM id="P_dwidth" value="0.8"/>
+    <Files preset="Endless Clap" layer1="factory:clap_burst" layer2="factory:clap_burst"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="P_dsyncon" value="0"/>
+    <PARAM id="P_dfree" value="8"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.85"/>
+    <PARAM id="P_dtone" value="4000"/>
+    <PARAM id="P_dmix" value="0.45"/>
+    <PARAM id="P_rmix" value="0.4"/>
+    <PARAM id="P_rsize" value="0.9"/>
+    <PARAM id="P_rdamp" value="0.25"/>
+    <PARAM id="RM_fon" value="1"/>
+    <PARAM id="RM_hp" value="800"/>
+    <Files preset="Dub Rim" layer1="factory:rim_click"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-12"/>
+    <PARAM id="S_fstart" value="420"/>
+    <PARAM id="S_fend" value="1500"/>
+    <PARAM id="S_pdecay" value="220"/>
+    <PARAM id="S_decay" value="320"/>
+    <PARAM id="S_click" value="0"/>
+    <PARAM id="S_wavepos" value="0.3"/>
+    <PARAM id="P_dsyncon" value="1"/>
+    <PARAM id="P_dsync" value="14"/>
+    <PARAM id="P_dmode" value="0"/>
+    <PARAM id="P_dfb" value="0.75"/>
+    <PARAM id="P_dwidth" value="1"/>
+    <PARAM id="P_dmix" value="0.5"/>
+    <PARAM id="P_dtone" value="3500"/>
+    <PARAM id="P_dmoddepth" value="0.25"/>
+    <PARAM id="P_dmodrate" value="0.3"/>
+    <PARAM id="P_rmix" value="0.2"/>
+    <PARAM id="P_rsize" value="0.8"/>
+    <PARAM id="MAC_1" value="0.5"/>
+    <Macros name1="Pitch">
+      <Slot macro="0" channel="3" target="tune" amount="0.25" bipolar="1"/>
+    </Macros>
+    <Files preset="Siren Perc"/>
+  </DrumStapler>
+  <DrumStapler>
+    <PARAM id="L1_gain" value="-6"/>
+    <PARAM id="S_on" value="1"/>
+    <PARAM id="S_gain" value="-9"/>
+    <PARAM id="S_fstart" value="200"/>
+    <PARAM id="S_fend" value="52"/>
+    <PARAM id="S_pdecay" value="22"/>
+    <PARAM id="S_decay" value="180"/>
+    <PARAM id="S_click" value="0.15"/>
+    <PARAM id="S_drive" value="0.2"/>
+    <PARAM id="P_rmix" value="0.55"/>
+    <PARAM id="P_rsize" value="0.95"/>
+    <PARAM id="P_rdamp" value="0.2"/>
+    <PARAM id="RM_fon" value="1"/>
+    <PARAM id="RM_hp" value="1200"/>
+    <Files preset="Space Kick" layer1="factory:kick_attack"/>
+  </DrumStapler>
 </FactoryPresets>
